@@ -17,7 +17,7 @@ final class SheruCompatibilityTests: XCTestCase {
         let content = try String(contentsOf: url.appendingPathComponent("fixture"), encoding: .utf8)
         guard official ? content == "official" : content.hasPrefix("patched") else { throw SheruCompatibilityError.verification }
         return .init(executable: url.appendingPathComponent("fixture"), executableSHA256: content,
-            bridgeSHA256: official ? nil : "bridge-hash", bridgeVersion: official ? nil : "0.2.8")
+            bridgeSHA256: official ? nil : "bridge-hash", bridgeVersion: official ? nil : "0.2.9")
     }
     private func paths(_ root: URL) -> SheruCompatibilityPaths {
         .init(application: root.appendingPathComponent("Sheru.app"), officialBackup: root.appendingPathComponent("backup/Sheru.app"), runtimeDirectory: root.appendingPathComponent("runtime"))
@@ -159,9 +159,9 @@ final class SheruCompatibilityTests: XCTestCase {
 
     func testMarkerChecksPIDBirthExecutableVersionAndBothDigests() {
         let exe = URL(fileURLWithPath: "/fixture/Sheru.app/Contents/MacOS/Sheru")
-        let identity = SheruBundleIdentity(executable: exe, executableSHA256: "exe", bridgeSHA256: "lib", bridgeVersion: "0.2.8")
+        let identity = SheruBundleIdentity(executable: exe, executableSHA256: "exe", bridgeSHA256: "lib", bridgeVersion: "0.2.9")
         let process = SheruProcessIdentity(executablePath: exe.path, startSeconds: 100, startMicroseconds: 9)
-        func marker(pid: Int32 = 12, version: String = "0.2.8", executable: String? = nil, digest: String = "exe", bridge: String = "lib", seconds: UInt64 = 100, microseconds: UInt64 = 9) -> SheruLoadedMarker {
+        func marker(pid: Int32 = 12, version: String = "0.2.9", executable: String? = nil, digest: String = "exe", bridge: String = "lib", seconds: UInt64 = 100, microseconds: UInt64 = 9) -> SheruLoadedMarker {
             .init(version: 1, bridgeVersion: version, executablePath: executable ?? exe.path, executableSHA256: digest,
                 bridgeSHA256: bridge, pid: pid, startSeconds: seconds, startMicroseconds: microseconds)
         }
@@ -174,12 +174,12 @@ final class SheruCompatibilityTests: XCTestCase {
 
     func testMalformedPublicSymlinkAndDeadProcessMarkersFailClosed() throws {
         let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
-        let identity = SheruBundleIdentity(executable: URL(fileURLWithPath: "/fixture"), executableSHA256: "exe", bridgeSHA256: "lib", bridgeVersion: "0.2.8")
+        let identity = SheruBundleIdentity(executable: URL(fileURLWithPath: "/fixture"), executableSHA256: "exe", bridgeSHA256: "lib", bridgeVersion: "0.2.9")
         let markerURL = root.appendingPathComponent("999999.json")
         try Data("bad-json".utf8).write(to: markerURL)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: markerURL.path)
         XCTAssertFalse(SheruCompatibility.validMarker(directory: root, identity: identity))
-        let dead = SheruLoadedMarker(version: 1, bridgeVersion: "0.2.8", executablePath: "/fixture", executableSHA256: "exe", bridgeSHA256: "lib", pid: 999999, startSeconds: 1, startMicroseconds: 0)
+        let dead = SheruLoadedMarker(version: 1, bridgeVersion: "0.2.9", executablePath: "/fixture", executableSHA256: "exe", bridgeSHA256: "lib", pid: 999999, startSeconds: 1, startMicroseconds: 0)
         try JSONEncoder().encode(dead).write(to: markerURL)
         XCTAssertFalse(SheruCompatibility.validMarker(directory: root, identity: identity))
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: markerURL.path)
@@ -192,8 +192,8 @@ final class SheruCompatibilityTests: XCTestCase {
     func testValidCurrentProcessMarkerRequiresPrivateDirectoryAndMatchingFilename() throws {
         let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
         let process = try XCTUnwrap(SheruCompatibility.processIdentity(getpid()))
-        let identity = SheruBundleIdentity(executable: URL(fileURLWithPath: process.executablePath), executableSHA256: "exe", bridgeSHA256: "lib", bridgeVersion: "0.2.8")
-        let marker = SheruLoadedMarker(version: 1, bridgeVersion: "0.2.8", executablePath: process.executablePath, executableSHA256: "exe", bridgeSHA256: "lib", pid: getpid(), startSeconds: process.startSeconds, startMicroseconds: process.startMicroseconds)
+        let identity = SheruBundleIdentity(executable: URL(fileURLWithPath: process.executablePath), executableSHA256: "exe", bridgeSHA256: "lib", bridgeVersion: "0.2.9")
+        let marker = SheruLoadedMarker(version: 1, bridgeVersion: "0.2.9", executablePath: process.executablePath, executableSHA256: "exe", bridgeSHA256: "lib", pid: getpid(), startSeconds: process.startSeconds, startMicroseconds: process.startMicroseconds)
         let url = root.appendingPathComponent("\(getpid()).json")
         try protectedAtomicWrite(JSONEncoder().encode(marker), to: url)
         XCTAssertTrue(SheruCompatibility.validMarker(directory: root, identity: identity))
@@ -275,7 +275,7 @@ final class SheruCompatibilityTests: XCTestCase {
             throw XCTSkip("Optional signed staging-copy verification; no installed application is mutated")
         }
         let identity = try await SheruCompatibility.verifiedBundle(URL(fileURLWithPath: path), official: false)
-        XCTAssertEqual(identity.bridgeVersion, "0.2.8")
+        XCTAssertEqual(identity.bridgeVersion, "0.2.9")
         XCTAssertNotNil(identity.bridgeSHA256)
     }
 
@@ -288,7 +288,7 @@ final class SheruCompatibilityTests: XCTestCase {
         let officialIdentity = try await SheruCompatibility.verifiedBundle(officialSource, official: true)
         let patchedIdentity = try await SheruCompatibility.verifiedBundle(patchedSource, official: false)
         XCTAssertEqual(officialIdentity.executableSHA256, SheruCompatibility.officialExecutableSHA256)
-        XCTAssertEqual(patchedIdentity.bridgeVersion, "0.2.8")
+        XCTAssertEqual(patchedIdentity.bridgeVersion, "0.2.9")
         let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
         let paths = discoveryPaths(root)
         let historicalBackup = paths.backupDirectory.appendingPathComponent("20300102-030405/Sheru.app")

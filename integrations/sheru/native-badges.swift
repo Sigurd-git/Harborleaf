@@ -87,6 +87,7 @@ enum NativeBadges {
     }
 
     static func refresh(mounts: [NativeMount], statuses: [UUID: [String: String]]) -> [UUID: Set<String>] {
+        NativeThumbnails.shared.beginScan()
         var interests: [UUID: Set<String>] = [:]
         for window in NSApplication.shared.windows.prefix(32) where window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible) {
             guard let content = window.contentView else { continue }
@@ -114,16 +115,19 @@ enum NativeBadges {
                 let nodes = nativeIndexedValues(values, indexes: indexes.map(\.item))
                 for index in indexes {
                     guard let node = nodes[index.item], let item = grid.item(at: index) else { continue }
+                    NativeThumbnailReuse.register(item)
                     let image = item.imageView ?? nativeField(item, "iconImageView") as? NSImageView
                     apply(cell: item.view, image: image, node: node, mounts: mounts, statuses: statuses, interests: &interests)
                 }
             }
         }
+        NativeThumbnails.shared.endScan()
         return interests
     }
 
     private static func apply(cell: NSView, image: NSImageView?, node: Any, mounts: [NativeMount],
                               statuses: [UUID: [String: String]], interests: inout [UUID: Set<String>]) {
+        NativeThumbnails.shared.apply(cell: cell, icon: image, node: node, target: target(node, mounts: mounts), mounts: mounts)
         let old = cell.subviews.compactMap { $0 as? NativeBadgeView }.first
         guard let target = target(node, mounts: mounts), let image, image.bounds.width >= 12,
               image.bounds.height >= 12, !image.isHiddenOrHasHiddenAncestor else { old?.removeFromSuperview(); return }

@@ -188,6 +188,21 @@ struct NativeOpenTests {
         try run(status(), mutate: { _, l in l.failure = bridgeError("mock app unavailable") }, expectedLaunches: 1, errorContains: "mock app unavailable")
 
         let textItem = NativeOpenItem(mount: mount, path: "linked resource.txt", generation: "g1")
+        for application in [URL(fileURLWithPath: "/System/Applications/TextEdit.app"), URL(fileURLWithPath: "/tmp/not-an-application.txt")] {
+            let resolver = MockResolver(status(online: true)), launcher = MockLauncher()
+            var finished = false, errors: [String] = []
+            let pipeline = NativeOpenPipeline(resolver: resolver, launcher: launcher) { errors.append($0) }
+            pipeline.didFinish = { finished = true }
+            pipeline.submit([item, textItem], application: application)
+            try wait { finished }
+            if application.pathExtension == "app" {
+                try check(errors.isEmpty && launcher.calls.count == 1, "Open With groups mixed file types in the chosen application")
+                try check(launcher.calls[0].0 == [item.url, textItem.url] && launcher.calls[0].1 == application, "Open With uses original URLs and explicit app")
+                try check(resolver.appCalls == 0 && resolver.fileCalls == 2, "Open With bypasses default handler but retains file validation")
+            } else {
+                try check(launcher.calls.isEmpty && errors.first?.contains("macOS 应用") == true, "Open With rejects non-application selection")
+            }
+        }
         do {
             let resolver = MockResolver(status(online: true)), launcher = MockLauncher()
             var finished = false, errors: [String] = []

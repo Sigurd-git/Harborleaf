@@ -289,7 +289,7 @@ private final class CloudMountNativeBridge: NSObject, NSMenuItemValidation {
             if now - self.lastScan >= interval {
                 self.lastScan = now
                 if visible { self.updateBadges() }
-                else { self.interests = [:]; self.statuses = [:]; self.badgeSamples = [:]; self.watch.replace([:]) }
+                else { NativeThumbnails.shared.suspend(); self.interests = [:]; self.statuses = [:]; self.badgeSamples = [:]; self.watch.replace([:]) }
             }
         }
         self.timer = timer
@@ -322,6 +322,8 @@ private final class CloudMountNativeBridge: NSObject, NSMenuItemValidation {
         let now = ProcessInfo.processInfo.systemUptime
         if kind == "disconnected" {
             mounts = []; generations = [:]; statuses = [:]; badgeSamples = [:]; sampled = -.infinity
+            NativePreview.shared.remember([])
+            NativeFavoritesDrag.shared.remember([])
         } else if kind == "mounts", let array = event["mounts"] as? [[String: Any]], array.count <= 256 {
             guard let data = try? JSONSerialization.data(withJSONObject: array),
                   let next = try? JSONDecoder().decode([NativeMount].self, from: data),
@@ -337,6 +339,8 @@ private final class CloudMountNativeBridge: NSObject, NSMenuItemValidation {
             }
             mounts = next; generations = nextGenerations; sampled = now
             NativeOpen.shared.remember(next)
+            NativePreview.shared.remember(next)
+            NativeFavoritesDrag.shared.remember(next)
             NativeFavorites.reconcile(next)
         } else if let raw = event["mountID"] as? String, let id = UUID(uuidString: raw),
                   let paths = event["paths"] as? [String], paths.count <= 256 {
@@ -404,6 +408,7 @@ private final class CloudMountNativeBridge: NSObject, NSMenuItemValidation {
         for item in menu.items where ["moveToTrash:", "deletePermanently:", "addToFavorites:", "removeFromFavorites:"].contains(item.action.map(NSStringFromSelector) ?? "") {
             menu.removeItem(item)
         }
+        NativeOpenWith.shared.add(to: menu, controller: controller, mounts: mounts)
         let isFavorite = NativeFavorites.contains(selected)
         if isFavorite || selected.directoriesOnly {
             let favoriteAction = isFavorite ? "favoriteRemove" : "favoriteAdd"
@@ -564,7 +569,7 @@ public func cloudMountSheruInstall() {
     let info = Bundle.main.infoDictionary ?? [:]
     guard Bundle.main.bundleIdentifier == "tech.typesafe.sheru",
           info["CFBundleShortVersionString"] as? String == "0.1.17",
-          info["CloudMountNativeBridgeVersion"] as? String == "0.2.8",
+          info["CloudMountNativeBridgeVersion"] as? String == "0.2.9",
           info["CloudMountOriginalExecutableSHA256"] as? String == "59f8cba6239f1aa59dac3892d922516d30ceefdfa6e7df7d06a79f61cf6666db",
           let cls = NSClassFromString("Sheru.FileBrowserViewController"),
           objc_getAssociatedObject(cls, &installedKey) == nil,
@@ -581,6 +586,7 @@ public func cloudMountSheruInstall() {
     }
     method_setImplementation(method, imp_implementationWithBlock(hook))
     NativeOpen.install(on: cls)
+    NativeFavoritesDrag.install()
     for name in ["moveToTrash:", "deletePermanently:", "addToFavorites:", "removeFromFavorites:"] {
         let selector = NSSelectorFromString(name)
         guard let action = class_getInstanceMethod(cls, selector), method_getNumberOfArguments(action) == 3,

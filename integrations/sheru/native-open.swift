@@ -118,7 +118,7 @@ final class NativeOpenPipeline {
         self.resolver = resolver; self.launcher = launcher; self.report = report
     }
 
-    func submit(_ items: [NativeOpenItem]) {
+    func submit(_ items: [NativeOpenItem], application: URL? = nil) {
         precondition(Thread.isMainThread)
         guard !items.isEmpty, items.count <= 256,
               Set(items.map(\.key)).count == items.count,
@@ -130,7 +130,7 @@ final class NativeOpenPipeline {
         guard pending.count + items.count <= 256 else { report("打开队列已满，请等待当前文件完成。"); return }
         guard !items.contains(where: { pending.contains($0.key) || recent[$0.key] != nil }) else { return }
         pending.formUnion(items.map(\.key))
-        worker.async { self.prepare(items) }
+        worker.async { self.prepare(items, application: application) }
     }
 
     private func checkGeneration(_ items: [NativeOpenItem]) throws {
@@ -139,7 +139,7 @@ final class NativeOpenPipeline {
         }
     }
 
-    private func prepare(_ items: [NativeOpenItem]) {
+    private func prepare(_ items: [NativeOpenItem], application explicitApplication: URL?) {
         do {
             try checkGeneration(items)
             var groups: [URL: [NativeOpenItem]] = [:]
@@ -156,7 +156,14 @@ final class NativeOpenPipeline {
                     throw bridgeError("当前离线，无法确认「\(item.path)」具有完整缓存。请联网或先将文件设为离线可用。")
                 }
                 try resolver.validateFile(item)
-                let application = try resolver.application(for: item.url)
+                let application: URL
+                if let explicitApplication {
+                    guard explicitApplication.isFileURL, explicitApplication.pathExtension == "app",
+                          Bundle(url: explicitApplication)?.executableURL != nil else {
+                        throw bridgeError("所选项目不是可运行的 macOS 应用。")
+                    }
+                    application = explicitApplication
+                } else { application = try resolver.application(for: item.url) }
                 groups[application, default: []].append(item)
             }
             try checkGeneration(items)
@@ -335,6 +342,8 @@ final class NativeOpen {
         return true
     }
 
+    func submit(_ items: [NativeOpenItem], application: URL?) { pipeline.submit(items, application: application) }
+
     static func isHost(_ controller: NSViewController) -> Bool {
         ["Sheru.FileListViewController", "Sheru.IconGridViewController", "Sheru.FileBrowserViewController"].contains(String(reflecting: type(of: controller)))
     }
@@ -343,6 +352,7 @@ final class NativeOpen {
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .keyDown]) { [weak self] event in
             guard let self else { return event }
+            if NativePreview.shared.handle(event: event) { return nil }
             if event.type == .leftMouseUp, let click = self.consumedClick {
                 self.consumedClick = nil
                 if event.windowNumber == click.window && event.timestamp - click.timestamp < 2 { return nil }

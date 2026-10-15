@@ -95,10 +95,24 @@ Persistent-watch and compatibility contracts use independent mock streams/CLI pr
 
 ```sh
 swift test --filter 'IntegrationWatchTests|SheruCompatibilityTests'
-swiftc -swift-version 5 -framework AppKit integrations/sheru/native-bridge.swift integrations/sheru/native-badges.swift integrations/sheru/native-watch.swift integrations/sheru/native-runtime.swift integrations/sheru/native-actions.swift integrations/sheru/native-open.swift integrations/sheru/native-watch-tests.swift -o /tmp/cloudmount-native-watch-tests
+swiftc -swift-version 5 -framework AppKit integrations/sheru/native-bridge.swift integrations/sheru/native-badges.swift integrations/sheru/native-watch.swift integrations/sheru/native-runtime.swift integrations/sheru/native-actions.swift integrations/sheru/native-open.swift integrations/sheru/native-thumbnails.swift integrations/sheru/native-thumbnail-render.swift integrations/sheru/native-preview.swift integrations/sheru/native-open-with.swift integrations/sheru/native-favorites-drag.swift integrations/sheru/native-watch-tests.swift -o /tmp/cloudmount-native-watch-tests
 /tmp/cloudmount-native-watch-tests
-swiftc -swift-version 5 -framework AppKit integrations/sheru/native-bridge.swift integrations/sheru/native-badges.swift integrations/sheru/native-watch.swift integrations/sheru/native-runtime.swift integrations/sheru/native-actions.swift integrations/sheru/native-open.swift integrations/sheru/native-actions-tests.swift -o /tmp/cloudmount-native-actions-tests
+swiftc -swift-version 5 -framework AppKit integrations/sheru/native-bridge.swift integrations/sheru/native-badges.swift integrations/sheru/native-watch.swift integrations/sheru/native-runtime.swift integrations/sheru/native-actions.swift integrations/sheru/native-open.swift integrations/sheru/native-thumbnails.swift integrations/sheru/native-thumbnail-render.swift integrations/sheru/native-preview.swift integrations/sheru/native-open-with.swift integrations/sheru/native-favorites-drag.swift integrations/sheru/native-actions-tests.swift -o /tmp/cloudmount-native-actions-tests
 /tmp/cloudmount-native-actions-tests
 ```
 
 Set `CLOUDMOUNT_SHERU_TEST_STAGE` only to a separately built staging app to enable the optional signed-bundle validation test. Also set `CLOUDMOUNT_SHERU_TEST_BACKUP` to the official backup to verify both real bundles and exercise the production verifier and atomic restore using temporary copies. These tests do not launch an app or change either source bundle or the installed application. Actual 0.2.6 GUI, loaded-marker and single-child-process acceptance is recorded separately in [the 0.2.6 verification record](../../docs/optimization-0.2.6.md); prior 0.2.5 screenshots do not establish the new stream's runtime behavior.
+
+## AI content thumbnails (0.2.9)
+
+Visible `.ai` files with complete local bytes receive asynchronous content thumbnails in list and icon views, both in connector nodes and mounted local directories. macOS Quick Look is attempted first; PDF-compatible AI can fall back to a rendered first PDF page. No generic-icon result is accepted as content. The existing sync badge stays above the thumbnail; the overlay never intercepts clicks.
+
+Only visible items are scheduled; two renders run at once, images are capped at 256 pixels and 96 in-memory cache entries. Background metadata checks revalidate inode, size, nanosecond modification/change times and mount generation. Changes refresh within the next five-second check while visible. Failures, missing cache and unsupported AI retain the original icon and retry after 30 seconds; no content is prefetched for online-only files. Files over 256 MiB keep their original icon. No xattrs, global associations, or user documents are modified.
+
+## Quick Look, Open With and drag-to-Favorites (0.2.9)
+
+Space previews selected CloudMount files using the native Quick Look panel. Space again or Escape closes the panel; Left/Right changes between multiple selected files. Text input and the terminal keep their normal Space behavior. Validation uses authenticated status, complete-cache evidence when offline, safe mounted-file metadata and mount generation. Quick Look receives original mounted URLs, and the panel closes on an unmount/remount. The exact-build bridge routes public Quick Look control callbacks only for the current preview session's instances and restores their native behavior on exit.
+
+Double-click, Open and Command-O apply to all ordinary CloudMount file types. Non-AI files use their system default application; AI defaults to VectorCraft. The **打开方式** submenu lists Launch Services handlers and **选择其他应用** opens an application chooser. Choosing an app applies only to that open, without changing system defaults or exporting a copy.
+
+CloudMount folders can be dragged from the file pane onto the native Favorites group or an existing favorite. The bridge carries a short-lived in-process token, validates the source, mount generation and actual directory, then uses the same UUID/path-aware favorites storage as the context menu. Files, foreign pasteboards, stale mounts and symlink directories are not admitted through this adapter. Existing native non-CloudMount drags remain with Sheru.

@@ -1,0 +1,80 @@
+{
+  "version": "0.2.9",
+  "build": 15,
+  "date": "2026-10-15",
+  "platform": "macOS arm64",
+  "sheru": "0.1.17",
+  "bridge": "0.2.9",
+  "tests": {
+    "swift": 119,
+    "swift_failures": 0,
+    "swift_skipped": 0,
+    "native_open": 186,
+    "native_preview": 161,
+    "native_thumbnails": 36,
+    "native_thumbnail_renderer": 66,
+    "native_favorites_drag": 68,
+    "native_selection": 45,
+    "native_actions": 54,
+    "native_watch": 9,
+    "runner_groups": 4
+  },
+  "gui": {
+    "ai_list_content_thumbnails": 9,
+    "ai_grid_content_thumbnails": 9,
+    "sync_badges_retained": true,
+    "grid_reuse_clears_old_thumbnail_and_badge": true,
+    "ai_quick_look": true,
+    "multiselect_quick_look_arrow_navigation": true,
+    "space_close": true,
+    "escape_close": true,
+    "png_double_click_original_path": true,
+    "pdf_context_open_original_path": true,
+    "markdown_open_with_textedit_original_path": true,
+    "single_open_with_menu": true,
+    "application_chooser_open_and_cancel": true
+  },
+  "favorites_drag": {
+    "manual_drag_user_confirmed": true,
+    "result_observed_in_sidebar": true,
+    "opened_correct_directory": true,
+    "persisted_across_restart": true,
+    "stable_mount_id_and_relative_path_verified": true,
+    "test_favorite_removed_after_verification": true,
+    "original_favorites_and_labels_preserved": true,
+    "automation_limitation": "Automated pointer drag did not reach sidebar; success was manually exercised by user and persistence independently verified."
+  },
+  "offline": {
+    "protocol_fixture": "WebDAV",
+    "server_process_stopped": true,
+    "online_false_verified": true,
+    "ai_and_text_quick_look": true,
+    "text_double_click_original_path": true,
+    "ai_thumbnail_content_change_and_pending_badge": true,
+    "reconnected_queued": 0,
+    "reconnected_uploading": 0,
+    "reconnected_errors": 0,
+    "reconnected_conflicts": 0,
+    "fixture_safely_disconnected": true
+  },
+  "preservation": {
+    "real_ai_files_sha256_unchanged": 9,
+    "permanent_delete_policy_unchanged": true,
+    "mste_mount_path_unchanged": "~/CloudMount/MSTE",
+    "offline_database_migration": false
+  },
+  "installation": {
+    "sheru_bridge_installed": true,
+    "running_bridge_sha256_verified": true,
+    "cloudmount_app_built": true,
+    "cloudmount_app_installed": false,
+    "cloudmount_update_state": "Awaiting normal quit; UI automation cannot access the existing app window. Existing service left running."
+  },
+  "limitations": [
+    "Quick Look format coverage depends on installed macOS preview providers.",
+    "AI thumbnails require complete cached content, a supported renderer and file size no greater than 256 MiB.",
+    "Uncached files require network to open.",
+    "Bridge supports only verified Sheru 0.1.17 arm64, and is locally ad hoc signed.",
+    "Finder integration and protocol engine unchanged; prior throughput and fault results were not rerun for this UI release."
+  ]
+}
