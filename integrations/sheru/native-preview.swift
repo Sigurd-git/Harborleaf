@@ -135,6 +135,14 @@ enum NativePreviewShortcut {
         event.type == .keyDown && event.keyCode == 49 &&
             event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
     }
+    static func navigation(_ event: NSEvent) -> Bool {
+        event.type == .keyDown && [123, 124, 125, 126].contains(event.keyCode) &&
+            event.modifierFlags.intersection([.command, .control, .option]).isEmpty
+    }
+    static func escape(_ event: NSEvent) -> Bool {
+        event.type == .keyDown && event.keyCode == 53 &&
+            event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
+    }
     static func valid(_ items: [NativeOpenItem]) -> Bool {
         !items.isEmpty && items.count <= 256 && Set(items.map(\.key)).count == items.count &&
             items.allSatisfy { nativeValidMounts([$0.mount]) && !$0.path.isEmpty && NativeSelection.relativePath($0.path) == $0.path && !$0.generation.isEmpty }
@@ -143,6 +151,31 @@ enum NativePreviewShortcut {
         guard count > 0, current >= 0, current < count, delta == -1 || delta == 1 else { return nil }
         if delta == -1 { return max(0, current - 1) }
         return current == count - 1 ? current : current + 1
+    }
+}
+
+/// Preview also accepts folders, without changing Open's folder-navigation
+/// policy. Resolve only explicit UI nodes through the same mount boundary.
+enum NativePreviewCapture {
+    static func capture(_ nodes: [Any], mounts: [NativeMount], roots: [String],
+                        generation: (String) -> String?) -> NativeOpenCapture.Result {
+        guard nodes.contains(where: { NativeOpenCapture.owns($0, roots: roots) }) else { return .native }
+        guard !nodes.isEmpty, nodes.count <= 256 else { return .rejected("请选择最多 256 个项目。") }
+        var result: [NativeOpenItem] = []
+        var generations: [String: String] = [:]
+        for node in nodes {
+            if let url = (nativeField(node, "localURL") ?? nativeField(node, "url")) as? URL,
+               url.path != url.standardizedFileURL.path { return .rejected("文件路径包含越界或非规范组件。") }
+            guard NativeOpenCapture.owns(node, roots: roots),
+                  let directory = nativeField(node, "isDirectory") as? Bool,
+                  let target = NativeBadges.target(node, mounts: mounts), !target.path.isEmpty,
+                  let mount = mounts.first(where: { $0.mountID == target.mountID }),
+                  let identity = generations[mount.root] ?? generation(mount.root) else { return .rejected("请选择同一 CloudMount 文件视图内的普通文件或文件夹；挂载根目录不支持预览。") }
+            generations[mount.root] = identity
+            let item = NativeOpenItem(mount: mount, path: target.path, generation: identity, isDirectory: directory)
+            if !result.contains(item) { result.append(item) }
+        }
+        return .files(result)
     }
 }
 
@@ -170,7 +203,7 @@ final class NativePreviewValidation {
             var failure: Error?
             do {
                 try ticket.check()
-                guard NativePreviewShortcut.valid(items) else { throw bridgeError("预览选择无效，请选择最多 256 个普通文件。") }
+                guard NativePreviewShortcut.valid(items) else { throw bridgeError("预览选择无效，请选择最多 256 个普通文件或文件夹。") }
                 try self.checkIdentity(items)
                 for item in items {
                     try ticket.check()
@@ -199,8 +232,13 @@ final class NativePreviewValidation {
     }
 
     private func checkIdentity(_ items: [NativeOpenItem]) throws {
-        for item in items where resolver.generation(item.mount.root) != item.generation {
-            throw bridgeError("连接已卸载或重新挂载，预览已停止。请重新选择文件。")
+        var checked: [String: String] = [:]
+        for item in items {
+            let identity = checked[item.mount.root] ?? resolver.generation(item.mount.root)
+            guard identity == item.generation else {
+                throw bridgeError("连接已卸载或重新挂载，预览已停止。请重新选择文件。")
+            }
+            checked[item.mount.root] = identity
         }
     }
 }
@@ -221,8 +259,9 @@ final class NativePreviewItem: NSObject, QLPreviewItem {
 /// first responder. Quick Look alone calls accepts/begin/end; never invoke those
 /// callbacks manually or set panel properties without owning the panel.
 final class NativePreviewSession: NSResponder, QLPreviewPanelDataSource, QLPreviewPanelDelegate, NativePreviewControlTarget {
-    let items: [NativePreviewItem]
+    private(set) var items: [NativePreviewItem]
     weak var sourceWindow: NSWindow?
+    private weak var sourceResponder: NSResponder?
     private weak var panel: QLPreviewPanel?
     private let link = NativePreviewResponderLink()
     private var eligible = true
@@ -232,6 +271,7 @@ final class NativePreviewSession: NSResponder, QLPreviewPanelDataSource, QLPrevi
     private weak var controlOwner: NSObject?
     var onEnd: (() -> Void)?
     var onFailure: (() -> Void)?
+    var onNavigate: ((NSEvent) -> Bool)?
 
     init(items: [NativeOpenItem], window: NSWindow?) {
         self.items = items.map { NativePreviewItem($0) }; sourceWindow = window
@@ -242,6 +282,7 @@ final class NativePreviewSession: NSResponder, QLPreviewPanelDataSource, QLPrevi
     func present() -> Bool {
         guard let window = sourceWindow, window.isVisible, window.attachedSheet == nil,
               let first = window.firstResponder else { return false }
+        sourceResponder = first
         registerOwners(window)
         // Keep the reversible splice as an additional route for plain AppKit
         // chains; the host/window callbacks no longer depend on it being visited.
@@ -337,26 +378,48 @@ final class NativePreviewSession: NSResponder, QLPreviewPanelDataSource, QLPrevi
         guard items.indices.contains(index) else { return nil }
         return items[index]
     }
-    func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
-        guard let event else { return false }
-        if NativePreviewShortcut.matches(event) {
+    /// The local event monitor also calls this because PDF/text Quick Look
+    /// views can consume arrows before QLPreviewPanelDelegate sees the event.
+    func handle(_ event: NSEvent) -> Bool {
+        guard isVisible, matchesWindow(event.window ?? NSApp.keyWindow) else { return false }
+        if NativePreviewShortcut.matches(event) || NativePreviewShortcut.escape(event) {
             if !event.isARepeat { close() }
             return true
         }
-        guard event.type == .keyDown, [123, 124].contains(event.keyCode),
-              event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
-              let panel, controls(panel) else { return false }
-        let delta = event.keyCode == 123 ? -1 : 1
-        if let index = NativePreviewShortcut.nextIndex(panel.currentPreviewItemIndex, delta: delta, count: items.count) {
-            panel.currentPreviewItemIndex = index
+        guard NativePreviewShortcut.navigation(event) else { return false }
+        // Finder's horizontal arrows browse a multi-selection within Quick
+        // Look; other arrows go to the actual list/grid, preserving its order,
+        // expanded tree, geometry and Shift selection behavior.
+        if items.count > 1, [123, 124].contains(event.keyCode), !event.modifierFlags.contains(.shift),
+           let panel, controls(panel) {
+            let delta = event.keyCode == 123 ? -1 : 1
+            if let index = NativePreviewShortcut.nextIndex(panel.currentPreviewItemIndex, delta: delta, count: items.count) {
+                panel.currentPreviewItemIndex = index
+            }
+            return true
         }
-        return true
+        return onNavigate?(event) ?? false
+    }
+    func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
+        guard let event else { return false }
+        return handle(event)
+    }
+
+    func replace(_ next: [NativeOpenItem]) {
+        guard !ending, !closing, NativePreviewShortcut.valid(next) else { return }
+        for item in items { item.available = false }
+        items = next.map { NativePreviewItem($0) }
+        if let panel, controls(panel) {
+            panel.reloadData()
+            panel.currentPreviewItemIndex = 0
+        }
     }
     func windowWillClose(_ notification: Notification) { close() }
 
     func close() {
         guard !ending, !closing else { return }
         closing = true
+        let restoreFocus = panel?.isKeyWindow == true
         eligible = false
         for item in items { item.available = false }
         if let panel, controls(panel) {
@@ -371,6 +434,10 @@ final class NativePreviewSession: NSResponder, QLPreviewPanelDataSource, QLPrevi
             }
         }
         finish()
+        if restoreFocus, let window = sourceWindow, window.isVisible, window.attachedSheet == nil {
+            window.makeKeyAndOrderFront(nil)
+            if let view = sourceResponder as? NSView, view.window === window { window.makeFirstResponder(view) }
+        }
     }
 
     private func finish() {
@@ -379,7 +446,7 @@ final class NativePreviewSession: NSResponder, QLPreviewPanelDataSource, QLPrevi
         for item in items { item.available = false }
         link.detach()
         for owner in owners { NativePreviewControlHooks.unbind(owner, from: self) }
-        owners = []; controlOwner = nil; onFailure = nil
+        owners = []; controlOwner = nil; onFailure = nil; onNavigate = nil
         let callback = onEnd; onEnd = nil
         callback?()
     }
@@ -394,8 +461,15 @@ final class NativePreview {
     private var timer: Timer?
     private var checking = false
     private var pending = false
+    private weak var pendingWindow: NSWindow?
     private var pendingJob: NativePreviewTicket?
     private var request = UUID()
+    private weak var sourceController: NSViewController?
+    private weak var sourceView: NSView?
+    private var selectedItems: [NativeOpenItem] = []
+    private var selectionJob: NativePreviewTicket?
+    private var selectionRequest = UUID()
+    private var selectionDebounce: DispatchWorkItem?
 
     init(resolver: NativeOpenResolving = NativeOpenResolver()) { validation = NativePreviewValidation(resolver: resolver) }
 
@@ -412,12 +486,19 @@ final class NativePreview {
     /// Called at the start of NativeOpen's local event monitor. True means only
     /// this CloudMount space press was consumed; all unrelated events pass on.
     func handle(event: NSEvent) -> Bool {
-        guard Thread.isMainThread, NativePreviewShortcut.matches(event),
-              !(event.window?.firstResponder is NSTextView) else { return false }
-        if let session, session.isVisible, session.matchesWindow(event.window ?? NSApp.keyWindow) {
-            if !event.isARepeat { session.close() }
+        guard Thread.isMainThread else { return false }
+        if pending, (event.window ?? NSApp.keyWindow) === pendingWindow, NativePreviewShortcut.escape(event) {
+            request = UUID(); pending = false; pendingJob?.cancel(); pendingJob = nil
             return true
         }
+        if let session, session.isVisible, session.matchesWindow(event.window ?? NSApp.keyWindow) {
+            // Keep text editing and terminal shortcuts with their own responder.
+            if event.window === session.sourceWindow,
+               NativeDeleteShortcut.controller(in: event.window) !== sourceController { return false }
+            if session.handle(event) { return true }
+        }
+        guard NativePreviewShortcut.matches(event),
+              !(event.window?.firstResponder is NSTextView) else { return false }
         guard let controller = NativeDeleteShortcut.controller(in: event.window ?? NSApp.keyWindow),
               !NativeDeleteShortcut.isEditing(in: controller) else { return false }
         guard let nodes = NativeOpenCapture.selectedNodes(in: controller) else {
@@ -427,7 +508,7 @@ final class NativePreview {
             }
             return false
         }
-        switch NativeOpenCapture.capture(nodes, mounts: mounts, roots: roots, generation: nativeMountGeneration) {
+        switch NativePreviewCapture.capture(nodes, mounts: mounts, roots: roots, generation: nativeMountGeneration) {
         case .native: return false
         case .rejected(let message):
             if !event.isARepeat { showError(message, window: controller.view.window) }
@@ -438,54 +519,119 @@ final class NativePreview {
                 return true
             }
             guard let window = controller.view.window, window.attachedSheet == nil else { return true }
-            pending = true; let token = UUID(); request = token
-            pendingJob = validation.check(items) { [weak self, weak window, weak controller] error in
+            pending = true; pendingWindow = window; let token = UUID(); request = token
+            // AppKit may legitimately have no key window (e.g. after returning
+            // from an external Open). Reject a changed key window, not nil.
+            let keyWindowAtRequest = NSApp.keyWindow
+            pendingJob = validation.check(items) { [weak self, weak window, weak controller, weak keyWindowAtRequest] error in
                 guard let self, self.request == token else { return }
                 self.pending = false; self.pendingJob = nil
                 guard let window, let controller, window.isVisible, !NativeDeleteShortcut.isEditing(in: controller) else { return }
-                if let error { self.showError(error.localizedDescription, window: window); return }
                 // Selection/focus may change while local CLI status is running.
                 guard NativeDeleteShortcut.controller(in: window) === controller,
                       let selected = NativeOpenCapture.selectedNodes(in: controller),
-                      case .files(let current) = NativeOpenCapture.capture(selected, mounts: self.mounts, roots: self.roots, generation: nativeMountGeneration),
-                      current == items else { return }
-                self.present(items, window: window)
+                      case .files(let current) = NativePreviewCapture.capture(selected, mounts: self.mounts, roots: self.roots, generation: nativeMountGeneration),
+                      current == items, NSApp.keyWindow === keyWindowAtRequest else { return }
+                if let error { self.showError(error.localizedDescription, window: window); return }
+                self.present(items, window: window, controller: controller)
             }
         }
         return true
     }
 
-    private func present(_ items: [NativeOpenItem], window: NSWindow) {
+    private func present(_ items: [NativeOpenItem], window: NSWindow, controller: NSViewController) {
         session?.close()
         let next = NativePreviewSession(items: items, window: window)
         session = next
+        sourceController = controller
+        sourceView = nativeDescendants(controller.view, as: NSOutlineView.self).first(where: { !$0.isHiddenOrHasHiddenAncestor }) ??
+            nativeDescendants(controller.view, as: NSCollectionView.self).first(where: { !$0.isHiddenOrHasHiddenAncestor })
+        selectedItems = items
+        next.onNavigate = { [weak self, weak next] event in
+            guard let self, let next, self.session === next, self.validSource(), let view = self.sourceView else { return false }
+            view.keyDown(with: event)
+            self.refreshSelection()
+            return true
+        }
         next.onFailure = { [weak self, weak window] in
             self?.showError("系统 Quick Look 未取得预览控制权，请重新选择文件。", window: window)
         }
         next.onEnd = { [weak self, weak next, weak window] in
             guard let self, self.session === next else { return }
             self.timer?.invalidate(); self.timer = nil; self.session = nil
+            self.selectionRequest = UUID(); self.selectionJob?.cancel(); self.selectionJob = nil
+            self.selectionDebounce?.cancel(); self.selectionDebounce = nil
+            self.sourceController = nil; self.sourceView = nil; self.selectedItems = []
             // Quick Look exposes no render-completion callback. Recheck at the
             // session's end as well as during the entire visible lifetime.
-            self.validation.identity(items) { [weak self, weak window] error in
-                if let error { self?.showError(error.localizedDescription, window: window) }
+            let endedRequest = self.request, endedSelection = self.selectionRequest
+            self.validation.identity(next?.items.map(\.item) ?? items) { [weak self, weak window] error in
+                guard let self, self.session == nil, !self.pending,
+                      self.request == endedRequest, self.selectionRequest == endedSelection else { return }
+                if let error { self.showError(error.localizedDescription, window: window) }
             }
         }
         guard next.present() else {
             next.close(); showError("系统 Quick Look 未取得预览控制权，请重新选择文件。", window: window); return
         }
-        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self, weak next] _ in
+        let timer = Timer(timeInterval: 0.15, repeats: true) { [weak self, weak next] _ in
             guard let self, let next, self.session === next else { return }
             guard next.isVisible, next.sourceWindow?.isVisible == true else { next.close(); return }
+            guard self.validSource() else { next.close(); return }
+            self.refreshSelection()
             guard !self.checking else { return }
             self.checking = true
-            self.validation.identity(items) { [weak self, weak next] error in
+            self.validation.identity(next.items.map(\.item)) { [weak self, weak next] error in
                 guard let self else { return }; self.checking = false
                 guard let next, self.session === next else { return }
                 if error != nil { next.close() }
             }
         }
         self.timer = timer; RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func validSource() -> Bool {
+        guard let controller = sourceController, let view = sourceView, let window = session?.sourceWindow,
+              controller.view.window === window, view.window === window, !view.isHiddenOrHasHiddenAncestor,
+              !NativeDeleteShortcut.isEditing(in: controller) else { return false }
+        return true
+    }
+
+    /// Read only the current selection. Never enumerate a directory or retain
+    /// a snapshot of row indexes: sorting and expansion remain owned by Sheru.
+    private func refreshSelection() {
+        guard let session, validSource(), let controller = sourceController,
+              let nodes = NativeOpenCapture.selectedNodes(in: controller) else { return }
+        guard case .files(let current) = NativePreviewCapture.capture(nodes, mounts: mounts, roots: roots, generation: nativeMountGeneration) else {
+            session.close()
+            return
+        }
+        guard current != selectedItems else { return }
+        selectedItems = current
+        selectionJob?.cancel(); selectionJob = nil
+        selectionDebounce?.cancel()
+        let token = UUID(); selectionRequest = token
+        let work = DispatchWorkItem { [weak self, weak session] in
+            guard let self, let session, self.session === session, self.selectionRequest == token else { return }
+            self.selectionJob = self.validation.check(current) { [weak self, weak session] error in
+                guard let self, let session, self.session === session, self.selectionRequest == token else { return }
+                self.selectionJob = nil
+                guard self.validSource() else { session.close(); return }
+                // The UI may have changed before this asynchronous callback.
+                guard let controller = self.sourceController,
+                      let nodes = NativeOpenCapture.selectedNodes(in: controller),
+                      case .files(let latest) = NativePreviewCapture.capture(nodes, mounts: self.mounts, roots: self.roots, generation: nativeMountGeneration),
+                      latest == current else { self.refreshSelection(); return }
+                if let error {
+                    let window = session.sourceWindow
+                    session.close(); self.showError(error.localizedDescription, window: window)
+                    return
+                }
+                session.replace(current)
+            }
+        }
+        selectionDebounce = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: work)
     }
 
     private func showError(_ message: String, window: NSWindow?) {

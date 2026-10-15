@@ -1,6 +1,7 @@
 import AppKit
 import QuickLookUI
 import ObjectiveC
+import Darwin
 
 private final class PreviewMockResolver: NativeOpenResolving {
     var snapshot: NativeOpenStatus
@@ -79,6 +80,41 @@ struct NativePreviewTests {
         }
         try check(!NativePreviewShortcut.matches(key(53)), "Escape is native")
         try check(!NativePreviewShortcut.matches(key(type: .keyUp)), "key up is native")
+        // Cover every combination of shortcut modifiers, including Shift plus
+        // a forbidden modifier. Arrow events commonly also carry numericPad
+        // and function flags; those must not block source-list navigation.
+        let shortcutModifiers: [NSEvent.ModifierFlags] = [.command, .control, .option, .shift]
+        let arrowFlags: NSEvent.ModifierFlags = [.capsLock, .numericPad, .function]
+        for mask in 0..<16 {
+            var modifiers: NSEvent.ModifierFlags = []
+            for (bit, modifier) in shortcutModifiers.enumerated() where mask & (1 << bit) != 0 {
+                modifiers.insert(modifier)
+            }
+            for incidentalFlags: NSEvent.ModifierFlags in [[], arrowFlags] {
+                let flags = modifiers.union(incidentalFlags)
+                let context = "modifier mask \(mask), flags \(flags.rawValue)"
+                try check(NativePreviewShortcut.matches(key(modifiers: flags)) == (mask == 0),
+                          "space accepts only plain shortcut modifiers: \(context)")
+                try check(NativePreviewShortcut.escape(key(53, modifiers: flags)) == (mask == 0),
+                          "Escape accepts only plain shortcut modifiers: \(context)")
+                for code: UInt16 in [123, 124, 125, 126] {
+                    try check(NativePreviewShortcut.navigation(key(code, modifiers: flags)) == (mask & 7 == 0),
+                              "arrow \(code) allows Shift but rejects command/control/option: \(context)")
+                }
+            }
+        }
+        for code: UInt16 in [123, 124, 125, 126] {
+            try check(!NativePreviewShortcut.navigation(key(code, type: .keyUp)), "arrow \(code) key up passes through")
+            try check(NativePreviewShortcut.navigation(key(code, modifiers: [.shift, .numericPad], repeatKey: true)),
+                      "repeated Shift-arrow \(code) remains navigable")
+        }
+        for code: UInt16 in [0, 36, 48, 49, 53, 115, 119, 116, 121] {
+            try check(!NativePreviewShortcut.navigation(key(code)), "non-arrow \(code) is never list navigation")
+        }
+        for code: UInt16 in [0, 36, 49, 123, 124, 125, 126] {
+            try check(!NativePreviewShortcut.escape(key(code)), "non-Escape \(code) cannot close preview")
+        }
+        try check(!NativePreviewShortcut.escape(key(53, type: .keyUp)), "Escape key up cannot close preview")
         let preview = NativePreview()
         try check(!preview.handle(event: key(53)) && !preview.handle(event: key(modifiers: .command)), "top-level unrelated-event guard does not create panel")
         for (current, delta, count, expected) in [(0, -1, 3, 0), (0, 1, 3, 1), (1, 1, 3, 2), (2, 1, 3, 2), (2, -1, 3, 1)] {
@@ -86,6 +122,15 @@ struct NativePreviewTests {
         }
         try check(NativePreviewShortcut.nextIndex(0, delta: 1, count: 0) == nil, "no navigation for empty datasource")
         try check(NativePreviewShortcut.nextIndex(Int.max, delta: 1, count: 3) == nil, "invalid index cannot overflow")
+        for (current, delta, count) in [(-1, 1, 3), (3, -1, 3), (0, 1, -1), (0, 0, 3), (0, Int.min, 3), (0, Int.max, 3)] {
+            try check(NativePreviewShortcut.nextIndex(current, delta: delta, count: count) == nil,
+                      "invalid navigation rejected: index \(current), delta \(delta), count \(count)")
+        }
+        for delta in [-1, 1] {
+            try check(NativePreviewShortcut.nextIndex(0, delta: delta, count: 1) == 0, "single-item navigation stays at zero")
+        }
+        try check(NativePreviewShortcut.nextIndex(Int.max - 1, delta: 1, count: Int.max) == Int.max - 1,
+                  "last valid index clamps without overflow")
 
         let mount = NativeMount(mountID: UUID(), root: "/tmp/CloudMount Preview", readOnly: true, state: "mounted")
         let first = NativeOpenItem(mount: mount, path: "目录 空格/Figure 1.ai", generation: "g1")
@@ -107,12 +152,112 @@ struct NativePreviewTests {
         }
         if case .files(let items) = captured([fileNode]) { try check(items == [first], "reuse capture produces exact original namespace") }
         else { throw bridgeError("file capture failed") }
-        if case .native = captured([folderNode]) { try check(true, "directory preview remains native") } else { throw bridgeError("folder intercepted") }
+        if case .native = captured([folderNode]) { try check(true, "ordinary Open directory navigation remains native") } else { throw bridgeError("folder intercepted") }
         if case .native = captured([PreviewLocalNode(localURL: URL(fileURLWithPath: "/tmp/unrelated.txt"), isDirectory: false)]) {
             try check(true, "non-CloudMount remains native")
         } else { throw bridgeError("unrelated intercepted") }
         if case .rejected = captured([fileNode, folderNode]) { try check(true, "mixed file/folder never falls back to connector export") }
         else { throw bridgeError("mixed selection accepted") }
+
+        // Capture reads only the supplied node fields. No directory listing,
+        // filesystem fixture, application, or Quick Look panel is needed here.
+        func previewCaptured(_ nodes: [Any], mounts: [NativeMount]? = nil, roots: [String]? = nil,
+                             generation: String? = "g1") -> NativeOpenCapture.Result {
+            NativePreviewCapture.capture(nodes, mounts: mounts ?? [mount], roots: roots ?? [mount.root], generation: { _ in generation })
+        }
+        func checkPreviewFiles(_ nodes: [Any], expected: [NativeOpenItem], description: String) throws {
+            guard case .files(let items) = previewCaptured(nodes) else { throw bridgeError("FAIL: " + description) }
+            try check(items == expected && NativePreviewShortcut.valid(items), description)
+        }
+        let folderItem = NativeOpenItem(mount: mount, path: "folder", generation: "g1", isDirectory: true)
+        let nestedFolderItem = NativeOpenItem(mount: mount, path: "目录 空格/子目录 #1", generation: "g1", isDirectory: true)
+        let nestedFolderNode = PreviewLocalNode(localURL: nestedFolderItem.url, isDirectory: true)
+        try checkPreviewFiles([folderNode], expected: [folderItem], description: "preview captures local folder with directory flag and original URL")
+        try checkPreviewFiles([nestedFolderNode, folderNode], expected: [nestedFolderItem, folderItem],
+                              description: "preview preserves multiple local directories and selection order")
+        try checkPreviewFiles([folderNode, fileNode], expected: [folderItem, first], description: "preview accepts folder then file in original order")
+        try checkPreviewFiles([fileNode, folderNode], expected: [first, folderItem], description: "preview accepts file then folder in original order")
+        try checkPreviewFiles([folderNode, fileNode, folderNode], expected: [folderItem, first],
+                              description: "preview deduplicates repeated directories without changing order")
+        if case .native = captured([folderNode, nestedFolderNode]) {
+            try check(true, "ordinary Open still leaves multiple local directories to native navigation")
+        } else { throw bridgeError("FAIL: ordinary Open intercepted directory navigation") }
+        try check(!first.isDirectory && folderItem.isDirectory, "NativeOpenItem defaults to file and preserves explicit directory classification")
+        if case .native = previewCaptured([]) { try check(true, "empty preview selection remains native") }
+        else { throw bridgeError("FAIL: empty preview selection intercepted") }
+        let unrelatedFolder = PreviewLocalNode(localURL: URL(fileURLWithPath: mount.root + "-other/folder"), isDirectory: true)
+        if case .native = previewCaptured([unrelatedFolder]) { try check(true, "preview root ownership respects path component boundaries") }
+        else { throw bridgeError("FAIL: neighboring root claimed") }
+
+        // Collect security failures so a known implementation regression does
+        // not hide the remaining capture and lifecycle checks. These assertions
+        // still fail the executable; never bless normalization as safe behavior.
+        var captureRegressions: [String] = []
+        func checkPreviewRejected(_ result: NativeOpenCapture.Result, _ description: String) throws {
+            if case .rejected = result { try check(true, description) }
+            else { captureRegressions.append(description) }
+        }
+        for directory in [false, true] {
+            let kind = directory ? "directory" : "file"
+            let rootNode = PreviewLocalNode(localURL: URL(fileURLWithPath: mount.root), isDirectory: directory)
+            try checkPreviewRejected(previewCaptured([rootNode]), "preview rejects mount root classified as \(kind)")
+            for path in [".cloudmount-status.json", ".cloudmount-trash", ".cloudmount-trash/receipt", ".cloudmount-internal/child"] {
+                let node = PreviewLocalNode(localURL: URL(fileURLWithPath: mount.root + "/" + path), isDirectory: directory)
+                try checkPreviewRejected(previewCaptured([node]), "preview rejects synthetic \(kind): \(path)")
+            }
+            for path in ["folder/../folder", "./folder", "folder//child", ".cloudmount-trash/../folder", "../outside"] {
+                let url = URL(fileURLWithPath: mount.root + "/" + path)
+                try check(url.path != url.standardizedFileURL.path, "noncanonical \(kind) fixture preserves raw components: \(path)")
+                let node = PreviewLocalNode(localURL: url, isDirectory: directory)
+                try checkPreviewRejected(previewCaptured([node]), "preview rejects noncanonical \(kind): \(path)")
+                if !directory {
+                    if case .rejected = captured([node]) { try check(true, "ordinary Open rejects same noncanonical path: \(path)") }
+                    else { throw bridgeError("FAIL: ordinary Open accepted noncanonical path") }
+                }
+            }
+        }
+        try checkPreviewRejected(previewCaptured([folderNode, unrelatedFolder]), "preview rejects mixed owned and unrelated directories")
+        try checkPreviewRejected(previewCaptured([fileNode, unrelatedFolder]), "preview rejects owned file mixed with unrelated directory")
+        struct UnclassifiedPreviewNode { let localURL: URL }
+        try checkPreviewRejected(previewCaptured([UnclassifiedPreviewNode(localURL: folderItem.url)]), "preview rejects owned node without directory classification")
+        try checkPreviewRejected(previewCaptured([folderNode], generation: nil), "preview rejects directory with unavailable mount generation")
+        try checkPreviewRejected(previewCaptured([folderNode], mounts: []), "preview rejects historical root with no current mount")
+        let unavailableMount = NativeMount(mountID: mount.mountID, root: mount.root, readOnly: true, state: "unmounted")
+        try checkPreviewRejected(previewCaptured([folderNode], mounts: [unavailableMount]), "preview rejects unmounted directory")
+        try checkPreviewRejected(previewCaptured([folderNode], mounts: [mount, mount]), "preview rejects ambiguous duplicate mounts")
+        let overlappingMount = NativeMount(mountID: UUID(), root: mount.root + "/folder", readOnly: true, state: "mounted")
+        try checkPreviewRejected(previewCaptured([PreviewLocalNode(localURL: URL(fileURLWithPath: overlappingMount.root + "/child"), isDirectory: true)],
+                                                 mounts: [mount, overlappingMount]), "preview rejects directory under overlapping roots")
+        try checkPreviewFiles(Array(repeating: folderNode, count: 256), expected: [folderItem], description: "preview accepts 256 nodes before stable deduplication")
+        try checkPreviewRejected(previewCaptured(Array(repeating: folderNode, count: 257)), "preview bounds node count before deduplication")
+
+        // Exercise the real descriptor-relative validator against local-only
+        // fixtures, including S_IFDIR and symlink rejection. No mount or CLI.
+        let fixture = FileManager.default.temporaryDirectory.appendingPathComponent("cloudmount-preview-\(UUID().uuidString)").standardizedFileURL
+        try FileManager.default.createDirectory(at: fixture, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: fixture) }
+        try FileManager.default.createDirectory(at: fixture.appendingPathComponent("folder/child"), withIntermediateDirectories: true)
+        try Data("preview fixture".utf8).write(to: fixture.appendingPathComponent("file.txt"))
+        try FileManager.default.createSymbolicLink(atPath: fixture.appendingPathComponent("directory-link").path,
+                                                  withDestinationPath: fixture.appendingPathComponent("folder").path)
+        var filesystem = statfs()
+        guard statfs(fixture.path, &filesystem) == 0 else { throw bridgeError("FAIL: preview fixture statfs") }
+        let localGeneration = "\(filesystem.f_fsid.val.0):\(filesystem.f_fsid.val.1)"
+        let fixtureMount = NativeMount(mountID: UUID(), root: fixture.path, readOnly: true, state: "mounted")
+        let actualResolver = NativeOpenResolver()
+        for path in ["folder", "folder/child"] {
+            try actualResolver.validateFile(NativeOpenItem(mount: fixtureMount, path: path, generation: localGeneration, isDirectory: true))
+            try check(true, "real validator accepts explicit directory: \(path)")
+        }
+        try actualResolver.validateFile(NativeOpenItem(mount: fixtureMount, path: "file.txt", generation: localGeneration))
+        try check(true, "real validator retains regular-file default")
+        for (path, directory) in [("folder", false), ("file.txt", true), ("directory-link", true), ("directory-link/child", true),
+                                  ("folder/../folder", true), (".cloudmount-trash", true), ("", true)] {
+            var rejected = false
+            do { try actualResolver.validateFile(NativeOpenItem(mount: fixtureMount, path: path, generation: localGeneration, isDirectory: directory)) }
+            catch { rejected = true }
+            try check(rejected, "real validator rejects type mismatch, symlink or unsafe path: \(path), directory=\(directory)")
+        }
 
         var kernel: String? = "g1"
         let document = NativePreviewItem(first, generation: { _ in kernel })
@@ -128,6 +273,84 @@ struct NativePreviewTests {
         try check(!session.present() && !session.isVisible, "absent source window cannot display panel")
         var endings = 0; session.onEnd = { endings += 1 }; session.close(); session.close()
         try check(endings == 1 && session.items.allSatisfy({ !$0.available }), "session end releases callbacks once and invalidates all items")
+
+        // Retain the actual QL items a renderer could still hold. A replacement
+        // must revoke these objects even when their paths remain selected.
+        // Nil source windows keep all lifecycle tests independent of QL panels.
+        let third = NativeOpenItem(mount: mount, path: "new selection.pdf", generation: "g1")
+        let replacingSession = NativePreviewSession(items: [first, second], window: nil)
+        let originalItems = replacingSession.items
+        var replacementEndings = 0
+        replacingSession.onEnd = {
+            replacementEndings += 1
+            replacingSession.replace([third, first])
+        }
+        replacingSession.replace([second, third, first])
+        try check(originalItems.allSatisfy { !$0.available && $0.previewItemURL == nil },
+                  "replacement revokes all retained old QL items, including still-selected paths")
+        try check(replacingSession.numberOfPreviewItems(in: nil) == 3, "replacement grows datasource count")
+        for (index, expected) in [second, third, first].enumerated() {
+            let actual = replacingSession.previewPanel(nil, previewItemAt: index) as? NativePreviewItem
+            try check(actual?.item == expected && actual?.available == true, "replacement preserves new order at index \(index)")
+            try check(actual.map { item in !originalItems.contains { $0 === item } } == true,
+                      "replacement vends a fresh QL item at index \(index)")
+        }
+        try check(replacingSession.previewPanel(nil, previewItemAt: -1) == nil &&
+                  replacingSession.previewPanel(nil, previewItemAt: 3) == nil,
+                  "grown datasource rejects both out-of-range indexes")
+        let reorderedItems = replacingSession.items
+        replacingSession.replace([first, second, third])
+        try check(replacingSession.items.map(\.item) == [first, second, third] &&
+                  reorderedItems.allSatisfy { !$0.available && $0.previewItemURL == nil },
+                  "same-count reorder updates order and revokes previous objects")
+        let beforeShrink = replacingSession.items
+        replacingSession.replace([second])
+        try check(replacingSession.numberOfPreviewItems(in: nil) == 1 &&
+                  (replacingSession.previewPanel(nil, previewItemAt: 0) as? NativePreviewItem)?.item == second,
+                  "replacement shrinks datasource to the new selection")
+        try check(beforeShrink.allSatisfy { !$0.available && $0.previewItemURL == nil } &&
+                  replacingSession.previewPanel(nil, previewItemAt: 1) == nil &&
+                  replacingSession.previewPanel(nil, previewItemAt: 2) == nil,
+                  "shrink revokes previous items and removes formerly valid indexes")
+        let currentItems = replacingSession.items
+        let excessiveSelection = (0..<257).map { NativeOpenItem(mount: mount, path: "file-\($0).txt", generation: "g1") }
+        let invalidReplacements: [[NativeOpenItem]] = [[], [second, second], excessiveSelection,
+            [NativeOpenItem(mount: mount, path: "../escape", generation: "g1")],
+            [NativeOpenItem(mount: mount, path: "", generation: "g1")],
+            [NativeOpenItem(mount: mount, path: "new.txt", generation: "")]]
+        for (index, invalid) in invalidReplacements.enumerated() {
+            replacingSession.replace(invalid)
+            try check(replacingSession.items.count == 1 && replacingSession.items.first === currentItems.first &&
+                      currentItems.allSatisfy(\.available),
+                      "invalid replacement \(index) preserves existing QL objects and availability")
+        }
+        try check(replacementEndings == 0, "valid and rejected replacements do not end session")
+        replacingSession.close()
+        try check(replacementEndings == 1 && replacingSession.items.count == 1 &&
+                  replacingSession.items.first === currentItems.first,
+                  "replacement from onEnd cannot resurrect closing session")
+        replacingSession.replace([third])
+        replacingSession.close()
+        try check(replacementEndings == 1 && replacingSession.items.count == 1 &&
+                  replacingSession.items.first === currentItems.first &&
+                  currentItems.allSatisfy { !$0.available && $0.previewItemURL == nil },
+                  "late replacement after close cannot change datasource or restore URLs")
+
+        let maximumSession = NativePreviewSession(items: [first], window: nil)
+        let beforeMaximum = maximumSession.items
+        maximumSession.replace(Array(excessiveSelection.prefix(256)))
+        try check(maximumSession.numberOfPreviewItems(in: nil) == 256 && maximumSession.items.allSatisfy(\.available) &&
+                  beforeMaximum.allSatisfy { !$0.available && $0.previewItemURL == nil },
+                  "maximum 256 distinct replacement items accepted and old items revoked")
+        try check((maximumSession.previewPanel(nil, previewItemAt: 255) as? NativePreviewItem)?.item == excessiveSelection[255] &&
+                  maximumSession.previewPanel(nil, previewItemAt: 256) == nil,
+                  "maximum replacement retains last valid item and rejects next index")
+        let maximumItems = maximumSession.items
+        maximumSession.replace(excessiveSelection)
+        try check(maximumSession.items.count == 256 && zip(maximumSession.items, maximumItems).allSatisfy { $0 === $1 && $0.available },
+                  "257 distinct items rejected without invalidating the maximum valid selection")
+        maximumSession.close()
+        try check(maximumItems.allSatisfy { !$0.available && $0.previewItemURL == nil }, "close revokes every item in maximum selection")
 
         let anchor = NSResponder(), original = NSResponder(), tail = NSResponder(), relay = NSResponder(), wrapper = NSResponder()
         anchor.nextResponder = original; original.nextResponder = tail
@@ -258,6 +481,11 @@ struct NativePreviewTests {
         try wait { verified }
         try check(identityError?.localizedDescription.contains("重新挂载") == true && identityResolver.statusCalls == 0,
                   "preview completion rechecks identity without content or application access")
+        if !captureRegressions.isEmpty {
+            print("Native preview: \(checks) checks passed; \(captureRegressions.count) capture regressions failed; no Quick Look panel, GUI or application opened")
+            for failure in captureRegressions { print("FAIL: " + failure) }
+            throw bridgeError("Preview capture must reject unsafe paths: \(captureRegressions.count) regression failures")
+        }
         print("Native preview: \(checks) checks passed; no Quick Look panel, GUI or application opened")
     }
 }

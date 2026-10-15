@@ -1,0 +1,102 @@
+{
+  "date": "2026-10-15",
+  "cloudmount": {
+    "version": "0.2.11",
+    "build": "17",
+    "installed": true
+  },
+  "sheru": {
+    "base_version": "0.1.17",
+    "bridge_version": "0.2.11",
+    "installed": true,
+    "runtime_verified": true,
+    "bridge_sha256": "85c9da18146ddebf8c6998e8ecb42ddb758e5d503cb836b850ed9554d92752a9"
+  },
+  "automated": {
+    "swift": {
+      "passed": 128,
+      "failed": 0,
+      "skipped": 0
+    },
+    "native_checks": {
+      "bridge": 45,
+      "watch": 9,
+      "actions": 80,
+      "open": 186,
+      "thumbnails": 36,
+      "thumbnail_render": 64,
+      "preview": 476,
+      "favorites_drag": 68
+    },
+    "native_total": 964,
+    "connector_contract_groups": 4,
+    "notes": [
+      "favorites-drag rerun passed after fixing runner module name",
+      "final preview source rerun passed 476 checks"
+    ]
+  },
+  "installed_ui": [
+    "Space opens selected AI",
+    "Down changes preview from first to second AI",
+    "Escape closes preview; Down selects third AI",
+    "offline available badges and content thumbnails visible",
+    "MSTE favorite retained"
+  ],
+  "candidate_ui": [
+    "single selection continuous navigation",
+    "multiple selection left/right and close preserves selection",
+    "folder preview and outline arrows",
+    "icon grid geometry",
+    "text preview forwards Down",
+    "rename editing keeps Space and Escape",
+    "nested rename and duplicate preserve expansion",
+    "Cmd+Down opens directory and original mounted file",
+    "Cmd+Up parent navigation",
+    "copy/paste after destination loaded verified against fixture content",
+    "permanent delete confirmation cancelled; file retained",
+    "single Open With menu and CloudMount actions",
+    "fish input does not trigger preview; terminal session closed",
+    "offline cached text preview navigation after server stopped"
+  ],
+  "not_retested": [
+    "confirmed GUI permanent deletion",
+    "all badge states",
+    "Finder extension GUI",
+    "all file formats",
+    "all Open With targets",
+    "drag into Favorites"
+  ],
+  "remaining_limits": [
+    "connector cross-connection copy/move rejected",
+    "connector terminal unavailable; local mount terminal works",
+    "connector Copy Path and Reveal in Finder disabled",
+    "paste before destination finishes loading can target previous directory",
+    "other new-folder/dialog/drag refresh entry points not comprehensively hooked",
+    "outline restoration bounded to 8 seconds",
+    "Quick Look format coverage depends on installed providers",
+    "Finder tags, Spotlight, smart folders, gallery/column views, AirDrop and general undo not implemented or fully assessed",
+    "no trash or undelete by retained user policy",
+    "bridge pinned to verified Sheru arm64 0.1.17"
+  ],
+  "installation": {
+    "strict_codesign_verified": true,
+    "cloudmount_build_manifest_verified": true,
+    "atomic_exchange": true,
+    "old_apps_backed_up": true,
+    "normal_unmount_before_update": true,
+    "forced_unmount": false,
+    "connections_restored": 2,
+    "connections_online": true,
+    "queued": 0,
+    "uploading": 0,
+    "errors": 0,
+    "conflicts": 0,
+    "test_fixture_disconnected": true,
+    "test_server_stopped": true
+  },
+  "safety": {
+    "research_files_used_read_only": true,
+    "production_mount_paths_and_cache_preserved": true,
+    "permanent_delete_policy_preserved": true
+  }
+}

@@ -15,7 +15,7 @@ import sys
 import tempfile
 
 
-BRIDGE_VERSION = "0.2.9"
+BRIDGE_VERSION = "0.2.11"
 SHERU_VERSION = "0.1.17"
 BUNDLE_IDENTIFIER = "tech.typesafe.sheru"
 OFFICIAL_EXECUTABLE_SHA256 = "59f8cba6239f1aa59dac3892d922516d30ceefdfa6e7df7d06a79f61cf6666db"

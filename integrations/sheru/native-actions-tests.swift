@@ -119,6 +119,7 @@ struct NativeActionsTests {
         try editingGuardChecks(check: check)
 
         try outlineStateChecks(mount: mount, check: check)
+        try refreshChecks(mount: mount, check: check)
         print("Native actions: \(checks) checks passed")
     }
 
@@ -187,6 +188,172 @@ struct NativeActionsTests {
         try check(afterOrigin.x.isFinite && afterOrigin.y.isFinite && afterOrigin.y >= 0, "restored scroll position is valid")
         try check(abs(afterOrigin.y - priorOrigin.y) < 1.0, "restore returns the outline to its captured scroll position")
     }
+
+    private static func refreshChecks(mount: NativeMount, check: (Bool, String) throws -> Void) throws {
+        let source = OutlineFixture(mount: mount, deletedName: "delete.txt", reverse: false)
+        let controller = RefreshController()
+        let aggregate = AggregateNode(provider: AggregateProvider(id: "cloudmount"), path: "")
+        controller.root = aggregate
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 320, height: 100))
+        let outline = NSOutlineView(frame: NSRect(x: 0, y: 0, width: 320, height: 1_000))
+        let column = NSTableColumn(identifier: .init("name"))
+        outline.addTableColumn(column); outline.outlineTableColumn = column; outline.rowHeight = 40
+        outline.dataSource = source; outline.delegate = controller
+        scroll.documentView = outline; controller.view = scroll
+        let container = NSView(frame: scroll.frame)
+        container.addSubview(scroll)
+        let window = NSWindow(contentRect: container.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = container // Never order front, activate, or send desktop input.
+        var generation = "first"
+        let generations = { [mount.root: generation] }
+        func expand() {
+            outline.expandItem(source.root); outline.expandItem(source.node("grand")); outline.expandItem(source.node("parent"))
+        }
+        func reload() {
+            source.replace(mount: mount, deletedName: nil, reverse: true)
+            outline.reloadData()
+        }
+        func capture(deleted: Set<NativeBadgeTarget> = []) throws -> NativeOutlineRefresh {
+            guard let refresh = NativeOutlineRefresh(controller: controller, mounts: [mount], deleted: deleted,
+                                                     mountGenerations: generations) else { throw bridgeError("FAIL: refresh capture") }
+            return refresh
+        }
+        outline.reloadData(); expand()
+        outline.selectRowIndexes(IndexSet(integer: outline.row(forItem: source.node("survivor.txt"))), byExtendingSelection: false)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 60))
+        let origin = outline.visibleRect.origin
+        try check(NativeBadges.target(aggregate, mounts: [mount]) == nil, "aggregate has no single mount target")
+        try check(NativeOutlineRoot(aggregate, mounts: [mount]) == .remote(provider: "cloudmount", path: ""), "provider ID and empty path identify aggregate root")
+        try check(NativeOutlineRoot(AggregateNode(provider: AggregateProvider(id: "other"), path: ""), mounts: [mount]) == nil, "unrelated provider opts out")
+
+        let emptyDeletion = try capture()
+        controller.root = AggregateNode(provider: AggregateProvider(id: "cloudmount"), path: "")
+        emptyDeletion.step()
+        try check(!emptyDeletion.stopped, "same-path root assignment and empty deletion set do not complete before data refresh")
+        outline.collapseItem(source.node("grand"))
+        emptyDeletion.step()
+        try check(!emptyDeletion.stopped && !outline.isItemExpanded(source.node("grand")), "mere disappearance of old rows does not count as data refresh")
+        emptyDeletion.stop(); expand()
+        outline.selectRowIndexes(IndexSet(integer: outline.row(forItem: source.node("survivor.txt"))), byExtendingSelection: false)
+        scroll.contentView.scroll(to: origin)
+
+        let deletion = try capture(deleted: [NativeBadgeTarget(mountID: mount.mountID, path: "grand/parent/delete.txt")])
+        source.loading = true; outline.reloadData(); deletion.step()
+        try check(!deletion.stopped && outline.numberOfRows == 0, "empty loading phase does not complete restoration")
+        source.loading = false
+        reload()
+        deletion.step()
+        try check(deletion.stopped && outline.isItemExpanded(source.node("parent")), "aggregate deletion restores mount and nested parents after replacement")
+        try check(outline.selectedRowIndexes == IndexSet(integer: outline.row(forItem: source.node("survivor.txt"))), "refresh restores selection across sorting and deletion")
+        try check(abs(outline.visibleRect.origin.y - origin.y) < 1, "refresh restores actual clip scroll position")
+        try check(!outline.isItemExpanded(source.node("folded")), "refresh preserves originally folded directory")
+
+        let delayed = try capture()
+        source.delayGrandChildren = true; reload(); delayed.step()
+        try check(!delayed.stopped && outline.isItemExpanded(source.node("grand")), "replacement top rows start restoration but missing asynchronous descendants keep watch alive")
+        source.delayGrandChildren = false
+        outline.reloadItem(source.node("grand"), reloadChildren: true)
+        delayed.step()
+        try check(delayed.stopped && outline.isItemExpanded(source.node("parent")), "materialized descendants complete expansion and selection restoration")
+
+        let navigation = try capture()
+        controller.root = AggregateNode(provider: AggregateProvider(id: "cloudmount"), path: mount.mountID.uuidString)
+        navigation.step()
+        controller.root = aggregate; reload(); navigation.step()
+        try check(navigation.stopped && !outline.isItemExpanded(source.node("grand")), "navigation away and back permanently cancels old state")
+        expand()
+
+        let input = try capture()
+        input.begin()
+        guard let click = NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                             windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1) else { throw bridgeError("FAIL: input fixture") }
+        input.handleInput(click) // Exercise cancellation without posting an event.
+        outline.collapseItem(source.node("grand")); reload(); input.step()
+        try check(input.stopped && !outline.isItemExpanded(source.node("grand")), "user collapse input prevents later refresh from reopening directories")
+        expand()
+
+        let remount = try capture(); generation = "second"; reload(); remount.step()
+        try check(remount.stopped && !outline.isItemExpanded(source.node("grand")), "remount generation invalidates captured state")
+        expand()
+        let timeout = try capture(); timeout.step(now: ProcessInfo.processInfo.systemUptime + 9)
+        try check(timeout.stopped, "bounded watch expires even when operation never refreshes")
+
+        let replaced = try capture(); replaced.begin()
+        let next = try capture(); next.begin()
+        try check(replaced.stopped && !next.stopped, "new action cancels older restoration in the same browser container")
+        next.stop()
+
+        // Test the production ObjC wrapper, not just direct state.restore calls.
+        var armed: NativeOutlineRefresh?
+        NativeOutlineHooks.install(on: RefreshController.self) { owner, notification in
+            let renamed = notification.flatMap { NativeOutlineHooks.rename(controller: owner, notification: $0, mounts: [mount]) }
+            if notification != nil && renamed == nil { return nil }
+            armed = NativeOutlineRefresh(controller: owner, mounts: [mount], renamed: renamed, mountGenerations: generations)
+            return armed
+        }
+        let base = RefreshActionsController()
+        var baseCalls = 0
+        base.action = { baseCalls += 1 }
+        base.perform(NSSelectorFromString("paste:"), with: nil)
+        try check(baseCalls == 1 && armed == nil, "installing inherited action on subclass leaves superclass implementation unchanged")
+        controller.renameField = NSTextField()
+        controller.renameOriginalName = "survivor.txt"
+        controller.renameField.stringValue = "renamed.txt"
+        controller.renamingNode = source.node("survivor.txt")
+        outline.selectRowIndexes(IndexSet(integer: outline.row(forItem: controller.renamingNode)), byExtendingSelection: false)
+        controller.action = { source.survivorName = "renamed.txt"; reload() }
+        controller.perform(NSSelectorFromString("controlTextDidEndEditing:"), with: NSNotification(name: NSControl.textDidEndEditingNotification, object: controller.renameField))
+        try check(armed != nil && !outline.isItemExpanded(source.node("grand")), "editing commit hook captures before original action reloads")
+        armed?.step()
+        try check(armed?.stopped == true && outline.isItemExpanded(source.node("parent")), "Return-style editing commit restores nested mount expansion")
+        let selectedName = outline.item(atRow: outline.selectedRow) as? OutlineNode
+        try check(selectedName?.name == "renamed.txt", "rename maps selected path to submitted name")
+        armed = nil; controller.renameCancelled = true
+        controller.action = {}
+        controller.perform(NSSelectorFromString("controlTextDidEndEditing:"), with: NSNotification(name: NSControl.textDidEndEditingNotification, object: controller.renameField))
+        try check(armed == nil, "cancelled rename does not arm restoration")
+        controller.action = { reload() }
+        controller.perform(NSSelectorFromString("paste:"), with: nil); armed?.step()
+        try check(armed?.stopped == true && outline.isItemExpanded(source.node("parent")), "native paste hook restores after actual replacement")
+        for selector in ["pasteAndMove:", "duplicate:"] {
+            controller.perform(NSSelectorFromString(selector), with: nil); armed?.step()
+            try check(armed?.stopped == true && outline.isItemExpanded(source.node("parent")), "native \(selector) hook restores replacement listing")
+        }
+
+        let replacement = try capture()
+        scroll.removeFromSuperview()
+        let nextController = RefreshController()
+        nextController.root = aggregate
+        let nextScroll = NSScrollView(frame: scroll.frame)
+        let nextOutline = NSOutlineView(frame: outline.frame)
+        let nextColumn = NSTableColumn(identifier: .init("replacement"))
+        nextOutline.addTableColumn(nextColumn); nextOutline.outlineTableColumn = nextColumn
+        nextOutline.dataSource = source; nextOutline.delegate = nextController
+        nextScroll.documentView = nextOutline; nextController.view = nextScroll; container.addSubview(nextScroll)
+        source.replace(mount: mount, deletedName: nil, reverse: false); nextOutline.reloadData()
+        replacement.step()
+        try check(replacement.stopped && nextOutline.isItemExpanded(source.node("parent")), "replacement browser restores only inside original container and root")
+    }
+}
+
+private struct AggregateProvider { let id: String }
+private struct AggregateNode { let provider: AggregateProvider; let path: String }
+
+private class RefreshActionsController: NSViewController {
+    var action: () -> Void = {}
+    @objc func controlTextDidEndEditing(_ notification: Notification) { action() }
+    @objc func paste(_ sender: Any?) { action() }
+    @objc func pasteAndMove(_ sender: Any?) { action() }
+    @objc func duplicate(_ sender: Any?) { action() }
+}
+
+private final class RefreshController: RefreshActionsController, NSOutlineViewDelegate {
+    var root: Any = AggregateNode(provider: AggregateProvider(id: "cloudmount"), path: "")
+    var renameField = NSTextField()
+    var renameOriginalName = ""
+    var renameCancelled = false
+    var renamingNode: OutlineNode?
+    func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? { nil }
 }
 
 private struct FavoriteNode {
@@ -202,6 +369,9 @@ private final class OutlineNode {
 }
 
 private final class OutlineFixture: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
+    var survivorName = "survivor.txt"
+    var loading = false
+    var delayGrandChildren = false
     private var mount: NativeMount
     private var deletedName: String?
     private var reverse: Bool
@@ -225,16 +395,17 @@ private final class OutlineFixture: NSObject, NSOutlineViewDataSource, NSOutline
         nodes = ["root": make("root", ""), "grand": make("grand", "grand"),
                  "parent": make("parent", "grand/parent"), "folded": make("folded", "folded"),
                  "alpha.txt": make("alpha.txt", "grand/parent/alpha.txt"),
-                 "survivor.txt": make("survivor.txt", "grand/parent/survivor.txt"),
+                 "survivor.txt": make(survivorName, "grand/parent/" + survivorName),
                  "delete.txt": make("delete.txt", "grand/parent/delete.txt"),
                  "folded-child.txt": make("folded-child.txt", "folded/child.txt")]
         root = nodes["root"]
     }
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+        if loading { return 0 }
         guard let item = item as? OutlineNode else { return 1 }
         switch item.name {
         case "root": return 2
-        case "grand": return 1
+        case "grand": return delayGrandChildren ? 0 : 1
         case "parent": return deletedName == nil ? 2 : 3
         case "folded": return 1
         default: return 0

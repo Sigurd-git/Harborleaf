@@ -317,6 +317,18 @@ private final class CloudMountNativeBridge: NSObject, NSMenuItemValidation {
 
     private func refreshMounts() { watch.refresh() }
 
+    func preserveOutline(_ controller: NSViewController, notification: NSNotification?) -> NativeOutlineRefresh? {
+        guard nativeSnapshotIsFresh(sampled, maximumAge: 35) else { return nil }
+        let current = nativeMountGenerations()
+        let active = mounts.filter { generations[$0.mountID] != nil && current[$0.root] == generations[$0.mountID] }
+        if let notification {
+            guard let renamed = NativeOutlineHooks.rename(controller: controller, notification: notification, mounts: active) else { return nil }
+            return NativeOutlineRefresh(controller: controller, mounts: active, renamed: renamed)
+        }
+        guard !NativeDeleteShortcut.isEditing(in: controller) else { return nil }
+        return NativeOutlineRefresh(controller: controller, mounts: active)
+    }
+
     private func watchEvent(_ event: [String: Any]) {
         guard let kind = event["event"] as? String else { return }
         let now = ProcessInfo.processInfo.systemUptime
@@ -515,8 +527,8 @@ private final class CloudMountNativeBridge: NSObject, NSMenuItemValidation {
                 if context.action == "delete", completed > 0,
                    let callback = nativeField(controller, "onRefresh") as? (() -> Void) {
                     let outlineRefresh = NativeOutlineRefresh(controller: controller, selection: context.selection, mounts: self.mounts)
-                    callback()
                     outlineRefresh?.begin()
+                    callback()
                 }
             }
         }
@@ -569,7 +581,7 @@ public func cloudMountSheruInstall() {
     let info = Bundle.main.infoDictionary ?? [:]
     guard Bundle.main.bundleIdentifier == "tech.typesafe.sheru",
           info["CFBundleShortVersionString"] as? String == "0.1.17",
-          info["CloudMountNativeBridgeVersion"] as? String == "0.2.9",
+          info["CloudMountNativeBridgeVersion"] as? String == "0.2.11",
           info["CloudMountOriginalExecutableSHA256"] as? String == "59f8cba6239f1aa59dac3892d922516d30ceefdfa6e7df7d06a79f61cf6666db",
           let cls = NSClassFromString("Sheru.FileBrowserViewController"),
           objc_getAssociatedObject(cls, &installedKey) == nil,
@@ -587,6 +599,9 @@ public func cloudMountSheruInstall() {
     method_setImplementation(method, imp_implementationWithBlock(hook))
     NativeOpen.install(on: cls)
     NativeFavoritesDrag.install()
+    NativeOutlineHooks.install(on: cls) { controller, notification in
+        CloudMountNativeBridge.shared.preserveOutline(controller, notification: notification)
+    }
     for name in ["moveToTrash:", "deletePermanently:", "addToFavorites:", "removeFromFavorites:"] {
         let selector = NSSelectorFromString(name)
         guard let action = class_getInstanceMethod(cls, selector), method_getNumberOfArguments(action) == 3,

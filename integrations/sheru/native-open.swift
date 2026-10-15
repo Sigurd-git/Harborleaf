@@ -6,6 +6,7 @@ struct NativeOpenItem: Equatable {
     let mount: NativeMount
     let path: String
     let generation: String
+    var isDirectory: Bool = false
     var url: URL { URL(fileURLWithPath: mount.root, isDirectory: true).appendingPathComponent(path, isDirectory: false) }
     var key: String { mount.mountID.uuidString + ":" + generation + ":" + path }
 }
@@ -56,7 +57,7 @@ struct NativeOpenResolver: NativeOpenResolving {
             guard fstatat(descriptor, component, &metadata, AT_SYMLINK_NOFOLLOW) == 0 else {
                 throw bridgeError("无法访问「\(item.path)」：文件可能已移动、删除或当前离线。")
             }
-            let directory = index < components.count - 1
+            let directory = index < components.count - 1 || item.isDirectory
             guard metadata.st_mode & S_IFMT == (directory ? S_IFDIR : S_IFREG) else {
                 throw bridgeError("「\(item.path)」不是普通文件，或路径包含符号链接；已停止打开。")
             }
@@ -358,6 +359,18 @@ final class NativeOpen {
                 if event.windowNumber == click.window && event.timestamp - click.timestamp < 2 { return nil }
             }
             if event.type == .leftMouseDown { self.consumedClick = nil }
+            // Finder uses Command-Down to open. Sheru otherwise interprets it
+            // as jump-to-last-row; scope this alias to CloudMount selections.
+            if event.type == .keyDown, event.keyCode == 125,
+               event.modifierFlags.intersection([.command, .shift, .control, .option]) == .command,
+               let controller = NativeDeleteShortcut.controller(in: event.window ?? NSApp.keyWindow),
+               !NativeDeleteShortcut.isEditing(in: controller),
+               let nodes = NativeOpenCapture.selectedNodes(in: controller), !nodes.isEmpty,
+               nodes.allSatisfy({ NativeOpenCapture.owns($0, roots: self.roots) }) {
+                if event.isARepeat { return nil }
+                if self.handle(controller, nodes: nodes) { return nil }
+                if NSApp.sendAction(NSSelectorFromString("openSelection:"), to: nil, from: nil) { return nil }
+            }
             if event.type == .keyDown, event.keyCode == 31,
                event.modifierFlags.intersection([.command, .shift, .control, .option]) == .command,
                let controller = NativeDeleteShortcut.controller(in: event.window ?? NSApp.keyWindow),
