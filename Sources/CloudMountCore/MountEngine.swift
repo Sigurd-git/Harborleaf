@@ -568,8 +568,9 @@ public actor MountEngine {
             return
         }
         guard record.everMounted else { throw CloudMountError.pending("未确认的挂载，拒绝卸载。") }
-        let result = try await ProcessRunner.run(executable: URL(fileURLWithPath: "/usr/sbin/diskutil"), arguments: ["unmount", record.mountPath], timeout: 15)
-        guard result.status == 0, !LegacyMountEngine.anyMount(record.mountPath) else { throw CloudMountError.pending("普通卸载失败，已保留服务和待同步数据。") }
+        try await MountUnmount.unmount(mountPath: record.mountPath) {
+            LegacyMountEngine.anyMount(record.mountPath)
+        }
     }
     private func waitForExit(_ record: OfflineEngineSession, timeout: TimeInterval) async throws {
         let deadline = ProcessInfo.processInfo.systemUptime + timeout

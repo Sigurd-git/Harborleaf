@@ -119,6 +119,32 @@ final class FileIntegrationFixtureTests: XCTestCase {
             XCTAssertEqual((oldRequest["error"] as? [String: Any])?["code"] as? String, "invalidRequest")
             let rootDelete = try await response(integration, ["request": "action", "mountID": id, "action": "delete", "path": ""])
             XCTAssertEqual((rootDelete["error"] as? [String: Any])?["code"] as? String, "invalidPath")
+            // A hidden terminal is still a cwd holder. Exercise the real macOS
+            // refusal with a child we own, while local writes remain queued.
+            let holder = Process()
+            holder.executableURL = URL(fileURLWithPath: "/bin/sleep")
+            holder.arguments = ["60"]
+            holder.currentDirectoryURL = mountedRoot
+            holder.standardInput = FileHandle.nullDevice
+            holder.standardOutput = FileHandle.nullDevice
+            holder.standardError = FileHandle.nullDevice
+            try holder.run()
+            defer { if holder.isRunning { holder.terminate() } }
+            do {
+                try await engine.disconnect(profile.id)
+                XCTFail("a cwd holder must prevent ordinary unmount")
+            } catch {
+                XCTAssertTrue(error.localizedDescription.contains("sleep"), error.localizedDescription)
+                XCTAssertTrue(error.localizedDescription.contains(String(holder.processIdentifier)), error.localizedDescription)
+                XCTAssertTrue(error.localizedDescription.contains("cd ~"), error.localizedDescription)
+            }
+            XCTAssertTrue(LegacyMountEngine.anyMount(mountedRoot.path))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: paths.session(profile.id).path))
+            XCTAssertEqual(try Data(contentsOf: nested.appendingPathComponent("keep.txt")), immediateReplacement)
+            let retained = await engine.snapshot(profile.id)
+            XCTAssertTrue(retained.hasPendingWrites, "failed unmount must retain queued writes")
+            holder.terminate()
+            while holder.isRunning { try await Task.sleep(nanoseconds: 20_000_000) }
             try await engine.disconnect(profile.id)
             try await engine.connect(profile, secret: ConnectionSecret())
             let afterRestart = try await response(integration, deletion)

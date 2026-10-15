@@ -68,7 +68,8 @@
     "running_bridge_sha256_verified": true,
     "cloudmount_app_built": true,
     "cloudmount_app_installed": false,
-    "cloudmount_update_state": "Awaiting normal quit; UI automation cannot access the existing app window. Existing service left running."
+    "cloudmount_update_state": "Awaiting normal quit; UI automation cannot access the existing app window. Existing service left running.",
+    "superseded_by": "CloudMount 0.2.10 installed after busy-volume exit repair; see validation-unmount-0.2.10.json"
   },
   "limitations": [
     "Quick Look format coverage depends on installed macOS preview providers.",

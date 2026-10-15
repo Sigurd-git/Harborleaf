@@ -1,0 +1,79 @@
+{
+  "version": "0.2.10",
+  "build": 16,
+  "date": "2026-10-15",
+  "sheru_bridge": "0.2.9",
+  "root_cause": {
+    "process": "fish",
+    "parent": "Sheru",
+    "cwd_and_directory_handle_on_mount": true,
+    "hidden_terminal_session_remained_alive": true,
+    "sync_queue_empty": true,
+    "terminal_session_closed_normally": true,
+    "original_app_quit_confirmed_by_user": true
+  },
+  "fixes": [
+    "ordinary_unmount_occupant_diagnostics",
+    "connection_names_in_errors",
+    "actionable_release_instructions",
+    "retry_exit",
+    "main_run_loop_scheduling_for_retry",
+    "duplicate_exit_prompt_guard"
+  ],
+  "unit_and_integration_tests": {
+    "executed": 128,
+    "passed": 126,
+    "skipped": 2,
+    "failed": 0,
+    "new_unmount_tests": 9,
+    "skip_reason": "Optional Sheru signed staging/restore tests not rerun; bridge unchanged and verified in 0.2.9.",
+    "real_nfs_cwd_blocker": true,
+    "pending_content_and_session_preserved": true,
+    "release_and_normal_unmount": true,
+    "reconnect_and_queue_replay_content_match": true
+  },
+  "gui": {
+    "busy_mount_shows_process_pid_and_cwd": true,
+    "connection_name_shown": true,
+    "retry_exit_button_present": true,
+    "retry_after_release_exits_app_and_service": true,
+    "mount_and_session_removed": true,
+    "main_queue_retry_stall_detected_and_fixed": true
+  },
+  "installation": {
+    "version_verified": true,
+    "signature_verified": true,
+    "installed_binaries_match_build_manifest": true,
+    "atomic_replacement_with_backup": true,
+    "final_connections": {
+      "MSTE": {
+        "online": true,
+        "initialized": true,
+        "queued": 0,
+        "uploading": 0,
+        "errors": 0,
+        "conflicts": 0
+      },
+      "slab-mac": {
+        "online": true,
+        "initialized": true,
+        "queued": 0,
+        "uploading": 0,
+        "errors": 0,
+        "conflicts": 0
+      }
+    }
+  },
+  "preserved": {
+    "mste_mount_path": "~/CloudMount/MSTE",
+    "sheru_favorites": true,
+    "offline_cache": true,
+    "permanent_delete_policy": true,
+    "new_connection_added_during_verification": true
+  },
+  "limits": [
+    "No forced unmount or automatic termination of user programs.",
+    "Occupant diagnostics depend on process visibility and may miss transient or privileged holders.",
+    "Without an eligible main window, the standard modal alert remains, now scheduled through RunLoop."
+  ]
+}

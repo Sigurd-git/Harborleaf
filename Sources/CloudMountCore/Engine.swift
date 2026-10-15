@@ -419,8 +419,9 @@ public actor LegacyMountEngine {
             guard !Self.anyMount(record.mountPath) else { throw CloudMountError.pending("挂载路径被其他卷使用，拒绝卸载。") }
             return
         }
-        let output = try await ProcessRunner.run(executable: URL(fileURLWithPath: "/usr/sbin/diskutil"), arguments: ["unmount", record.mountPath], timeout: 15)
-        guard output.status == 0, !Self.anyMount(record.mountPath) else { throw CloudMountError.pending("普通卸载被拒绝：\(output.error) \(output.output)；服务仍保留。") }
+        try await MountUnmount.unmount(mountPath: record.mountPath) {
+            Self.anyMount(record.mountPath)
+        }
     }
     private func stop(_ record: EngineSession) async throws {
         guard Self.owned(record) else { throw CloudMountError.engine("停止前服务身份已改变，拒绝发送信号。") }

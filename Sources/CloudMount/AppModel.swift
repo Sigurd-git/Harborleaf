@@ -56,6 +56,7 @@ final class AppModel: ObservableObject {
     private var startupTask: Task<Void, Never>?
     private var pollTask: Task<Void, Never>?
     private var terminationTask: Task<Void, Never>?
+    private var terminationNotice: NSAlert?
     private var started = false
     private var collectingSnapshots = false
     private lazy var fileIntegration = FileIntegration(paths: paths)
@@ -597,6 +598,11 @@ final class AppModel: ObservableObject {
     func requestTermination(_ application: NSApplication) -> NSApplication.TerminateReply {
         if fatalError != nil { return .terminateNow }
         if quitting { return .terminateLater }
+        if let alert = terminationNotice {
+            NSApp.activate(ignoringOtherApps: true)
+            alert.window.makeKeyAndOrderFront(nil)
+            return .terminateCancel
+        }
         if settings.loginChangeInProgress {
             terminationAlert("正在更新登录启动设置。请等待系统操作完成后再退出 CloudMount。")
             return .terminateCancel
@@ -632,7 +638,7 @@ final class AppModel: ObservableObject {
                 self.quitting = false
                 self.activity = ""
                 application.reply(toApplicationShouldTerminate: false)
-                self.terminationAlert(failure + "\nCloudMount 会继续管理会话与上传队列。请检查网络、重试上传后再退出。")
+                self.terminationAlert(failure + "\n\nCloudMount 继续管理尚未断开的连接；请按上述原因处理后重试退出。", retry: true)
             } else {
                 self.pollTask?.cancel()
                 application.reply(toApplicationShouldTerminate: true)
@@ -641,26 +647,44 @@ final class AppModel: ObservableObject {
         return .terminateLater
     }
 
-    private func terminationAlert(_ message: String) {
+    private func terminationAlert(_ message: String, retry: Bool = false) {
+        // Do not nest runModal inside applicationShouldTerminate's callback.
+        // A sheet keeps the app responsive while the user releases a busy volume.
+        guard terminationNotice == nil else { return }
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.messageText = "退出已取消"
         alert.informativeText = message
         alert.alertStyle = .warning
         alert.addButton(withTitle: "继续管理连接")
-        alert.runModal()
+        if retry { alert.addButton(withTitle: "重试退出") }
+        terminationNotice = alert
+        let completion: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            self?.terminationNotice = nil
+            if retry && response == .alertSecondButtonReturn {
+                RunLoop.main.perform(inModes: [.common]) { NSApp.terminate(nil) }
+            }
+        }
+        if let window = NSApp.windows.first(where: { $0.canBecomeMain && $0.attachedSheet == nil && $0 !== alert.window }) {
+            window.makeKeyAndOrderFront(nil)
+            alert.beginSheetModal(for: window, completionHandler: completion)
+        } else {
+            // Menu-bar-only use has no document window to host a sheet.
+            RunLoop.main.perform(inModes: [.common]) { completion(alert.runModal()) }
+        }
     }
 
     private func drainForTermination() async -> String? {
         guard let engine else { return engineError ?? "挂载引擎不可用，无法确认会话已安全结束。" }
         var ids = Set(await engine.activeIDs())
         for profile in profiles where await engine.hasSession(profile.id) { ids.insert(profile.id) }
+        let names = Dictionary(uniqueKeysWithValues: profiles.map { ($0.id, $0.name) })
         // Every connection gets the same 120-second allowance, concurrently.
         let failures = await withTaskGroup(of: String?.self, returning: [String].self) { group in
             for id in ids {
                 group.addTask {
                     do { try await engine.disconnect(id, timeout: 120); return nil }
-                    catch { return "\(id.uuidString.prefix(8))：\(error.localizedDescription)" }
+                    catch { return "\(names[id] ?? String(id.uuidString.prefix(8)))：\(error.localizedDescription)" }
                 }
             }
             var failures: [String] = []

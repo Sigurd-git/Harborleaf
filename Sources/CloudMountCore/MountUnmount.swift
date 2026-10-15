@@ -1,0 +1,172 @@
+import Foundation
+
+/// Performs an ordinary macOS volume unmount and reports bounded, privacy-safe
+/// process diagnostics if the mount remains attached.
+public enum MountUnmount {
+    public typealias CommandRunner = (URL, [String], TimeInterval) async throws -> ProcessOutput
+
+    private static let diskutil = URL(fileURLWithPath: "/usr/sbin/diskutil")
+    private static let lsof = URL(fileURLWithPath: "/usr/sbin/lsof")
+    private static let diskutilTimeout: TimeInterval = 15
+    private static let diagnosticTimeout: TimeInterval = 3
+    private static let maximumProcesses = 8
+    private static let maximumMessageLength = 900
+
+    /// `isMounted` is checked both before and after diskutil so retries are
+    /// idempotent, including a non-zero diskutil exit after a successful detach.
+    public static func unmount(
+        mountPath: String,
+        isMounted: () -> Bool,
+        runner: CommandRunner? = nil
+    ) async throws {
+        guard !Task.isCancelled else { throw CancellationError() }
+        guard isMounted() else { return }
+
+        let run = runner ?? { executable, arguments, timeout in
+            try await ProcessRunner.run(executable: executable, arguments: arguments, timeout: timeout)
+        }
+
+        let unmountResult: ProcessOutput
+        do {
+            unmountResult = try await run(diskutil, ["unmount", mountPath], diskutilTimeout)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            if Task.isCancelled { throw CancellationError() }
+            guard isMounted() else { return }
+            try await reportUnmountFailure(
+                reason: safeReason(error.localizedDescription), mountPath: mountPath,
+                isMounted: isMounted, runner: run
+            )
+            return
+        }
+        try Task.checkCancellation()
+
+        guard unmountResult.status == 0, !isMounted() else {
+            if !isMounted() { return }
+            let reason = safeReason(unmountResult.error.isEmpty ? unmountResult.output : unmountResult.error)
+            try await reportUnmountFailure(
+                reason: reason.isEmpty ? "diskutil 未能卸载卷。" : reason,
+                mountPath: mountPath, isMounted: isMounted, runner: run
+            )
+            return
+        }
+    }
+
+    private static func reportUnmountFailure(
+        reason: String,
+        mountPath: String,
+        isMounted: () -> Bool,
+        runner: CommandRunner
+    ) async throws {
+        try Task.checkCancellation()
+        let diagnostic: [ProcessOccupant]?
+        do {
+            let result = try await runner(lsof, ["-nP", "-Fpcf", "+f", "--", mountPath], diagnosticTimeout)
+            try Task.checkCancellation()
+            guard isMounted() else { return }
+            diagnostic = result.status == 0 ? parseOccupants(String(result.output.prefix(64 * 1024))) : nil
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            try Task.checkCancellation()
+            guard isMounted() else { return }
+            diagnostic = nil
+        }
+
+        if let diagnostic, !diagnostic.isEmpty {
+            let occupants = diagnostic.prefix(maximumProcesses).map { item in
+                "\(item.command) (PID \(item.pid)\(item.hasWorkingDirectory ? "，当前目录在此卷" : ""))"
+            }.joined(separator: "；")
+            let omitted = diagnostic.count > maximumProcesses ? "；其余占用进程已省略" : ""
+            throw CloudMountError.pending(truncate(
+                "退出已取消：挂载点仍被进程占用。\(occupants)\(omitted)。请在终端执行 cd ~ 或关闭相关会话；先保存并关闭文档，再重试。服务与缓存已保留。",
+                to: maximumMessageLength
+            ))
+        }
+
+        let diagnosticNote = diagnostic == nil ? "未能取得占用进程诊断。" : "lsof 未发现占用进程。"
+        throw CloudMountError.pending(truncate(
+            "普通卸载失败，服务与缓存已保留。原因：\(reason)。\(diagnosticNote)请检查占用后重试。",
+            to: maximumMessageLength
+        ))
+    }
+
+    struct ProcessOccupant: Equatable {
+        let pid: Int32
+        let command: String
+        var hasWorkingDirectory: Bool
+    }
+
+    /// Parses only `p`, `c`, and `f` fields. In particular, lsof's `n` path
+    /// records are never retained or included in errors.
+    static func parseOccupants(_ output: String) -> [ProcessOccupant] {
+        var entries: [Int32: ProcessOccupant] = [:]
+        var currentPID: Int32?
+        var currentCommand = ""
+
+        func commit() {
+            guard let pid = currentPID, !currentCommand.isEmpty else { return }
+            if entries[pid] == nil, entries.count < maximumProcesses + 1 {
+                entries[pid] = ProcessOccupant(pid: pid, command: safeCommand(currentCommand), hasWorkingDirectory: false)
+            }
+        }
+
+        for line in output.split(whereSeparator: \.isNewline) {
+            guard line.count >= 2 else { continue }
+            let field = line.first!
+            let rawValue = String(line.dropFirst())
+            let value = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            switch field {
+            case "p":
+                commit()
+                currentPID = strictPID(rawValue)
+                currentCommand = ""
+            case "c":
+                if currentPID != nil, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    currentCommand = value
+                }
+            case "f":
+                if value == "cwd", let pid = currentPID, !currentCommand.isEmpty {
+                    if entries[pid] == nil, entries.count < maximumProcesses + 1 {
+                        entries[pid] = ProcessOccupant(pid: pid, command: safeCommand(currentCommand), hasWorkingDirectory: true)
+                    } else if entries[pid] != nil {
+                        entries[pid]?.hasWorkingDirectory = true
+                    }
+                }
+            default:
+                // Deliberately ignore names, device IDs, and all other fields.
+                continue
+            }
+        }
+        commit()
+        return entries.values.sorted { $0.pid < $1.pid }
+    }
+
+    private static func strictPID(_ value: String) -> Int32? {
+        guard !value.isEmpty, value.utf8.allSatisfy({ (48...57).contains($0) }),
+              let pid = Int32(value), pid > 0 else { return nil }
+        return pid
+    }
+
+    private static func safeCommand(_ value: String) -> String {
+        let printable = value.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
+        let result = String(String.UnicodeScalarView(printable).prefix(48)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return result.isEmpty ? "unknown" : result
+    }
+
+    /// Keep the useful leading failure text but discard any path-bearing tail.
+    private static func safeReason(_ text: String) -> String {
+        let firstLine = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        let trimmed = firstLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "diskutil 执行失败。" }
+        let pathStart = trimmed.firstIndex(of: "/")
+        let redacted = pathStart.map { String(trimmed[..<$0]) + "<路径已隐藏>" } ?? trimmed
+        return truncate(redacted, to: 180)
+    }
+
+    private static func truncate(_ text: String, to limit: Int) -> String {
+        guard text.count > limit else { return text }
+        return String(text.prefix(max(0, limit - 1))) + "…"
+    }
+}
