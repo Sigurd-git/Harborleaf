@@ -1,0 +1,191 @@
+{
+  "recordedUTC": "2026-10-15T07:47:20.658889+00:00",
+  "version": "0.2.5",
+  "build": 11,
+  "architecture": "arm64",
+  "installation": {
+    "timeUTC": "2026-10-15T07:43:49.378574+00:00",
+    "backup": "/Users/sigurd/Documents/Projects/cloudmount/dist/CloudMount-backup-20261015-034347.app",
+    "installed": "/Applications/CloudMount.app",
+    "safeEngineDisconnectCompleted": true,
+    "windowAutomationTimedOut": true,
+    "oldUIProcessStoppedAfterSafeDisconnect": "SIGTERM",
+    "profilesSHA256Preserved": true,
+    "sshMasterPIDPreserved": 7402
+  },
+  "sheruInstallation": {
+    "installed": "/Applications/Sheru.app",
+    "backup": "/Users/sigurd/Library/Application Support/CloudMount/Sheru-backups/20261015-032824",
+    "bridge_version": "0.2.5",
+    "time_utc": "2026-10-15T07:28:24.982103+00:00",
+    "source": "/Users/sigurd/Documents/Projects/cloudmount/.test-work/sheru-native-0.2.5/release-final/Sheru.app"
+  },
+  "sheruBridge": {
+    "hostVersion": "0.1.17",
+    "version": "0.2.5",
+    "originalExecutableSHA256": "59f8cba6239f1aa59dac3892d922516d30ceefdfa6e7df7d06a79f61cf6666db",
+    "installedExecutableSHA256": "6b1129741b6bf39a0a75788a27ab70821f2cddaf1e98bd251a9a7bce748da628",
+    "installedLibrarySHA256": "696fd5f424fd6d39cba9055377d07b5e8430c459f97218b9af2d38406c5bbdfb",
+    "originalEntitlementsPreserved": true,
+    "nestedRunnerUnchanged": true,
+    "deepStrictSignatureVerified": true,
+    "vendorSignatureDoesNotApplyToModifiedMainApp": true
+  },
+  "sourceSHA256": "5ba3e4461f3850ae399182b480941a8aa88e3ed8cbb491c132cb71b69c4c1f4c",
+  "executables": {
+    "MacOS/CloudMount": {
+      "sha256": "b88e6eb1c4aa82e653d25dc55af6c2503444a3e38c1a95bcaa603365ee432474",
+      "bytes": 4119824,
+      "architecture": "arm64"
+    },
+    "MacOS/cloudmountctl": {
+      "sha256": "d97ed7ad264ef5299f5004da338636cd5742691dd2d164c4b8ca7e9ac91ed068",
+      "bytes": 1792384,
+      "architecture": "arm64"
+    },
+    "Resources/cloudmount-service": {
+      "sha256": "80eb719d4626dc70c8de213ffa5ba99a96a73e6d107303805f8e53b7cc3a6c50",
+      "bytes": 22668176,
+      "architecture": "arm64"
+    },
+    "Resources/rclone": {
+      "sha256": "2ac3e5b556dbca3f6a81f7c489e3a264391beff1bf507b5cd4b2b58db18fff78",
+      "bytes": 88250160,
+      "architecture": "arm64"
+    },
+    "PlugIns/CloudMountFinder.appex/Contents/MacOS/CloudMountFinder": {
+      "sha256": "6d81e57d6d9a54e6c09a38cb3781221cc46ae5ab6de879cf6e63289e7d470429",
+      "bytes": 222752,
+      "architecture": "arm64"
+    }
+  },
+  "serviceIdenticalToPerformanceValidated022": true,
+  "performanceMatrixRerunThisRevision": false,
+  "tests": {
+    "swiftExecuted": 75,
+    "swiftSkipped": 1,
+    "swiftSkipReason": "isolated Go integration fixture requires opt-in environment variable",
+    "swiftFailures": 0,
+    "nativeContractChecks": 45,
+    "nativeContractPassed": true,
+    "officialSheruRunnerSimulationGroups": 3,
+    "officialSheruRunnerSimulationPassed": true
+  },
+  "actualGUI": {
+    "sheruMode": "native list, restored after icon checks",
+    "singleSidebarEntry": true,
+    "aggregateRootNavigatesToConnections": true,
+    "onlyMSTERemainsAfterTestCleanup": true,
+    "listAndIconViews": true,
+    "onlineReadyDownloadingPendingConflictVisuallyVerified": true,
+    "errorStateIndependentlyExercisedInGUI": false,
+    "sortingPreservedFileIdentity": true,
+    "unicodeSpaceAndQuotePath": true,
+    "directLocalMountPaths": true,
+    "ordinaryLocalFilesNoBadge": true,
+    "syntheticStatusFileNoBadge": true,
+    "nativePinUnpinEvict": true,
+    "releaseRemovedRangesAndPinsWithoutRemoteDeletion": true,
+    "permanentDeleteConfirmationOpenedAndCancelled": true,
+    "installedMSTEBadgesAndFourCommands": true,
+    "finderGreenBadgesAfterUpdate": true,
+    "fullSettingsButtonsAndExplanationsVisible": true,
+    "rootTitleUsesConnectionName": true
+  },
+  "fixture": {
+    "heldState": {
+      "badges": {
+        "": "online",
+        "conflict (CloudMount 冲突 604c3831-7fd).txt": "conflict",
+        "conflict.txt": "conflict",
+        "offline.txt": "downloading",
+        "online.txt": "online",
+        "pending.txt": "pending",
+        "slow.bin": "ready",
+        "目录 空格": "online",
+        "目录 空格/quote \"测试.txt": "online"
+      },
+      "conflicts": 1,
+      "errors": 0,
+      "online": true,
+      "paused": true,
+      "phase": "mounted",
+      "queued": 1,
+      "uploading": 0
+    },
+    "resumedState": {
+      "badges": {
+        "": "online",
+        "conflict (CloudMount 冲突 604c3831-7fd).txt": "conflict",
+        "conflict.txt": "conflict",
+        "offline.txt": "ready",
+        "online.txt": "online",
+        "pending.txt": "online",
+        "slow.bin": "ready",
+        "目录 空格": "online",
+        "目录 空格/quote \"测试.txt": "online"
+      },
+      "conflicts": 1,
+      "errors": 0,
+      "online": true,
+      "paused": false,
+      "phase": "mounted",
+      "queued": 0,
+      "uploading": 0
+    },
+    "pendingSynced": true,
+    "cancelledDeletionPreservedFile": true,
+    "slowSHA256": "bf2de596f7d1796818d4ef5df942285e19d8a8eda15090e392e8c387d99dac2f",
+    "slowRemoteSHA256": "bf2de596f7d1796818d4ef5df942285e19d8a8eda15090e392e8c387d99dac2f",
+    "originalConflictRemotePreserved": true,
+    "localConflictCopies": [
+      "conflict (CloudMount 冲突 604c3831-7fd).txt"
+    ]
+  },
+  "mountsAfterUpdate": [
+    {
+      "readOnly": false,
+      "root": "/Users/sigurd/CloudMount/MSTE-710577",
+      "mountID": "710577A6-F1E4-42F6-9708-3A48B024E01C",
+      "state": "mounted"
+    }
+  ],
+  "msteAfterUpdate": {
+    "mountID": "710577A6-F1E4-42F6-9708-3A48B024E01C",
+    "online": true,
+    "paused": false,
+    "initialized": true,
+    "identityBlocked": false,
+    "queued": 0,
+    "uploading": 0,
+    "errors": 0,
+    "conflicts": 0,
+    "bytesUsed": 279142904
+  },
+  "profileBytesPreserved": true,
+  "sshMasterPIDPreserved": 7402,
+  "cleanup": {
+    "testMountSafelyDisconnected": true,
+    "testServerStopped": true,
+    "martaApplicationInTrash": "/Users/sigurd/.Trash/Marta.app",
+    "martaConfigurationBackup": "/Users/sigurd/Library/Application Support/CloudMount/Marta-backups/uninstalled-20261015-031202/org.yanex.marta",
+    "martaProcessAbsent": true,
+    "martaPluginNotIncludedIn025Package": true
+  },
+  "screenshots": {
+    ".test-work/sheru-native-0.2.5/evidence/cloudmount-025-installed.png": "1aad9d293d33a2e8cffc92236e1117fa62c3d170738a0d1960edcdc12909726b",
+    ".test-work/sheru-native-0.2.5/evidence/cloudmount-full-offline-buttons.png": "8b32b0dce34009df41ad71dddc92f4f6a99ec9b14b48d5ee79ecb60a348ed132",
+    ".test-work/sheru-native-0.2.5/evidence/final-icons-four-states.png": "1381e71d8d495c5616a8e80f70877e24f71a781b6960b577613fc0de60c7ab33",
+    ".test-work/sheru-native-0.2.5/evidence/final-list-four-states.png": "1b82a0344484f21ff0ef7d490016e2ae65d6979a98f0dbcdaf5c0b6b2318a69e",
+    ".test-work/sheru-native-0.2.5/evidence/finder-after-update.png": "b94bba370389327cb247058677ac814efb271009c7718112cdb528044f85393a",
+    ".test-work/sheru-native-0.2.5/evidence/native-list-four-states.png": "36f22e015d3be1d6f94113c2407ff2bf6a82607d70fa5a748e8919da3cc0467b",
+    ".test-work/sheru-native-0.2.5/evidence/sheru-mste-installed.png": "f6c385f870da7563d0c03d8da55242964070a7596e152c86781af7ce58004bb7",
+    ".test-work/sheru-native-0.2.5/evidence/sheru-mste-menu.png": "89f137650e04b763e5ea1c79140ee1781f5dec61c42736f424766a5e5164ee49"
+  },
+  "limits": [
+    "Bridge accepts only the verified arm64 Sheru 0.1.17 executable.",
+    "Official Sheru updates may overwrite the local compatibility bridge.",
+    "State refresh polls the local snapshot every 2 seconds; unavailable snapshots are unknown.",
+    "No new high-latency SFTP performance matrix was run because the service binary is unchanged."
+  ]
+}

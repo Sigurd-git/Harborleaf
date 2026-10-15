@@ -1,0 +1,94 @@
+#!/bin/bash
+set -euo pipefail
+
+usage() {
+  echo "Usage: $0 HOST.app [SIGN_IDENTITY] [--probe]" >&2
+  echo "Run after build-app.sh; embeds and signs only CloudMountFinder.appex and re-signs HOST.app." >&2
+}
+[[ $# -ge 1 && $# -le 3 ]] || { usage; exit 2; }
+repo=$(cd "$(dirname "$0")/.." && pwd)
+host_app=$(cd "$1" && pwd)
+identity="${2:-${CLOUDMOUNT_SIGN_IDENTITY:--}}"
+mode="${3:-}"
+[[ "$mode" == "" || "$mode" == "--probe" ]] || { usage; exit 2; }
+[[ "$host_app" == *.app && -f "$host_app/Contents/Info.plist" ]] || { usage; exit 2; }
+host_executable=$(/usr/bin/plutil -extract CFBundleExecutable raw "$host_app/Contents/Info.plist")
+[[ -f "$host_app/Contents/MacOS/$host_executable" ]] || { echo "Host executable missing" >&2; exit 2; }
+arch="${CLOUDMOUNT_ARCH:-$(uname -m)}"
+[[ "$arch" == arm64 || "$arch" == x86_64 ]] || { echo "Unsupported architecture: $arch" >&2; exit 2; }
+minimum="${CLOUDMOUNT_MIN_MACOS:-14.0}"
+sdk=$(/usr/bin/xcrun --sdk macosx --show-sdk-path)
+bundle_id=com.sigurd.cloudmount.finder
+group=group.com.sigurd.cloudmount
+extension_entitlements="$repo/entitlements/CloudMountFinder.entitlements"
+extra_sources=()
+swift_flags=()
+if [[ "$mode" == --probe ]]; then
+  bundle_id=com.sigurd.cloudmount.probe.v02.finder
+  group=group.com.sigurd.cloudmount.probe.v02
+  extension_entitlements="$repo/entitlements/FinderProbe.entitlements"
+  extra_sources=("$repo/scripts/finder-probe/ProbeEvents.swift")
+  swift_flags=(-D CLOUDMOUNT_FINDER_PROBE)
+fi
+host_id=$(/usr/bin/plutil -extract CFBundleIdentifier raw "$host_app/Contents/Info.plist")
+if [[ "$mode" == "" && "$host_id" == com.sigurd.cloudmount.validation ]]; then
+  bundle_id="$host_id.finder"
+fi
+[[ "$bundle_id" == "$host_id".* ]] || {
+  echo "Extension ID $bundle_id must be prefixed by host ID $host_id" >&2; exit 2;
+}
+mkdir -p "$repo/.build"
+build_directory=$(mktemp -d "$repo/.build/finder-build.XXXXXX")
+trap 'rm -rf "$build_directory"' EXIT
+staged_extension="$build_directory/CloudMountFinder.appex"
+mkdir -p "$staged_extension/Contents/MacOS"
+info="$staged_extension/Contents/Info.plist"
+/usr/bin/plutil -create xml1 "$info"
+/usr/bin/plutil -insert CFBundleExecutable -string CloudMountFinder "$info"
+/usr/bin/plutil -insert CFBundleIdentifier -string "$bundle_id" "$info"
+/usr/bin/plutil -insert CFBundleName -string CloudMountFinder "$info"
+/usr/bin/plutil -insert CFBundleDisplayName -string 'CloudMount Finder' "$info"
+/usr/bin/plutil -insert CFBundlePackageType -string 'XPC!' "$info"
+/usr/bin/plutil -insert CFBundleShortVersionString -string 0.2.5 "$info"
+/usr/bin/plutil -insert CFBundleVersion -string 11 "$info"
+/usr/bin/plutil -insert LSMinimumSystemVersion -string "$minimum" "$info"
+/usr/bin/plutil -insert CFBundleDevelopmentRegion -string zh-Hans "$info"
+/usr/bin/plutil -insert NSExtension -json '{"NSExtensionAttributes":{},"NSExtensionPointIdentifier":"com.apple.FinderSync","NSExtensionPrincipalClass":"CloudMountFinderSync"}' "$info"
+echo "Compiling Finder Sync ($arch, macOS $minimum, $bundle_id)"
+/usr/bin/xcrun swiftc -swift-version 5 -O -parse-as-library -application-extension \
+  -sdk "$sdk" -target "$arch-apple-macosx$minimum" -module-name CloudMountFinder \
+  -framework FinderSync -framework AppKit -Xlinker -e -Xlinker _NSExtensionMain \
+  ${swift_flags[@]+"${swift_flags[@]}"} "$repo"/Sources/CloudMountFinder/*.swift ${extra_sources[@]+"${extra_sources[@]}"} \
+  -o "$staged_extension/Contents/MacOS/CloudMountFinder"
+/usr/bin/plutil -lint "$info" "$extension_entitlements"
+/usr/bin/codesign --force --sign "$identity" --entitlements "$extension_entitlements" "$staged_extension"
+/usr/bin/codesign --verify --strict "$staged_extension"
+
+# Preserve all existing host entitlements, adding only this app group. Do not
+# use --deep signing: the engine and other nested code keep their signatures.
+host_entitlements="$build_directory/Host.entitlements"
+/usr/bin/codesign -d --entitlements :- "$host_app" > "$host_entitlements" 2>/dev/null || {
+  echo "Host must already be signed (run build-app.sh first)" >&2; exit 2;
+}
+if [[ ! -s "$host_entitlements" ]]; then
+  /usr/bin/plutil -create xml1 "$host_entitlements"
+fi
+if ! /usr/bin/plutil -extract 'com\.apple\.security\.application-groups' json -o - "$host_entitlements" > "$build_directory/groups.json" 2>/dev/null; then
+  /usr/libexec/PlistBuddy -c 'Add :com.apple.security.application-groups array' "$host_entitlements"
+fi
+if ! /usr/libexec/PlistBuddy -c 'Print :com.apple.security.application-groups' "$host_entitlements" | /usr/bin/grep -Fxq "    $group"; then
+  /usr/libexec/PlistBuddy -c "Add :com.apple.security.application-groups: string $group" "$host_entitlements"
+fi
+destination="$host_app/Contents/PlugIns/CloudMountFinder.appex"
+if [[ -e "$destination" ]]; then
+  existing_id=$(/usr/bin/plutil -extract CFBundleIdentifier raw "$destination/Contents/Info.plist")
+  [[ "$existing_id" == "$bundle_id" ]] || { echo "Refusing to replace unrelated extension $existing_id" >&2; exit 2; }
+fi
+mkdir -p "$host_app/Contents/PlugIns"
+/usr/bin/ditto "$staged_extension" "$destination"
+/usr/bin/codesign --force --sign "$identity" --preserve-metadata=flags \
+  --entitlements "$host_entitlements" "$host_app"
+/usr/bin/codesign --verify --strict "$destination"
+/usr/bin/codesign --verify --deep --strict "$host_app"
+echo "Compiled, embedded and signature-verified: $destination"
+echo "Finder callbacks and visible badges still require Finder UI validation. No pluginkit settings changed."

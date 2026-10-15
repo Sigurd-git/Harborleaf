@@ -1,0 +1,21 @@
+{
+  "passed": false,
+  "scope": "OpenSSH 4096; 120-second remote verification deadline exceeded",
+  "service_sha256": "e9ab0badfbd3dcda178130f97126d868d841512a31e34bbd9cffb589787369ab",
+  "work": "/private/tmp/cmssh-E347A844",
+  "stores": [
+    {
+      "volume": "AB724E11-C67A-4C97-834C-5BB8356B0D54",
+      "states": {
+        "done": 2272,
+        "queued": 1821,
+        "verify": 4
+      }
+    }
+  ],
+  "notes": [
+    "The original verifier repeatedly reopened a growing prefix of already uploaded files every 100 ms.",
+    "Its replacement checks an inexpensive final-index hint, then still verifies every file and byte.",
+    "A later scaled functional window is recorded separately and is not a throughput pass."
+  ]
+}

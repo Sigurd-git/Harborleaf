@@ -1,0 +1,33 @@
+{
+  "date": "2026-10-14T19:52:12.649471+00:00",
+  "scope": "实际 CUA 界面，独立 DEBUG 宿主和本地 SFTP fixture。当前生产 MSTE 挂载保持运行。",
+  "checks": {
+    "finder_four_context_actions_visible": true,
+    "finder_pin_command_consumed_and_content_complete": true,
+    "open_save_panel_ready_and_conflict_badges_visible": true,
+    "ordinary_finder_badges_visible": false,
+    "textedit_online_replace_save": true,
+    "textedit_two_offline_replace_saves_without_external_change_warning": true,
+    "normal_offline_quit_service_exit_unmount": true,
+    "fresh_app_offline_reopen_last_bytes": true,
+    "automatic_reconnect_last_offline_bytes_uploaded": true,
+    "doc2_pending": 0,
+    "doc2_conflicts": 0,
+    "conflict_menu_keep_remote_action_actual_success": true,
+    "login_registration_and_unregistration_control_observed": true,
+    "actual_next_login_cycle_tested": false,
+    "system_notification_authorized_and_denied_status_observed": true,
+    "batch_notification_visible": false,
+    "validation_login_notification_toggles_restored_off": true,
+    "async_login_unregister_survives_actual_app_restart": true
+  },
+  "notes": [
+    "普通 Finder 窗口图标未显示；相同扩展在打开/保存面板显示图标。目录观察权可能与其他扩展重叠，未确认；没有禁用其他扩展或重启 Finder。",
+    "本机 ad hoc 扩展加载并执行菜单，不存在已证实的签名加载拒绝。",
+    "早期 document-1 误报冲突已保留为历史证据；修复后独立 document-2 连续保存链无冲突。",
+    "TextEdit 显示系统 NFS 宗卷不支持永久版本存储提示；已保存当前文件，未勾选不再询问。",
+    "系统通知设置及应用状态读取通过，尚未观察到批次通知可见展示；登录启动实际下次登录未测。",
+    "登录开关曾关闭后首次重启显示开启，再次注销后显示关闭；未将持久注销验收标为通过。",
+    "16:08 EDT 使用最终异步注销代码，实际开启、关闭、正常退出、重新打开后开关仍为0；没有执行系统注销/登录。清理独立probe后普通Finder窗口再次截图，依然没有徽标。"
+  ]
+}

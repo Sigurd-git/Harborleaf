@@ -1,0 +1,161 @@
+{
+  "module": "github.com/sorairolake/lzip-go",
+  "version": "v0.3.8",
+  "module_h1": "h1:j5Q2313INdTA80ureWYRhX+1K78mUXfMoPZCw/ivWik=",
+  "source_artifact_url": "https://proxy.golang.org/github.com/sorairolake/lzip-go/@v/v0.3.8.zip",
+  "source_archive_sha256": "edfafbfe20952eb2140254adb2e5b9e0bb3ce1feb63e90b023f2226338dcca32",
+  "status": "no named LICENSE file; verbatim embedded SPDX and README license statement excerpts attached",
+  "notes": [
+    "These are source excerpts copied byte-for-byte from the pinned module ZIP.",
+    "No standalone LICENSE file was created and no additional license text was inferred.",
+    "All listed Go files share the attached SPDX header bytes; individual paths and header hashes are listed below."
+  ],
+  "embedded_notices": [
+    {
+      "source_artifact_url": "https://proxy.golang.org/github.com/sorairolake/lzip-go/@v/v0.3.8.zip",
+      "source_archive_member": "github.com/sorairolake/lzip-go@v0.3.8/README.md",
+      "source_line_range": [
+        1,
+        5
+      ],
+      "source_byte_range": [
+        0,
+        85
+      ],
+      "bundled_path": "embedded-notices/github.com/sorairolake/lzip-go@v0.3.8/README-SPDX-header.txt",
+      "sha256": "d392b6b170f338c9f50a74f458fe317def59bcbe295c984bec6f8dd0728f96aa",
+      "bytes": 85,
+      "verbatim": true
+    },
+    {
+      "source_artifact_url": "https://proxy.golang.org/github.com/sorairolake/lzip-go/@v/v0.3.8.zip",
+      "source_archive_member": "github.com/sorairolake/lzip-go@v0.3.8/README.md",
+      "source_line_range": [
+        93,
+        102
+      ],
+      "source_byte_range": [
+        1615,
+        1955
+      ],
+      "bundled_path": "embedded-notices/github.com/sorairolake/lzip-go@v0.3.8/README-license-statement.txt",
+      "sha256": "bdb1b3fdbca5833989a268cbb64db3d7984faa830a45827f245406b37be7cadd",
+      "bytes": 340,
+      "verbatim": true
+    },
+    {
+      "source_artifact_url": "https://proxy.golang.org/github.com/sorairolake/lzip-go/@v/v0.3.8.zip",
+      "source_archive_member": "github.com/sorairolake/lzip-go@v0.3.8/cmd/glzip/cli.go",
+      "source_line_range": [
+        1,
+        4
+      ],
+      "source_byte_range": [
+        0,
+        93
+      ],
+      "bundled_path": "embedded-notices/github.com/sorairolake/lzip-go@v0.3.8/Go-SPDX-header.txt",
+      "sha256": "ee7607493b65b87a1c24d34fa153144de67a718e2f774d41124813d1b86efa2f",
+      "bytes": 93,
+      "verbatim": true
+    },
+    {
+      "source_artifact_url": "https://proxy.golang.org/github.com/sorairolake/lzip-go/@v/v0.3.8.zip",
+      "source_archive_member": "github.com/sorairolake/lzip-go@v0.3.8/testdata/README.adoc",
+      "source_line_range": [
+        1,
+        4
+      ],
+      "source_byte_range": [
+        0,
+        85
+      ],
+      "bundled_path": "embedded-notices/github.com/sorairolake/lzip-go@v0.3.8/testdata-README-SPDX-header.txt",
+      "sha256": "4d20f179d6f598a9875b1fd53cbc24432f7bdcca201e4d5673688708dc5bb2da",
+      "bytes": 85,
+      "verbatim": true
+    }
+  ],
+  "go_files_with_identical_spdx_header": [
+    {
+      "source_archive_member": "github.com/sorairolake/lzip-go@v0.3.8/cmd/glzip/cli.go",
+      "sha256": "ee7607493b65b87a1c24d34fa153144de67a718e2f774d41124813d1b86efa2f",
+      "bytes": 93
+    },
+    {
+      "source_archive_member": "github.com/sorairolake/lzip-go@v0.3.8/cmd/glzip/compress.go",
+      "sha256": "ee7607493b65b87a1c24d34fa153144de67a718e2f774d41124813d1b86efa2f",
+      "bytes": 93
+    },
+    {
+      "source_archive_member": "github.com/sorairolake/lzip-go@v0.3.8/cmd/glzip/doc.go",
+      "sha256": "ee7607493b65b87a1c24d34fa153144de67a718e2f774d41124813d1b86efa2f",
+      "bytes": 93
+    },
+    {
+      "source_archive_member": "github.com/sorairolake/lzip-go@v0.3.8/cmd/glzip/main.go",
+      "sha256": "ee7607493b65b87a1c24d34fa153144de67a718e2f774d41124813d1b86efa2f",
+      "bytes": 93
+    },
+    {
+      "source_archive_member": "github.com/sorairolake/lzip-go@v0.3.8/cmd/glzip/main_test.go",
+      "sha256": "ee7607493b65b87a1c24d34fa153144de67a718e2f774d41124813d1b86efa2f",
+      "bytes": 93
+    },
+    {
+      "source_archive_member": "github.com/sorairolake/lzip-go@v0.3.8/cmd/glzip/uncompress.go",
+      "sha256": "ee7607493b65b87a1c24d34fa153144de67a718e2f774d41124813d1b86efa2f",
+      "bytes": 93
+    },
+    {
+      "source_archive_member": "github.com/sorairolake/lzip-go@v0.3.8/error.go",
+      "sha256": "ee7607493b65b87a1c24d34fa153144de67a718e2f774d41124813d1b86efa2f",
+      "bytes": 93
+    },
+    {
+      "source_archive_member": "github.com/sorairolake/lzip-go@v0.3.8/error_test.go",
+      "sha256": "ee7607493b65b87a1c24d34fa153144de67a718e2f774d41124813d1b86efa2f",
+      "bytes": 93
+    },
+    {
+      "source_archive_member": "github.com/sorairolake/lzip-go@v0.3.8/example_test.go",
+      "sha256": "ee7607493b65b87a1c24d34fa153144de67a718e2f774d41124813d1b86efa2f",
+      "bytes": 93
+    },
+    {
+      "source_archive_member": "github.com/sorairolake/lzip-go@v0.3.8/export_test.go",
+      "sha256": "ee7607493b65b87a1c24d34fa153144de67a718e2f774d41124813d1b86efa2f",
+      "bytes": 93
+    },
+    {
+      "source_archive_member": "github.com/sorairolake/lzip-go@v0.3.8/lzip.go",
+      "sha256": "ee7607493b65b87a1c24d34fa153144de67a718e2f774d41124813d1b86efa2f",
+      "bytes": 93
+    },
+    {
+      "source_archive_member": "github.com/sorairolake/lzip-go@v0.3.8/lzip_test.go",
+      "sha256": "ee7607493b65b87a1c24d34fa153144de67a718e2f774d41124813d1b86efa2f",
+      "bytes": 93
+    },
+    {
+      "source_archive_member": "github.com/sorairolake/lzip-go@v0.3.8/reader.go",
+      "sha256": "ee7607493b65b87a1c24d34fa153144de67a718e2f774d41124813d1b86efa2f",
+      "bytes": 93
+    },
+    {
+      "source_archive_member": "github.com/sorairolake/lzip-go@v0.3.8/reader_test.go",
+      "sha256": "ee7607493b65b87a1c24d34fa153144de67a718e2f774d41124813d1b86efa2f",
+      "bytes": 93
+    },
+    {
+      "source_archive_member": "github.com/sorairolake/lzip-go@v0.3.8/writer.go",
+      "sha256": "ee7607493b65b87a1c24d34fa153144de67a718e2f774d41124813d1b86efa2f",
+      "bytes": 93
+    },
+    {
+      "source_archive_member": "github.com/sorairolake/lzip-go@v0.3.8/writer_test.go",
+      "sha256": "ee7607493b65b87a1c24d34fa153144de67a718e2f774d41124813d1b86efa2f",
+      "bytes": 93
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "passed": false,
+  "scope": "OpenSSH 4096 initial run; 120-second remote verification deadline exceeded",
+  "binary_sha256": "815932550fb7397edde9ac18846e707c28379a9094d530e7e123542b56b3f70f",
+  "artifacts": "/private/tmp/cmssh-E7E5EDA5",
+  "operation_states": {
+    "done": 2078,
+    "queued": 2015,
+    "verify": 4
+  },
+  "notes": [
+    "Normal test cleanup preserved queued/ambiguous operations. No production mount was touched.",
+    "Failure is retained; a later successful run does not erase this deadline failure."
+  ]
+}

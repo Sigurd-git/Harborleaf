@@ -1,0 +1,26 @@
+{
+  "date": "2026-10-14T22:10:05.541676+00:00",
+  "passed": true,
+  "scope": "Read-only staged arm64 ad hoc package verification. Production app not replaced or launched. Post-package receipt remains in workspace to avoid a self-checksum cycle.",
+  "checks": {
+    "build_inputs_and_four_executables": true,
+    "exact_validated_unsigned_service": true,
+    "drift_negative_control_rejected": true,
+    "dmg_checksum_verified": true,
+    "mounted_dmg_app_signature_hashes_docs_licenses_symlink": true,
+    "zip_crc_app_hashes_docs_and_symlink": true,
+    "native_zip_extract_unicode_signature_hashes_and_symlink": true,
+    "published_checksum_file_matches": true
+  },
+  "artifacts": {
+    "CloudMount-0.2.0-arm64.dmg": {
+      "bytes": 48346154,
+      "sha256": "a84ff166d0c9ba3c4ee24b6c10a0361e72feaba24ac171b671c1dac22c00b0f4"
+    },
+    "CloudMount-0.2.0-arm64.zip": {
+      "bytes": 41845295,
+      "sha256": "2e74f3a4621da1d71f2ddaa848fa713b664ac92c35f4f67372eb79d0aa838c1c"
+    }
+  },
+  "unsigned_service_sha256": "9f76b410b2cd00a027fffb982c74889ba2753cc9230e1a348e20b179b37e8db4"
+}

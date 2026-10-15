@@ -1,0 +1,213 @@
+{
+  "recordedUTC": "2026-10-15T06:28:09.050950+00:00",
+  "version": "0.2.4",
+  "build": "10",
+  "architecture": "arm64",
+  "marta": {
+    "version": "0.8.2",
+    "apiVersion": "2.2",
+    "officialSource": "https://updates.marta.sh/release/Marta-0.8.2.dmg",
+    "dmgSHA256": "960f3529c099a6e1429dbb15ab120c09ab9d76c6424133a18bdb954c4465bdb6",
+    "executableSHA256": "01451c6634abc444311b35ad03f8f9f3835dacfc0e5db24ff8938d9d03a7ac87",
+    "signature": "strict deep verification passed",
+    "gatekeeper": "accepted, Notarized Developer ID",
+    "binaryPatched": false
+  },
+  "plugin": {
+    "pluginVersion": "0.2.4",
+    "apiVersion": "2.2",
+    "testedHostVersion": "0.8.2",
+    "hostExecutableSha256": "01451c6634abc444311b35ad03f8f9f3835dacfc0e5db24ff8938d9d03a7ac87",
+    "files": {
+      "init.lua": "27f28ae7330bea1b5dc5be0ddae8b5d4847c6c2b59ab0f8a1cf593731265b395",
+      "libcloudmount.so": "3d7ec3925dfc6a7e4d04027eda93b1f8a30a879157de1ff9f2bebb2ce3a85a17",
+      "install.sh": "6bb1f208a381382057358874ea7f3ac51c5663c2b1db1387f950105ba9884f22",
+      "README.md": "d7164d3c3c415147c13d0e3562de953005482a836a4d781cee9507085c05651d"
+    }
+  },
+  "tests": {
+    "swift": {
+      "executed": 75,
+      "skipped": 1,
+      "failures": 0
+    },
+    "nativePolicyChecks": 28,
+    "luaContracts": 30,
+    "realLuaRuntime": [
+      "ignored SIGTERM hard timeout under one second",
+      "registration coroutine collected",
+      "VM closed with pending timer and worker callbacks"
+    ]
+  },
+  "fixture": {
+    "mountID": "18532242-7280-48E9-8BFF-624CA57E8632",
+    "transport": "anonymous loopback WebDAV",
+    "throttleKiBps": 512,
+    "profileSaved": false,
+    "testMountNormallyUnmounted": true,
+    "serverStopped": true,
+    "finalSnapshot": {
+      "badges": {
+        "": "online",
+        "conflict (CloudMount 冲突 92ff5890-f4f).txt": "conflict",
+        "conflict.txt": "conflict",
+        "offline.txt": "online",
+        "online.txt": "online",
+        "pending.txt": "online",
+        "slow.bin": "ready",
+        "目录 空格": "ready",
+        "目录 空格/quote \"测试.txt": "ready"
+      },
+      "conflicts": 1,
+      "errors": 0,
+      "online": true,
+      "paused": false,
+      "phase": "mounted",
+      "queued": 0,
+      "uploading": 0
+    },
+    "remoteContent": {
+      "pending.txt": {
+        "sha256": "73fe3fa8903b63f65309ea370cbe3727fc7670fb56ae8b38abcb36edb5269232",
+        "bytes": 42
+      },
+      "conflict.txt": {
+        "sha256": "a0a89e8679775d322a3e99509dfbbd5a3acc517a9f3d7c55a6a0238b77396d4a",
+        "bytes": 30
+      },
+      "conflict (CloudMount 冲突 92ff5890-f4f).txt": {
+        "sha256": "fdacfb64c25c071d367285826c98cabcf85811326cee9cce5d43b92e95a312fb",
+        "bytes": 29
+      },
+      "slow.bin": {
+        "sha256": "bf2de596f7d1796818d4ef5df942285e19d8a8eda15090e392e8c387d99dac2f",
+        "bytes": 5242880
+      },
+      "目录 空格/quote \"测试.txt": {
+        "sha256": "39114fc203517c475dc0f66f7e3bf7654f976c39b21ba665ef417e435fedaf2b",
+        "bytes": 16
+      }
+    },
+    "delete": {
+      "request": {
+        "request": "action",
+        "mountID": "18532242-7280-48E9-8BFF-624CA57E8632",
+        "action": "delete",
+        "path": "delete-check.txt",
+        "operationID": "c5d8a65b-adb7-4661-bbea-b8925f266c54"
+      },
+      "returncode": 0,
+      "response": {
+        "result": {
+          "accepted": true,
+          "operationID": "C5D8A65B-ADB7-4661-BBEA-B8925F266C54"
+        },
+        "ok": true
+      },
+      "trashResponse": {
+        "result": {
+          "items": []
+        },
+        "ok": true
+      }
+    }
+  },
+  "gui": {
+    "nativeMenus": [
+      "使离线可用",
+      "仅在线",
+      "释放本地空间",
+      "永久删除",
+      "立即同步",
+      "查看同步状态"
+    ],
+    "pinUnpinEvict": "real native menu operations; SQLite pins and complete flags checked; remote file retained",
+    "download": "final module displayed downloading then ready, 5.2 MB content hash matched",
+    "recursivePin": "Chinese and space folder plus quoted Unicode child downloaded, contents matched",
+    "pending": "paused service, local NFS writes; status bar showed pending; resume uploaded exact text",
+    "conflict": "independent local and remote edits; original remote retained, unique local conflict copy; conflict state displayed",
+    "deleteGUI": "confirmation opened and cancelled; file intact after cancellation; final destructive button not clicked",
+    "rootBackground": "five current-folder actions; permanent delete absent",
+    "ordinaryFolder": "no CloudMount menu; no status text",
+    "details": "fixed missing dialog using native NSAlert; final module displayed single file and mixed seven item detail",
+    "mixedSelection": {
+      "online": 3,
+      "conflict": 2,
+      "ready": 2
+    },
+    "favorites": "one CloudMount entry, opened CloudMount root and production MSTE",
+    "terminal": "Cmd+O opened embedded terminal; pwd showed fixture mount directory; test shell left fixture before unmount",
+    "finalWindow": "MSTE README.md selected and ready badge text displayed"
+  },
+  "mainConnection": {
+    "online": true,
+    "paused": false,
+    "initialized": true,
+    "identityBlocked": false,
+    "queued": 0,
+    "uploading": 0,
+    "errors": 0,
+    "conflicts": 0,
+    "badgeCount": 987
+  },
+  "preservation": {
+    "deletePolicy": "permanent",
+    "externalSSHMasterPID": 7402,
+    "masterStillRunning": true,
+    "sheruEditsThisTurn": false,
+    "mainConnectionWritesForTests": false,
+    "protocolEngineSHA256": "80eb719d4626dc70c8de213ffa5ba99a96a73e6d107303805f8e53b7cc3a6c50"
+  },
+  "statusPayloadSingleObservations": [
+    {
+      "mode": "all",
+      "ms": 56.44,
+      "jsonBytes": 61670,
+      "badgeCount": 987,
+      "states": {}
+    },
+    {
+      "mode": "selected",
+      "ms": 35.42,
+      "jsonBytes": 314,
+      "badgeCount": 1,
+      "states": {
+        "README.md": "ready"
+      }
+    }
+  ],
+  "installedExecutableHashes": {
+    "MacOS/CloudMount": {
+      "built": "578666d2891a4743358e32626e3c4c36544123aaeb8e56c0a469731848be054a",
+      "installed": "578666d2891a4743358e32626e3c4c36544123aaeb8e56c0a469731848be054a",
+      "equal": true
+    },
+    "MacOS/cloudmountctl": {
+      "built": "d97ed7ad264ef5299f5004da338636cd5742691dd2d164c4b8ca7e9ac91ed068",
+      "installed": "d97ed7ad264ef5299f5004da338636cd5742691dd2d164c4b8ca7e9ac91ed068",
+      "equal": true
+    },
+    "Resources/cloudmount-service": {
+      "built": "80eb719d4626dc70c8de213ffa5ba99a96a73e6d107303805f8e53b7cc3a6c50",
+      "installed": "80eb719d4626dc70c8de213ffa5ba99a96a73e6d107303805f8e53b7cc3a6c50",
+      "equal": true
+    },
+    "Resources/rclone": {
+      "built": "2ac3e5b556dbca3f6a81f7c489e3a264391beff1bf507b5cd4b2b58db18fff78",
+      "installed": "2ac3e5b556dbca3f6a81f7c489e3a264391beff1bf507b5cd4b2b58db18fff78",
+      "equal": true
+    },
+    "PlugIns/CloudMountFinder.appex/Contents/MacOS/CloudMountFinder": {
+      "built": "997a9ed27eea948fe75984d235d7b787ad1eb61c9a221c92e16ae0971804ca6e",
+      "installed": "997a9ed27eea948fe75984d235d7b787ad1eb61c9a221c92e16ae0971804ca6e",
+      "equal": true
+    }
+  },
+  "limitations": [
+    "Marta 2.2 public API has no per-row badges: current-selection status bar and details only",
+    "Built-in Marta Move to Trash/Delete remain; CloudMount plugin permanent-delete menu is the supported operation",
+    "Current fish prints Primary Device Attribute response warning in embedded terminal; pwd succeeded; shell configuration unchanged",
+    "Protocol latency P95 matrix not rerun; service binary unchanged",
+    "CloudMount and its module use local ad hoc signatures; Marta vendor signature and notarization unchanged"
+  ]
+}

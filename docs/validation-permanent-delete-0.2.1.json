@@ -1,0 +1,60 @@
+{
+  "version": "0.2.1",
+  "build": "6",
+  "architecture": "arm64",
+  "source_sha256": "90c02ec14d8d0717b5a537eccd747315944d64edd8748c6a15789a8bff0af533",
+  "installed": {
+    "installed": "/Applications/CloudMount.app",
+    "backup": "/Users/sigurd/Documents/Projects/cloudmount/dist/CloudMount-backup-20261014-200713.app",
+    "version": "0.2.1",
+    "build": "6",
+    "signature": "verified",
+    "sourceAndExecutables": "match build-manifest.json"
+  },
+  "automated": {
+    "swiftTests": 74,
+    "swiftSeconds": 8.361,
+    "goFullSuite": "passed",
+    "finderContractAndArchitectureChecks": "passed"
+  },
+  "installedRunner": {
+    "success": true,
+    "mountID": "2ADAA818-13FE-4F50-8A3A-7E45C8D801A7",
+    "fixture": "permanent-delete-check-866cb31e-125f-4dd9-bf76-d7075d403bf7.txt",
+    "checks": [
+      "installed runner loads installed connector",
+      "real installed CLI reads selected fixture",
+      "fs.delete uses permanent operation ID",
+      "remote deletion completes",
+      "historical trash unchanged",
+      "same ID retry preserves replacement"
+    ],
+    "requestCount": 9,
+    "deleteRequest": {
+      "request": "action",
+      "mountID": "2ADAA818-13FE-4F50-8A3A-7E45C8D801A7",
+      "path": "permanent-delete-check-866cb31e-125f-4dd9-bf76-d7075d403bf7.txt",
+      "action": "delete",
+      "operationID": "0d1dfd99-735c-44f2-ae0f-0f0f3be4db3a"
+    }
+  },
+  "ui": {
+    "finderBadgesVisible": true,
+    "finderMenuActions": [
+      "pin",
+      "unpin",
+      "evict",
+      "sync",
+      "delete"
+    ],
+    "finderConfirmationCancelledFilePreserved": true,
+    "sheruThemePermanentConfirmationVisible": true,
+    "sheruConfirmationCancelledFilePreserved": true,
+    "finalDestructiveButtonClicked": false
+  },
+  "limits": [
+    "Sheru native Move to Trash is not supported on these NFS volumes",
+    "Sheru per-file badges and custom offline context menu commands are not exposed by this installed version",
+    "Performance thresholds are not all met; see optimization-0.2.1.md"
+  ]
+}

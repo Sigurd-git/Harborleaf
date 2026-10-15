@@ -1,0 +1,83 @@
+--- a/Engine/internal/store/sync.go
++++ b/Engine/internal/store/sync.go
+@@ -804,6 +804,27 @@
+ 	return path.Join(path.Dir(p), name+" (CloudMount 冲突 "+id[:12]+")"+ext)
+ }
+ func (s *Store) conflict(ctx context.Context, b remote.Backend, o *Operation, cause error) {
++	// Active trash receipts and their complete cached bytes must remain bound
++	// to the same nodes. Generic conflict preservation may replace that node
++	// or relocate its subtree, invalidating a durable recovery receipt.
++	s.mu.Lock()
++	var trashReferences int
++	trashErr := s.db.QueryRow(`SELECT count(*) FROM trash_members m JOIN trash t ON t.id=m.trash_id WHERE m.node=? AND t.state='trashed'`, o.Node).Scan(&trashReferences)
++	if trashErr == nil && trashReferences > 0 {
++		message := "回收内容及恢复记录已保留；远端发生冲突，该同步操作已暂停: " + cause.Error()
++		_, trashErr = s.db.Exec(`UPDATE ops SET state='conflict',error=? WHERE id=?`, message, o.ID)
++		if trashErr == nil {
++			s.lastError = message
++		}
++	}
++	s.mu.Unlock()
++	if trashErr != nil {
++		s.retry(o, trashErr, true)
++		return
++	}
++	if trashReferences > 0 {
++		return
++	}
+ 	if o.Kind == "upload" {
+ 		if e := s.saveUploadConflict(ctx, b, o); e != nil {
+ 			s.retry(o, e, true)
+@@ -1369,6 +1390,12 @@
+ 	if e != nil {
+ 		return e
+ 	}
++	s.mu.Lock()
++	var trashReferences int
++	trashErr := s.db.QueryRow(`SELECT count(*) FROM trash_members m JOIN trash t ON t.id=m.trash_id WHERE m.node=? AND t.state='trashed'`, o.Node).Scan(&trashReferences)
++	s.mu.Unlock()
++	if trashErr != nil { return trashErr }
++	if trashReferences > 0 { return errors.New("回收内容的同步冲突不能采用通用覆盖选项；请先恢复内容或排除远端占位") }
+ 	if resolution != "keepLocal" {
+ 		s.mu.Lock()
+ 		defer s.mu.Unlock()
+--- a/Engine/internal/store/trash_test.go
++++ b/Engine/internal/store/trash_test.go
+@@ -532,3 +532,37 @@
+ 		})
+ 	}
+ }
++
++func TestStoreTrashConflictProbeKeepsReceiptAndBytes(t *testing.T) {
++ for _, occupied := range []bool{false,true} {
++  label := "source-changed"
++  if occupied { label="destination-occupied" }
++  t.Run(label,func(t *testing.T){
++   b:=newMemoryBackend(false)
++   b.seed("source.txt","original durable bytes",false)
++   h:=newStoreHarness(t,b)
++   item:=requireTrash(t,h.store,"source.txt")
++   if occupied {b.seed(item.TrashedPath,"foreign destination bytes",false)} else {b.seed("source.txt","external new bytes",false)}
++   h.replay()
++   waitStatus(t,h.store,"trash conflict preserved",func(status store.Status)bool{return status.Conflicts==1})
++   if err:=h.store.Pause(true);err!=nil{t.Fatal(err)}
++   items,err:=h.store.ListTrash()
++   if err!=nil||len(items)!=1||items[0]!=item{t.Fatalf("receipt changed: %+v %v",items,err)}
++   requireRead(t,h.store,item.TrashedPath,"original durable bytes")
++   status:=requireStatus(t,h.store)
++   for _,operation:=range status.Transfers {
++    if operation.State=="conflict" {
++     if !strings.Contains(operation.Error,"恢复记录已保留"){t.Fatalf("wrong conflict: %+v",operation)}
++     for _,choice:=range []string{"keepLocal","keepRemote","keepBoth"} {
++      if err:=h.store.Resolve(operation.ID,choice);err==nil {t.Fatal("generic resolver accepted active trash")}
++     }
++    }
++   }
++   h.offline();h.reopen()
++   requireRead(t,h.store,item.TrashedPath,"original durable bytes")
++   if _,err=h.store.Restore(item.ID);err!=nil{t.Fatal(err)}
++   requireRead(t,h.store,"source.txt","original durable bytes")
++   for _,call:=range b.mutations(){if call.kind=="delete"{t.Fatalf("delete issued: %+v",call)}}
++  })
++ }
++}

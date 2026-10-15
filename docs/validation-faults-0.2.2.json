@@ -1,0 +1,3021 @@
+{
+  "state": "passed",
+  "passed": true,
+  "timestamp": "2026-10-15T01:39:46.423736+00:00",
+  "cases": [
+    {
+      "kind": "sftp",
+      "boundary": "after-snapshot-commit",
+      "passed": true,
+      "upload_recovery_passed": true,
+      "work": "/Users/sigurd/Documents/Projects/cloudmount/.test-work/offline-faults/b464786859ae441b9415bd9ba24c757c/sftp-after-snapshot-commit-c24fa737",
+      "volumeID": "0c1d6257-9634-4b89-bdce-4f574ee09f9b",
+      "identity": "c107cd294db800939def371dfdfe0518240ff8ed50f99f0a02c584e1f3cd10b5",
+      "expected_bytes": 32832,
+      "expected_sha256": "2d313c3877f4c1e25c00b35014051c568581c2d2cd01852be7809dae0d9f3301",
+      "evidence": {
+        "initial_status": {
+          "version": 2,
+          "pid": 82560,
+          "volumeID": "0c1d6257-9634-4b89-bdce-4f574ee09f9b",
+          "online": true,
+          "paused": false,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 280168,
+          "queued": 0,
+          "uploading": 0,
+          "errors": 0,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [],
+          "badges": {
+            "": "online"
+          }
+        },
+        "import_response": {
+          "ok": true
+        },
+        "paused_status": {
+          "version": 2,
+          "pid": 82560,
+          "volumeID": "0c1d6257-9634-4b89-bdce-4f574ee09f9b",
+          "online": true,
+          "paused": true,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 280168,
+          "queued": 1,
+          "uploading": 0,
+          "errors": 0,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [
+            {
+              "id": "c577a582-6e6a-4dd6-b62b-114f73bcc017",
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "total": 32832,
+              "state": "queued",
+              "tries": 0,
+              "bytes": 0
+            }
+          ],
+          "badges": {
+            "": "online",
+            "恢复 空格 %.bin": "pending"
+          }
+        },
+        "before_crash_db": {
+          "meta": {
+            "identity": "c107cd294db800939def371dfdfe0518240ff8ed50f99f0a02c584e1f3cd10b5",
+            "initialized": "1",
+            "paused": "1",
+            "volume": "0c1d6257-9634-4b89-bdce-4f574ee09f9b"
+          },
+          "operations": [
+            {
+              "id": "c577a582-6e6a-4dd6-b62b-114f73bcc017",
+              "node": 2,
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "state": "queued",
+              "generation": 2,
+              "size": 32832,
+              "hash": "",
+              "tries": 0,
+              "bytes": 0,
+              "error": ""
+            }
+          ],
+          "nodes": [
+            {
+              "id": 1,
+              "parent": 0,
+              "name": "",
+              "dir": 1,
+              "size": 0,
+              "generation": 0,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            },
+            {
+              "id": 2,
+              "parent": 1,
+              "name": "恢复 空格 %.bin",
+              "dir": 0,
+              "size": 32832,
+              "generation": 2,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            }
+          ],
+          "journal_chunks": 2,
+          "local_size": 32832,
+          "local_sha256": "2d313c3877f4c1e25c00b35014051c568581c2d2cd01852be7809dae0d9f3301",
+          "content_sha256": null,
+          "snapshots": [],
+          "integrity_check": "ok"
+        },
+        "before_crash_remote": {},
+        "resume_response": {
+          "ok": true
+        },
+        "crash_exit_code": 91,
+        "crash_boundary_log": [
+          "2026/10/14 21:39:49 TEST crash boundary: after-snapshot-commit"
+        ],
+        "crashed_db": {
+          "meta": {
+            "identity": "c107cd294db800939def371dfdfe0518240ff8ed50f99f0a02c584e1f3cd10b5",
+            "initialized": "1",
+            "paused": "0",
+            "volume": "0c1d6257-9634-4b89-bdce-4f574ee09f9b"
+          },
+          "operations": [
+            {
+              "id": "c577a582-6e6a-4dd6-b62b-114f73bcc017",
+              "node": 2,
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "state": "uploading",
+              "generation": 2,
+              "size": 32832,
+              "hash": "2d313c3877f4c1e25c00b35014051c568581c2d2cd01852be7809dae0d9f3301",
+              "tries": 1,
+              "bytes": 0,
+              "error": ""
+            }
+          ],
+          "nodes": [
+            {
+              "id": 1,
+              "parent": 0,
+              "name": "",
+              "dir": 1,
+              "size": 0,
+              "generation": 0,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            },
+            {
+              "id": 2,
+              "parent": 1,
+              "name": "恢复 空格 %.bin",
+              "dir": 0,
+              "size": 32832,
+              "generation": 2,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            }
+          ],
+          "journal_chunks": 2,
+          "local_size": 32832,
+          "local_sha256": "2d313c3877f4c1e25c00b35014051c568581c2d2cd01852be7809dae0d9f3301",
+          "content_sha256": null,
+          "snapshots": [
+            {
+              "name": "c577a582-6e6a-4dd6-b62b-114f73bcc017.bin",
+              "bytes": 32832,
+              "sha256": "2d313c3877f4c1e25c00b35014051c568581c2d2cd01852be7809dae0d9f3301"
+            }
+          ],
+          "integrity_check": "ok"
+        },
+        "crashed_remote": {},
+        "recovery_ready_status": {
+          "version": 2,
+          "pid": 82575,
+          "volumeID": "0c1d6257-9634-4b89-bdce-4f574ee09f9b",
+          "online": false,
+          "paused": false,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 653888,
+          "queued": 1,
+          "uploading": 0,
+          "errors": 1,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [
+            {
+              "id": "c577a582-6e6a-4dd6-b62b-114f73bcc017",
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "total": 32832,
+              "state": "verify",
+              "tries": 1,
+              "error": "服务重启，先核验远端结果",
+              "bytes": 0
+            }
+          ],
+          "badges": {
+            "": "online",
+            "恢复 空格 %.bin": "pending"
+          }
+        },
+        "settled_status": {
+          "version": 2,
+          "pid": 82575,
+          "volumeID": "0c1d6257-9634-4b89-bdce-4f574ee09f9b",
+          "online": true,
+          "paused": false,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 653888,
+          "queued": 0,
+          "uploading": 0,
+          "errors": 0,
+          "outOfSpace": false,
+          "speed": 502473.5712399995,
+          "bytesTransferred": 32832,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [],
+          "badges": {
+            "": "online",
+            "恢复 空格 %.bin": "online"
+          }
+        },
+        "recovered_db": {
+          "meta": {
+            "identity": "c107cd294db800939def371dfdfe0518240ff8ed50f99f0a02c584e1f3cd10b5",
+            "initialized": "1",
+            "paused": "0",
+            "volume": "0c1d6257-9634-4b89-bdce-4f574ee09f9b"
+          },
+          "operations": [
+            {
+              "id": "c577a582-6e6a-4dd6-b62b-114f73bcc017",
+              "node": 2,
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "state": "done",
+              "generation": 2,
+              "size": 32832,
+              "hash": "2d313c3877f4c1e25c00b35014051c568581c2d2cd01852be7809dae0d9f3301",
+              "tries": 2,
+              "bytes": 32832,
+              "error": ""
+            }
+          ],
+          "nodes": [
+            {
+              "id": 1,
+              "parent": 0,
+              "name": "",
+              "dir": 1,
+              "size": 0,
+              "generation": 0,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            },
+            {
+              "id": 2,
+              "parent": 1,
+              "name": "恢复 空格 %.bin",
+              "dir": 0,
+              "size": 32832,
+              "generation": 2,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            }
+          ],
+          "journal_chunks": 0,
+          "local_size": 32832,
+          "local_sha256": "2d313c3877f4c1e25c00b35014051c568581c2d2cd01852be7809dae0d9f3301",
+          "content_sha256": "2d313c3877f4c1e25c00b35014051c568581c2d2cd01852be7809dae0d9f3301",
+          "snapshots": [],
+          "integrity_check": "ok"
+        },
+        "recovered_remote": {
+          "恢复 空格 %.bin": {
+            "bytes": 32832,
+            "sha256": "2d313c3877f4c1e25c00b35014051c568581c2d2cd01852be7809dae0d9f3301"
+          }
+        },
+        "fixture_stopped_exit_code": 0,
+        "offline_restart_status": {
+          "version": 2,
+          "pid": 82576,
+          "volumeID": "0c1d6257-9634-4b89-bdce-4f574ee09f9b",
+          "online": false,
+          "paused": false,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 208896,
+          "queued": 0,
+          "uploading": 0,
+          "errors": 0,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [],
+          "badges": {
+            "": "online",
+            "恢复 空格 %.bin": "online"
+          }
+        },
+        "darwin_mount": {
+          "exit_code": 0,
+          "output": "",
+          "options": "port=65515,mountport=65515,tcp,nolocks,noatime,vers=3,soft,ro,nobrowse"
+        },
+        "darwin_offline_read": {
+          "names": [
+            "恢复 空格 %.bin"
+          ],
+          "bytes": 32832,
+          "sha256": "2d313c3877f4c1e25c00b35014051c568581c2d2cd01852be7809dae0d9f3301"
+        },
+        "offline_restart_db": {
+          "meta": {
+            "identity": "c107cd294db800939def371dfdfe0518240ff8ed50f99f0a02c584e1f3cd10b5",
+            "initialized": "1",
+            "paused": "0",
+            "volume": "0c1d6257-9634-4b89-bdce-4f574ee09f9b"
+          },
+          "operations": [
+            {
+              "id": "c577a582-6e6a-4dd6-b62b-114f73bcc017",
+              "node": 2,
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "state": "done",
+              "generation": 2,
+              "size": 32832,
+              "hash": "2d313c3877f4c1e25c00b35014051c568581c2d2cd01852be7809dae0d9f3301",
+              "tries": 2,
+              "bytes": 32832,
+              "error": ""
+            }
+          ],
+          "nodes": [
+            {
+              "id": 1,
+              "parent": 0,
+              "name": "",
+              "dir": 1,
+              "size": 0,
+              "generation": 0,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            },
+            {
+              "id": 2,
+              "parent": 1,
+              "name": "恢复 空格 %.bin",
+              "dir": 0,
+              "size": 32832,
+              "generation": 2,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            }
+          ],
+          "journal_chunks": 0,
+          "local_size": 32832,
+          "local_sha256": "2d313c3877f4c1e25c00b35014051c568581c2d2cd01852be7809dae0d9f3301",
+          "content_sha256": "2d313c3877f4c1e25c00b35014051c568581c2d2cd01852be7809dae0d9f3301",
+          "snapshots": [],
+          "integrity_check": "ok"
+        },
+        "final_status": {
+          "version": 2,
+          "pid": 82576,
+          "volumeID": "0c1d6257-9634-4b89-bdce-4f574ee09f9b",
+          "online": false,
+          "paused": false,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 208896,
+          "queued": 0,
+          "uploading": 0,
+          "errors": 0,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [],
+          "badges": {
+            "": "online",
+            "恢复 空格 %.bin": "online"
+          }
+        }
+      },
+      "cleanup": {
+        "unmount": {
+          "exit_code": 0,
+          "output": ""
+        },
+        "mount_remaining": false,
+        "service_exit_codes": [
+          91,
+          0,
+          0
+        ],
+        "service_shutdown_evidence": [
+          {},
+          {
+            "http_shutdown_acknowledged": true,
+            "elapsed_seconds": 0.049,
+            "exit_code": 0
+          },
+          {
+            "http_shutdown_acknowledged": true,
+            "elapsed_seconds": 0.139,
+            "exit_code": 0
+          }
+        ]
+      },
+      "ports": {
+        "nfs": 65515,
+        "control": 65516,
+        "fixture": 65517
+      },
+      "operationID": "c577a582-6e6a-4dd6-b62b-114f73bcc017",
+      "fixture_stats": {
+        "active_connections": 0,
+        "active_data_connections": 0,
+        "authenticated": 3,
+        "bytes_downloaded": 0,
+        "bytes_uploaded": 32832,
+        "commands": 0,
+        "connections": 3,
+        "data_connections": 0,
+        "errors": 3,
+        "kind": "sftp",
+        "last_error_type": "FileNotFoundError",
+        "operations": 15,
+        "operations_by_name": {
+          "close": 1,
+          "open": 1,
+          "posix_rename": 1,
+          "realpath": 3,
+          "scandir": 1,
+          "setstat": 1,
+          "stat": 6,
+          "write": 1
+        },
+        "pid": 82558,
+        "requests": 15,
+        "responses_by_status": {},
+        "sftp_sessions": 3,
+        "started_at": "2026-10-15T01:39:46.544222+00:00",
+        "updated_at": "2026-10-15T01:39:49.493432+00:00",
+        "updated_at_unix_ms": 1792028389493
+      }
+    },
+    {
+      "kind": "sftp",
+      "boundary": "before-remote-mutation",
+      "passed": true,
+      "upload_recovery_passed": true,
+      "work": "/Users/sigurd/Documents/Projects/cloudmount/.test-work/offline-faults/b464786859ae441b9415bd9ba24c757c/sftp-before-remote-mutation-a41c87e2",
+      "volumeID": "fdb35d18-5c95-4c70-8063-80bd93c531fa",
+      "identity": "e5bbae000d5ae7cff7bbed982efc24beea6426a9ef7784e92e2548b5744c939f",
+      "expected_bytes": 32833,
+      "expected_sha256": "fbd614337656f19fbf04b3ca42972ad3a7865c2c29adcc7d90fc27dc2b4a167a",
+      "evidence": {
+        "initial_status": {
+          "version": 2,
+          "pid": 82588,
+          "volumeID": "fdb35d18-5c95-4c70-8063-80bd93c531fa",
+          "online": true,
+          "paused": false,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 280168,
+          "queued": 0,
+          "uploading": 0,
+          "errors": 0,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [],
+          "badges": {
+            "": "online"
+          }
+        },
+        "import_response": {
+          "ok": true
+        },
+        "paused_status": {
+          "version": 2,
+          "pid": 82588,
+          "volumeID": "fdb35d18-5c95-4c70-8063-80bd93c531fa",
+          "online": true,
+          "paused": true,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 280168,
+          "queued": 1,
+          "uploading": 0,
+          "errors": 0,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [
+            {
+              "id": "ada0952e-eb74-4227-b753-bbacb1972a57",
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "total": 32833,
+              "state": "queued",
+              "tries": 0,
+              "bytes": 0
+            }
+          ],
+          "badges": {
+            "": "online",
+            "恢复 空格 %.bin": "pending"
+          }
+        },
+        "before_crash_db": {
+          "meta": {
+            "identity": "e5bbae000d5ae7cff7bbed982efc24beea6426a9ef7784e92e2548b5744c939f",
+            "initialized": "1",
+            "paused": "1",
+            "volume": "fdb35d18-5c95-4c70-8063-80bd93c531fa"
+          },
+          "operations": [
+            {
+              "id": "ada0952e-eb74-4227-b753-bbacb1972a57",
+              "node": 2,
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "state": "queued",
+              "generation": 2,
+              "size": 32833,
+              "hash": "",
+              "tries": 0,
+              "bytes": 0,
+              "error": ""
+            }
+          ],
+          "nodes": [
+            {
+              "id": 1,
+              "parent": 0,
+              "name": "",
+              "dir": 1,
+              "size": 0,
+              "generation": 0,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            },
+            {
+              "id": 2,
+              "parent": 1,
+              "name": "恢复 空格 %.bin",
+              "dir": 0,
+              "size": 32833,
+              "generation": 2,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            }
+          ],
+          "journal_chunks": 2,
+          "local_size": 32833,
+          "local_sha256": "fbd614337656f19fbf04b3ca42972ad3a7865c2c29adcc7d90fc27dc2b4a167a",
+          "content_sha256": null,
+          "snapshots": [],
+          "integrity_check": "ok"
+        },
+        "before_crash_remote": {},
+        "resume_response": {
+          "ok": true
+        },
+        "crash_exit_code": 91,
+        "crash_boundary_log": [
+          "2026/10/14 21:39:52 TEST crash boundary: before-remote-mutation"
+        ],
+        "crashed_db": {
+          "meta": {
+            "identity": "e5bbae000d5ae7cff7bbed982efc24beea6426a9ef7784e92e2548b5744c939f",
+            "initialized": "1",
+            "paused": "0",
+            "volume": "fdb35d18-5c95-4c70-8063-80bd93c531fa"
+          },
+          "operations": [
+            {
+              "id": "ada0952e-eb74-4227-b753-bbacb1972a57",
+              "node": 2,
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "state": "uploading",
+              "generation": 2,
+              "size": 32833,
+              "hash": "fbd614337656f19fbf04b3ca42972ad3a7865c2c29adcc7d90fc27dc2b4a167a",
+              "tries": 1,
+              "bytes": 0,
+              "error": ""
+            }
+          ],
+          "nodes": [
+            {
+              "id": 1,
+              "parent": 0,
+              "name": "",
+              "dir": 1,
+              "size": 0,
+              "generation": 0,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            },
+            {
+              "id": 2,
+              "parent": 1,
+              "name": "恢复 空格 %.bin",
+              "dir": 0,
+              "size": 32833,
+              "generation": 2,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            }
+          ],
+          "journal_chunks": 2,
+          "local_size": 32833,
+          "local_sha256": "fbd614337656f19fbf04b3ca42972ad3a7865c2c29adcc7d90fc27dc2b4a167a",
+          "content_sha256": null,
+          "snapshots": [
+            {
+              "name": "ada0952e-eb74-4227-b753-bbacb1972a57.bin",
+              "bytes": 32833,
+              "sha256": "fbd614337656f19fbf04b3ca42972ad3a7865c2c29adcc7d90fc27dc2b4a167a"
+            }
+          ],
+          "integrity_check": "ok"
+        },
+        "crashed_remote": {},
+        "recovery_ready_status": {
+          "version": 2,
+          "pid": 82601,
+          "volumeID": "fdb35d18-5c95-4c70-8063-80bd93c531fa",
+          "online": false,
+          "paused": false,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 653888,
+          "queued": 1,
+          "uploading": 0,
+          "errors": 1,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [
+            {
+              "id": "ada0952e-eb74-4227-b753-bbacb1972a57",
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "total": 32833,
+              "state": "verify",
+              "tries": 1,
+              "error": "服务重启，先核验远端结果",
+              "bytes": 0
+            }
+          ],
+          "badges": {
+            "": "online",
+            "恢复 空格 %.bin": "pending"
+          }
+        },
+        "settled_status": {
+          "version": 2,
+          "pid": 82601,
+          "volumeID": "fdb35d18-5c95-4c70-8063-80bd93c531fa",
+          "online": true,
+          "paused": false,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 653888,
+          "queued": 0,
+          "uploading": 0,
+          "errors": 0,
+          "outOfSpace": false,
+          "speed": 516881.12859647634,
+          "bytesTransferred": 32833,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [],
+          "badges": {
+            "": "online",
+            "恢复 空格 %.bin": "online"
+          }
+        },
+        "recovered_db": {
+          "meta": {
+            "identity": "e5bbae000d5ae7cff7bbed982efc24beea6426a9ef7784e92e2548b5744c939f",
+            "initialized": "1",
+            "paused": "0",
+            "volume": "fdb35d18-5c95-4c70-8063-80bd93c531fa"
+          },
+          "operations": [
+            {
+              "id": "ada0952e-eb74-4227-b753-bbacb1972a57",
+              "node": 2,
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "state": "done",
+              "generation": 2,
+              "size": 32833,
+              "hash": "fbd614337656f19fbf04b3ca42972ad3a7865c2c29adcc7d90fc27dc2b4a167a",
+              "tries": 2,
+              "bytes": 32833,
+              "error": ""
+            }
+          ],
+          "nodes": [
+            {
+              "id": 1,
+              "parent": 0,
+              "name": "",
+              "dir": 1,
+              "size": 0,
+              "generation": 0,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            },
+            {
+              "id": 2,
+              "parent": 1,
+              "name": "恢复 空格 %.bin",
+              "dir": 0,
+              "size": 32833,
+              "generation": 2,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            }
+          ],
+          "journal_chunks": 0,
+          "local_size": 32833,
+          "local_sha256": "fbd614337656f19fbf04b3ca42972ad3a7865c2c29adcc7d90fc27dc2b4a167a",
+          "content_sha256": "fbd614337656f19fbf04b3ca42972ad3a7865c2c29adcc7d90fc27dc2b4a167a",
+          "snapshots": [],
+          "integrity_check": "ok"
+        },
+        "recovered_remote": {
+          "恢复 空格 %.bin": {
+            "bytes": 32833,
+            "sha256": "fbd614337656f19fbf04b3ca42972ad3a7865c2c29adcc7d90fc27dc2b4a167a"
+          }
+        },
+        "fixture_stopped_exit_code": 0,
+        "offline_restart_status": {
+          "version": 2,
+          "pid": 82602,
+          "volumeID": "fdb35d18-5c95-4c70-8063-80bd93c531fa",
+          "online": false,
+          "paused": false,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 208896,
+          "queued": 0,
+          "uploading": 0,
+          "errors": 0,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [],
+          "badges": {
+            "": "online",
+            "恢复 空格 %.bin": "online"
+          }
+        },
+        "darwin_mount": {
+          "exit_code": 0,
+          "output": "",
+          "options": "port=49162,mountport=49162,tcp,nolocks,noatime,vers=3,soft,ro,nobrowse"
+        },
+        "darwin_offline_read": {
+          "names": [
+            "恢复 空格 %.bin"
+          ],
+          "bytes": 32833,
+          "sha256": "fbd614337656f19fbf04b3ca42972ad3a7865c2c29adcc7d90fc27dc2b4a167a"
+        },
+        "offline_restart_db": {
+          "meta": {
+            "identity": "e5bbae000d5ae7cff7bbed982efc24beea6426a9ef7784e92e2548b5744c939f",
+            "initialized": "1",
+            "paused": "0",
+            "volume": "fdb35d18-5c95-4c70-8063-80bd93c531fa"
+          },
+          "operations": [
+            {
+              "id": "ada0952e-eb74-4227-b753-bbacb1972a57",
+              "node": 2,
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "state": "done",
+              "generation": 2,
+              "size": 32833,
+              "hash": "fbd614337656f19fbf04b3ca42972ad3a7865c2c29adcc7d90fc27dc2b4a167a",
+              "tries": 2,
+              "bytes": 32833,
+              "error": ""
+            }
+          ],
+          "nodes": [
+            {
+              "id": 1,
+              "parent": 0,
+              "name": "",
+              "dir": 1,
+              "size": 0,
+              "generation": 0,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            },
+            {
+              "id": 2,
+              "parent": 1,
+              "name": "恢复 空格 %.bin",
+              "dir": 0,
+              "size": 32833,
+              "generation": 2,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            }
+          ],
+          "journal_chunks": 0,
+          "local_size": 32833,
+          "local_sha256": "fbd614337656f19fbf04b3ca42972ad3a7865c2c29adcc7d90fc27dc2b4a167a",
+          "content_sha256": "fbd614337656f19fbf04b3ca42972ad3a7865c2c29adcc7d90fc27dc2b4a167a",
+          "snapshots": [],
+          "integrity_check": "ok"
+        },
+        "final_status": {
+          "version": 2,
+          "pid": 82602,
+          "volumeID": "fdb35d18-5c95-4c70-8063-80bd93c531fa",
+          "online": false,
+          "paused": false,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 208896,
+          "queued": 0,
+          "uploading": 0,
+          "errors": 0,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [],
+          "badges": {
+            "": "online",
+            "恢复 空格 %.bin": "online"
+          }
+        }
+      },
+      "cleanup": {
+        "unmount": {
+          "exit_code": 0,
+          "output": ""
+        },
+        "mount_remaining": false,
+        "service_exit_codes": [
+          91,
+          0,
+          0
+        ],
+        "service_shutdown_evidence": [
+          {},
+          {
+            "http_shutdown_acknowledged": true,
+            "elapsed_seconds": 0.046,
+            "exit_code": 0
+          },
+          {
+            "http_shutdown_acknowledged": true,
+            "elapsed_seconds": 0.144,
+            "exit_code": 0
+          }
+        ]
+      },
+      "ports": {
+        "nfs": 49162,
+        "control": 49163,
+        "fixture": 49164
+      },
+      "operationID": "ada0952e-eb74-4227-b753-bbacb1972a57",
+      "fixture_stats": {
+        "active_connections": 0,
+        "active_data_connections": 0,
+        "authenticated": 3,
+        "bytes_downloaded": 0,
+        "bytes_uploaded": 32833,
+        "commands": 0,
+        "connections": 3,
+        "data_connections": 0,
+        "errors": 4,
+        "kind": "sftp",
+        "last_error_type": "FileNotFoundError",
+        "operations": 16,
+        "operations_by_name": {
+          "close": 1,
+          "open": 1,
+          "posix_rename": 1,
+          "realpath": 3,
+          "scandir": 1,
+          "setstat": 1,
+          "stat": 7,
+          "write": 1
+        },
+        "pid": 82585,
+        "requests": 16,
+        "responses_by_status": {},
+        "sftp_sessions": 3,
+        "started_at": "2026-10-15T01:39:49.986009+00:00",
+        "updated_at": "2026-10-15T01:39:52.763292+00:00",
+        "updated_at_unix_ms": 1792028392763
+      }
+    },
+    {
+      "kind": "sftp",
+      "boundary": "after-remote-mutation",
+      "passed": true,
+      "upload_recovery_passed": true,
+      "work": "/Users/sigurd/Documents/Projects/cloudmount/.test-work/offline-faults/b464786859ae441b9415bd9ba24c757c/sftp-after-remote-mutation-98e43227",
+      "volumeID": "50a28f8b-9315-4c1f-bbf9-935578e3864d",
+      "identity": "97c027c84e9fcd7ba376e528f0f192c4493c77f4de776e1375d13eeef2837bdf",
+      "expected_bytes": 32832,
+      "expected_sha256": "e1dd209dfdcbf1c774f5bbbf58b6547595022fd8e0440e308206224a68f7f37e",
+      "evidence": {
+        "initial_status": {
+          "version": 2,
+          "pid": 82616,
+          "volumeID": "50a28f8b-9315-4c1f-bbf9-935578e3864d",
+          "online": true,
+          "paused": false,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 280168,
+          "queued": 0,
+          "uploading": 0,
+          "errors": 0,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [],
+          "badges": {
+            "": "online"
+          }
+        },
+        "import_response": {
+          "ok": true
+        },
+        "paused_status": {
+          "version": 2,
+          "pid": 82616,
+          "volumeID": "50a28f8b-9315-4c1f-bbf9-935578e3864d",
+          "online": true,
+          "paused": true,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 280168,
+          "queued": 1,
+          "uploading": 0,
+          "errors": 0,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [
+            {
+              "id": "63c04b34-c288-463e-91a9-067b3d0a36a1",
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "total": 32832,
+              "state": "queued",
+              "tries": 0,
+              "bytes": 0
+            }
+          ],
+          "badges": {
+            "": "online",
+            "恢复 空格 %.bin": "pending"
+          }
+        },
+        "before_crash_db": {
+          "meta": {
+            "identity": "97c027c84e9fcd7ba376e528f0f192c4493c77f4de776e1375d13eeef2837bdf",
+            "initialized": "1",
+            "paused": "1",
+            "volume": "50a28f8b-9315-4c1f-bbf9-935578e3864d"
+          },
+          "operations": [
+            {
+              "id": "63c04b34-c288-463e-91a9-067b3d0a36a1",
+              "node": 2,
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "state": "queued",
+              "generation": 2,
+              "size": 32832,
+              "hash": "",
+              "tries": 0,
+              "bytes": 0,
+              "error": ""
+            }
+          ],
+          "nodes": [
+            {
+              "id": 1,
+              "parent": 0,
+              "name": "",
+              "dir": 1,
+              "size": 0,
+              "generation": 0,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            },
+            {
+              "id": 2,
+              "parent": 1,
+              "name": "恢复 空格 %.bin",
+              "dir": 0,
+              "size": 32832,
+              "generation": 2,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            }
+          ],
+          "journal_chunks": 2,
+          "local_size": 32832,
+          "local_sha256": "e1dd209dfdcbf1c774f5bbbf58b6547595022fd8e0440e308206224a68f7f37e",
+          "content_sha256": null,
+          "snapshots": [],
+          "integrity_check": "ok"
+        },
+        "before_crash_remote": {},
+        "resume_response": {
+          "ok": true
+        },
+        "crash_exit_code": 91,
+        "crash_boundary_log": [
+          "2026/10/14 21:39:55 TEST crash boundary: after-remote-mutation"
+        ],
+        "crashed_db": {
+          "meta": {
+            "identity": "97c027c84e9fcd7ba376e528f0f192c4493c77f4de776e1375d13eeef2837bdf",
+            "initialized": "1",
+            "paused": "0",
+            "volume": "50a28f8b-9315-4c1f-bbf9-935578e3864d"
+          },
+          "operations": [
+            {
+              "id": "63c04b34-c288-463e-91a9-067b3d0a36a1",
+              "node": 2,
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "state": "uploading",
+              "generation": 2,
+              "size": 32832,
+              "hash": "e1dd209dfdcbf1c774f5bbbf58b6547595022fd8e0440e308206224a68f7f37e",
+              "tries": 1,
+              "bytes": 0,
+              "error": ""
+            }
+          ],
+          "nodes": [
+            {
+              "id": 1,
+              "parent": 0,
+              "name": "",
+              "dir": 1,
+              "size": 0,
+              "generation": 0,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            },
+            {
+              "id": 2,
+              "parent": 1,
+              "name": "恢复 空格 %.bin",
+              "dir": 0,
+              "size": 32832,
+              "generation": 2,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            }
+          ],
+          "journal_chunks": 2,
+          "local_size": 32832,
+          "local_sha256": "e1dd209dfdcbf1c774f5bbbf58b6547595022fd8e0440e308206224a68f7f37e",
+          "content_sha256": null,
+          "snapshots": [
+            {
+              "name": "63c04b34-c288-463e-91a9-067b3d0a36a1.bin",
+              "bytes": 32832,
+              "sha256": "e1dd209dfdcbf1c774f5bbbf58b6547595022fd8e0440e308206224a68f7f37e"
+            }
+          ],
+          "integrity_check": "ok"
+        },
+        "crashed_remote": {
+          "恢复 空格 %.bin": {
+            "bytes": 32832,
+            "sha256": "e1dd209dfdcbf1c774f5bbbf58b6547595022fd8e0440e308206224a68f7f37e"
+          }
+        },
+        "recovery_ready_status": {
+          "version": 2,
+          "pid": 82626,
+          "volumeID": "50a28f8b-9315-4c1f-bbf9-935578e3864d",
+          "online": false,
+          "paused": false,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 653888,
+          "queued": 1,
+          "uploading": 0,
+          "errors": 1,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [
+            {
+              "id": "63c04b34-c288-463e-91a9-067b3d0a36a1",
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "total": 32832,
+              "state": "verify",
+              "tries": 1,
+              "error": "服务重启，先核验远端结果",
+              "bytes": 0
+            }
+          ],
+          "badges": {
+            "": "online",
+            "恢复 空格 %.bin": "pending"
+          }
+        },
+        "settled_status": {
+          "version": 2,
+          "pid": 82626,
+          "volumeID": "50a28f8b-9315-4c1f-bbf9-935578e3864d",
+          "online": true,
+          "paused": false,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 653888,
+          "queued": 0,
+          "uploading": 0,
+          "errors": 0,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [],
+          "badges": {
+            "": "online",
+            "恢复 空格 %.bin": "online"
+          }
+        },
+        "recovered_db": {
+          "meta": {
+            "identity": "97c027c84e9fcd7ba376e528f0f192c4493c77f4de776e1375d13eeef2837bdf",
+            "initialized": "1",
+            "paused": "0",
+            "volume": "50a28f8b-9315-4c1f-bbf9-935578e3864d"
+          },
+          "operations": [
+            {
+              "id": "63c04b34-c288-463e-91a9-067b3d0a36a1",
+              "node": 2,
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "state": "done",
+              "generation": 2,
+              "size": 32832,
+              "hash": "e1dd209dfdcbf1c774f5bbbf58b6547595022fd8e0440e308206224a68f7f37e",
+              "tries": 2,
+              "bytes": 32832,
+              "error": ""
+            }
+          ],
+          "nodes": [
+            {
+              "id": 1,
+              "parent": 0,
+              "name": "",
+              "dir": 1,
+              "size": 0,
+              "generation": 0,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            },
+            {
+              "id": 2,
+              "parent": 1,
+              "name": "恢复 空格 %.bin",
+              "dir": 0,
+              "size": 32832,
+              "generation": 2,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            }
+          ],
+          "journal_chunks": 0,
+          "local_size": 32832,
+          "local_sha256": "e1dd209dfdcbf1c774f5bbbf58b6547595022fd8e0440e308206224a68f7f37e",
+          "content_sha256": "e1dd209dfdcbf1c774f5bbbf58b6547595022fd8e0440e308206224a68f7f37e",
+          "snapshots": [],
+          "integrity_check": "ok"
+        },
+        "recovered_remote": {
+          "恢复 空格 %.bin": {
+            "bytes": 32832,
+            "sha256": "e1dd209dfdcbf1c774f5bbbf58b6547595022fd8e0440e308206224a68f7f37e"
+          }
+        },
+        "fixture_stopped_exit_code": 0,
+        "offline_restart_status": {
+          "version": 2,
+          "pid": 82627,
+          "volumeID": "50a28f8b-9315-4c1f-bbf9-935578e3864d",
+          "online": false,
+          "paused": false,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 208896,
+          "queued": 0,
+          "uploading": 0,
+          "errors": 0,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [],
+          "badges": {
+            "": "online",
+            "恢复 空格 %.bin": "online"
+          }
+        },
+        "darwin_mount": {
+          "exit_code": 0,
+          "output": "",
+          "options": "port=49191,mountport=49191,tcp,nolocks,noatime,vers=3,soft,ro,nobrowse"
+        },
+        "darwin_offline_read": {
+          "names": [
+            "恢复 空格 %.bin"
+          ],
+          "bytes": 32832,
+          "sha256": "e1dd209dfdcbf1c774f5bbbf58b6547595022fd8e0440e308206224a68f7f37e"
+        },
+        "offline_restart_db": {
+          "meta": {
+            "identity": "97c027c84e9fcd7ba376e528f0f192c4493c77f4de776e1375d13eeef2837bdf",
+            "initialized": "1",
+            "paused": "0",
+            "volume": "50a28f8b-9315-4c1f-bbf9-935578e3864d"
+          },
+          "operations": [
+            {
+              "id": "63c04b34-c288-463e-91a9-067b3d0a36a1",
+              "node": 2,
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "state": "done",
+              "generation": 2,
+              "size": 32832,
+              "hash": "e1dd209dfdcbf1c774f5bbbf58b6547595022fd8e0440e308206224a68f7f37e",
+              "tries": 2,
+              "bytes": 32832,
+              "error": ""
+            }
+          ],
+          "nodes": [
+            {
+              "id": 1,
+              "parent": 0,
+              "name": "",
+              "dir": 1,
+              "size": 0,
+              "generation": 0,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            },
+            {
+              "id": 2,
+              "parent": 1,
+              "name": "恢复 空格 %.bin",
+              "dir": 0,
+              "size": 32832,
+              "generation": 2,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            }
+          ],
+          "journal_chunks": 0,
+          "local_size": 32832,
+          "local_sha256": "e1dd209dfdcbf1c774f5bbbf58b6547595022fd8e0440e308206224a68f7f37e",
+          "content_sha256": "e1dd209dfdcbf1c774f5bbbf58b6547595022fd8e0440e308206224a68f7f37e",
+          "snapshots": [],
+          "integrity_check": "ok"
+        },
+        "final_status": {
+          "version": 2,
+          "pid": 82627,
+          "volumeID": "50a28f8b-9315-4c1f-bbf9-935578e3864d",
+          "online": false,
+          "paused": false,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 208896,
+          "queued": 0,
+          "uploading": 0,
+          "errors": 0,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [],
+          "badges": {
+            "": "online",
+            "恢复 空格 %.bin": "online"
+          }
+        }
+      },
+      "cleanup": {
+        "unmount": {
+          "exit_code": 0,
+          "output": ""
+        },
+        "mount_remaining": false,
+        "service_exit_codes": [
+          91,
+          0,
+          0
+        ],
+        "service_shutdown_evidence": [
+          {},
+          {
+            "http_shutdown_acknowledged": true,
+            "elapsed_seconds": 0.052,
+            "exit_code": 0
+          },
+          {
+            "http_shutdown_acknowledged": true,
+            "elapsed_seconds": 0.15,
+            "exit_code": 0
+          }
+        ]
+      },
+      "ports": {
+        "nfs": 49191,
+        "control": 49192,
+        "fixture": 49193
+      },
+      "operationID": "63c04b34-c288-463e-91a9-067b3d0a36a1",
+      "fixture_stats": {
+        "active_connections": 0,
+        "active_data_connections": 0,
+        "authenticated": 3,
+        "bytes_downloaded": 32832,
+        "bytes_uploaded": 32832,
+        "commands": 0,
+        "connections": 3,
+        "data_connections": 0,
+        "errors": 2,
+        "kind": "sftp",
+        "last_error_type": "FileNotFoundError",
+        "operations": 21,
+        "operations_by_name": {
+          "close": 2,
+          "open": 2,
+          "posix_rename": 1,
+          "read": 2,
+          "realpath": 3,
+          "scandir": 1,
+          "setstat": 1,
+          "stat": 8,
+          "write": 1
+        },
+        "pid": 82611,
+        "requests": 21,
+        "responses_by_status": {},
+        "sftp_sessions": 3,
+        "started_at": "2026-10-15T01:39:53.278733+00:00",
+        "updated_at": "2026-10-15T01:39:56.049976+00:00",
+        "updated_at_unix_ms": 1792028396049
+      }
+    },
+    {
+      "kind": "sftp",
+      "boundary": "after-base-rename",
+      "passed": true,
+      "upload_recovery_passed": true,
+      "work": "/Users/sigurd/Documents/Projects/cloudmount/.test-work/offline-faults/b464786859ae441b9415bd9ba24c757c/sftp-after-base-rename-af9efc1a",
+      "volumeID": "d4147bdc-71e8-484b-80cd-f667b73a3a78",
+      "identity": "b9b4775675ccaa9da2849273d375c10e191e1fe23baaccb1230727fed22a9595",
+      "expected_bytes": 32828,
+      "expected_sha256": "388cf6c46f24470da29983f5f5fa9bb220d2ad600fe7b34ca35f8e91accafb34",
+      "evidence": {
+        "initial_status": {
+          "version": 2,
+          "pid": 82640,
+          "volumeID": "d4147bdc-71e8-484b-80cd-f667b73a3a78",
+          "online": true,
+          "paused": false,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 280168,
+          "queued": 0,
+          "uploading": 0,
+          "errors": 0,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [],
+          "badges": {
+            "": "online"
+          }
+        },
+        "import_response": {
+          "ok": true
+        },
+        "paused_status": {
+          "version": 2,
+          "pid": 82640,
+          "volumeID": "d4147bdc-71e8-484b-80cd-f667b73a3a78",
+          "online": true,
+          "paused": true,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 280168,
+          "queued": 1,
+          "uploading": 0,
+          "errors": 0,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [
+            {
+              "id": "c08c8eaa-f7dc-4318-9d7b-e0b31eaadf81",
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "total": 32828,
+              "state": "queued",
+              "tries": 0,
+              "bytes": 0
+            }
+          ],
+          "badges": {
+            "": "online",
+            "恢复 空格 %.bin": "pending"
+          }
+        },
+        "before_crash_db": {
+          "meta": {
+            "identity": "b9b4775675ccaa9da2849273d375c10e191e1fe23baaccb1230727fed22a9595",
+            "initialized": "1",
+            "paused": "1",
+            "volume": "d4147bdc-71e8-484b-80cd-f667b73a3a78"
+          },
+          "operations": [
+            {
+              "id": "c08c8eaa-f7dc-4318-9d7b-e0b31eaadf81",
+              "node": 2,
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "state": "queued",
+              "generation": 2,
+              "size": 32828,
+              "hash": "",
+              "tries": 0,
+              "bytes": 0,
+              "error": ""
+            }
+          ],
+          "nodes": [
+            {
+              "id": 1,
+              "parent": 0,
+              "name": "",
+              "dir": 1,
+              "size": 0,
+              "generation": 0,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            },
+            {
+              "id": 2,
+              "parent": 1,
+              "name": "恢复 空格 %.bin",
+              "dir": 0,
+              "size": 32828,
+              "generation": 2,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            }
+          ],
+          "journal_chunks": 2,
+          "local_size": 32828,
+          "local_sha256": "388cf6c46f24470da29983f5f5fa9bb220d2ad600fe7b34ca35f8e91accafb34",
+          "content_sha256": null,
+          "snapshots": [],
+          "integrity_check": "ok"
+        },
+        "before_crash_remote": {},
+        "resume_response": {
+          "ok": true
+        },
+        "crash_exit_code": 91,
+        "crash_boundary_log": [
+          "2026/10/14 21:39:58 TEST crash boundary: after-base-rename"
+        ],
+        "crashed_db": {
+          "meta": {
+            "identity": "b9b4775675ccaa9da2849273d375c10e191e1fe23baaccb1230727fed22a9595",
+            "initialized": "1",
+            "paused": "0",
+            "volume": "d4147bdc-71e8-484b-80cd-f667b73a3a78"
+          },
+          "operations": [
+            {
+              "id": "c08c8eaa-f7dc-4318-9d7b-e0b31eaadf81",
+              "node": 2,
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "state": "uploading",
+              "generation": 2,
+              "size": 32828,
+              "hash": "388cf6c46f24470da29983f5f5fa9bb220d2ad600fe7b34ca35f8e91accafb34",
+              "tries": 1,
+              "bytes": 0,
+              "error": ""
+            }
+          ],
+          "nodes": [
+            {
+              "id": 1,
+              "parent": 0,
+              "name": "",
+              "dir": 1,
+              "size": 0,
+              "generation": 0,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            },
+            {
+              "id": 2,
+              "parent": 1,
+              "name": "恢复 空格 %.bin",
+              "dir": 0,
+              "size": 32828,
+              "generation": 2,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            }
+          ],
+          "journal_chunks": 2,
+          "local_size": 32828,
+          "local_sha256": "388cf6c46f24470da29983f5f5fa9bb220d2ad600fe7b34ca35f8e91accafb34",
+          "content_sha256": "388cf6c46f24470da29983f5f5fa9bb220d2ad600fe7b34ca35f8e91accafb34",
+          "snapshots": [],
+          "integrity_check": "ok"
+        },
+        "crashed_remote": {
+          "恢复 空格 %.bin": {
+            "bytes": 32828,
+            "sha256": "388cf6c46f24470da29983f5f5fa9bb220d2ad600fe7b34ca35f8e91accafb34"
+          }
+        },
+        "recovery_ready_status": {
+          "version": 2,
+          "pid": 82650,
+          "volumeID": "d4147bdc-71e8-484b-80cd-f667b73a3a78",
+          "online": false,
+          "paused": false,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 653888,
+          "queued": 1,
+          "uploading": 0,
+          "errors": 1,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [
+            {
+              "id": "c08c8eaa-f7dc-4318-9d7b-e0b31eaadf81",
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "total": 32828,
+              "state": "verify",
+              "tries": 1,
+              "error": "服务重启，先核验远端结果",
+              "bytes": 0
+            }
+          ],
+          "badges": {
+            "": "online",
+            "恢复 空格 %.bin": "pending"
+          }
+        },
+        "settled_status": {
+          "version": 2,
+          "pid": 82650,
+          "volumeID": "d4147bdc-71e8-484b-80cd-f667b73a3a78",
+          "online": true,
+          "paused": false,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 653888,
+          "queued": 0,
+          "uploading": 0,
+          "errors": 0,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [],
+          "badges": {
+            "": "online",
+            "恢复 空格 %.bin": "online"
+          }
+        },
+        "recovered_db": {
+          "meta": {
+            "identity": "b9b4775675ccaa9da2849273d375c10e191e1fe23baaccb1230727fed22a9595",
+            "initialized": "1",
+            "paused": "0",
+            "volume": "d4147bdc-71e8-484b-80cd-f667b73a3a78"
+          },
+          "operations": [
+            {
+              "id": "c08c8eaa-f7dc-4318-9d7b-e0b31eaadf81",
+              "node": 2,
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "state": "done",
+              "generation": 2,
+              "size": 32828,
+              "hash": "388cf6c46f24470da29983f5f5fa9bb220d2ad600fe7b34ca35f8e91accafb34",
+              "tries": 2,
+              "bytes": 32828,
+              "error": ""
+            }
+          ],
+          "nodes": [
+            {
+              "id": 1,
+              "parent": 0,
+              "name": "",
+              "dir": 1,
+              "size": 0,
+              "generation": 0,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            },
+            {
+              "id": 2,
+              "parent": 1,
+              "name": "恢复 空格 %.bin",
+              "dir": 0,
+              "size": 32828,
+              "generation": 2,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            }
+          ],
+          "journal_chunks": 0,
+          "local_size": 32828,
+          "local_sha256": "388cf6c46f24470da29983f5f5fa9bb220d2ad600fe7b34ca35f8e91accafb34",
+          "content_sha256": "388cf6c46f24470da29983f5f5fa9bb220d2ad600fe7b34ca35f8e91accafb34",
+          "snapshots": [],
+          "integrity_check": "ok"
+        },
+        "recovered_remote": {
+          "恢复 空格 %.bin": {
+            "bytes": 32828,
+            "sha256": "388cf6c46f24470da29983f5f5fa9bb220d2ad600fe7b34ca35f8e91accafb34"
+          }
+        },
+        "fixture_stopped_exit_code": 0,
+        "offline_restart_status": {
+          "version": 2,
+          "pid": 82651,
+          "volumeID": "d4147bdc-71e8-484b-80cd-f667b73a3a78",
+          "online": false,
+          "paused": false,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 208896,
+          "queued": 0,
+          "uploading": 0,
+          "errors": 0,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [],
+          "badges": {
+            "": "online",
+            "恢复 空格 %.bin": "online"
+          }
+        },
+        "darwin_mount": {
+          "exit_code": 0,
+          "output": "",
+          "options": "port=49220,mountport=49220,tcp,nolocks,noatime,vers=3,soft,ro,nobrowse"
+        },
+        "darwin_offline_read": {
+          "names": [
+            "恢复 空格 %.bin"
+          ],
+          "bytes": 32828,
+          "sha256": "388cf6c46f24470da29983f5f5fa9bb220d2ad600fe7b34ca35f8e91accafb34"
+        },
+        "offline_restart_db": {
+          "meta": {
+            "identity": "b9b4775675ccaa9da2849273d375c10e191e1fe23baaccb1230727fed22a9595",
+            "initialized": "1",
+            "paused": "0",
+            "volume": "d4147bdc-71e8-484b-80cd-f667b73a3a78"
+          },
+          "operations": [
+            {
+              "id": "c08c8eaa-f7dc-4318-9d7b-e0b31eaadf81",
+              "node": 2,
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "state": "done",
+              "generation": 2,
+              "size": 32828,
+              "hash": "388cf6c46f24470da29983f5f5fa9bb220d2ad600fe7b34ca35f8e91accafb34",
+              "tries": 2,
+              "bytes": 32828,
+              "error": ""
+            }
+          ],
+          "nodes": [
+            {
+              "id": 1,
+              "parent": 0,
+              "name": "",
+              "dir": 1,
+              "size": 0,
+              "generation": 0,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            },
+            {
+              "id": 2,
+              "parent": 1,
+              "name": "恢复 空格 %.bin",
+              "dir": 0,
+              "size": 32828,
+              "generation": 2,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            }
+          ],
+          "journal_chunks": 0,
+          "local_size": 32828,
+          "local_sha256": "388cf6c46f24470da29983f5f5fa9bb220d2ad600fe7b34ca35f8e91accafb34",
+          "content_sha256": "388cf6c46f24470da29983f5f5fa9bb220d2ad600fe7b34ca35f8e91accafb34",
+          "snapshots": [],
+          "integrity_check": "ok"
+        },
+        "final_status": {
+          "version": 2,
+          "pid": 82651,
+          "volumeID": "d4147bdc-71e8-484b-80cd-f667b73a3a78",
+          "online": false,
+          "paused": false,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 208896,
+          "queued": 0,
+          "uploading": 0,
+          "errors": 0,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [],
+          "badges": {
+            "": "online",
+            "恢复 空格 %.bin": "online"
+          }
+        }
+      },
+      "cleanup": {
+        "unmount": {
+          "exit_code": 0,
+          "output": ""
+        },
+        "mount_remaining": false,
+        "service_exit_codes": [
+          91,
+          0,
+          0
+        ],
+        "service_shutdown_evidence": [
+          {},
+          {
+            "http_shutdown_acknowledged": true,
+            "elapsed_seconds": 0.052,
+            "exit_code": 0
+          },
+          {
+            "http_shutdown_acknowledged": true,
+            "elapsed_seconds": 0.152,
+            "exit_code": 0
+          }
+        ]
+      },
+      "ports": {
+        "nfs": 49220,
+        "control": 49221,
+        "fixture": 49222
+      },
+      "operationID": "c08c8eaa-f7dc-4318-9d7b-e0b31eaadf81",
+      "fixture_stats": {
+        "active_connections": 0,
+        "active_data_connections": 0,
+        "authenticated": 3,
+        "bytes_downloaded": 32828,
+        "bytes_uploaded": 32828,
+        "commands": 0,
+        "connections": 3,
+        "data_connections": 0,
+        "errors": 2,
+        "kind": "sftp",
+        "last_error_type": "FileNotFoundError",
+        "operations": 21,
+        "operations_by_name": {
+          "close": 2,
+          "open": 2,
+          "posix_rename": 1,
+          "read": 2,
+          "realpath": 3,
+          "scandir": 1,
+          "setstat": 1,
+          "stat": 8,
+          "write": 1
+        },
+        "pid": 82636,
+        "requests": 21,
+        "responses_by_status": {},
+        "sftp_sessions": 3,
+        "started_at": "2026-10-15T01:39:56.567810+00:00",
+        "updated_at": "2026-10-15T01:39:59.374108+00:00",
+        "updated_at_unix_ms": 1792028399374
+      }
+    },
+    {
+      "kind": "sftp",
+      "boundary": "before-upload-commit",
+      "passed": true,
+      "upload_recovery_passed": true,
+      "work": "/Users/sigurd/Documents/Projects/cloudmount/.test-work/offline-faults/b464786859ae441b9415bd9ba24c757c/sftp-before-upload-commit-1b85d862",
+      "volumeID": "cde0b77a-5229-430c-b35d-0243922c4f55",
+      "identity": "c9f348fb3976d7ab8d88fd2335d37fbea8bef8f9f26663fbe3fa283ab684e76e",
+      "expected_bytes": 32831,
+      "expected_sha256": "c4abdfb7629b050ab93f9c0b07c23e2e5d10b7db8a4956912c42e079e87494a4",
+      "evidence": {
+        "initial_status": {
+          "version": 2,
+          "pid": 82665,
+          "volumeID": "cde0b77a-5229-430c-b35d-0243922c4f55",
+          "online": true,
+          "paused": false,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 280168,
+          "queued": 0,
+          "uploading": 0,
+          "errors": 0,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [],
+          "badges": {
+            "": "online"
+          }
+        },
+        "import_response": {
+          "ok": true
+        },
+        "paused_status": {
+          "version": 2,
+          "pid": 82665,
+          "volumeID": "cde0b77a-5229-430c-b35d-0243922c4f55",
+          "online": true,
+          "paused": true,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 280168,
+          "queued": 1,
+          "uploading": 0,
+          "errors": 0,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [
+            {
+              "id": "58804668-72dc-4e39-8872-a7c681fc6161",
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "total": 32831,
+              "state": "queued",
+              "tries": 0,
+              "bytes": 0
+            }
+          ],
+          "badges": {
+            "": "online",
+            "恢复 空格 %.bin": "pending"
+          }
+        },
+        "before_crash_db": {
+          "meta": {
+            "identity": "c9f348fb3976d7ab8d88fd2335d37fbea8bef8f9f26663fbe3fa283ab684e76e",
+            "initialized": "1",
+            "paused": "1",
+            "volume": "cde0b77a-5229-430c-b35d-0243922c4f55"
+          },
+          "operations": [
+            {
+              "id": "58804668-72dc-4e39-8872-a7c681fc6161",
+              "node": 2,
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "state": "queued",
+              "generation": 2,
+              "size": 32831,
+              "hash": "",
+              "tries": 0,
+              "bytes": 0,
+              "error": ""
+            }
+          ],
+          "nodes": [
+            {
+              "id": 1,
+              "parent": 0,
+              "name": "",
+              "dir": 1,
+              "size": 0,
+              "generation": 0,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            },
+            {
+              "id": 2,
+              "parent": 1,
+              "name": "恢复 空格 %.bin",
+              "dir": 0,
+              "size": 32831,
+              "generation": 2,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            }
+          ],
+          "journal_chunks": 2,
+          "local_size": 32831,
+          "local_sha256": "c4abdfb7629b050ab93f9c0b07c23e2e5d10b7db8a4956912c42e079e87494a4",
+          "content_sha256": null,
+          "snapshots": [],
+          "integrity_check": "ok"
+        },
+        "before_crash_remote": {},
+        "resume_response": {
+          "ok": true
+        },
+        "crash_exit_code": 91,
+        "crash_boundary_log": [
+          "2026/10/14 21:40:02 TEST crash boundary: before-upload-commit"
+        ],
+        "crashed_db": {
+          "meta": {
+            "identity": "c9f348fb3976d7ab8d88fd2335d37fbea8bef8f9f26663fbe3fa283ab684e76e",
+            "initialized": "1",
+            "paused": "0",
+            "volume": "cde0b77a-5229-430c-b35d-0243922c4f55"
+          },
+          "operations": [
+            {
+              "id": "58804668-72dc-4e39-8872-a7c681fc6161",
+              "node": 2,
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "state": "uploading",
+              "generation": 2,
+              "size": 32831,
+              "hash": "c4abdfb7629b050ab93f9c0b07c23e2e5d10b7db8a4956912c42e079e87494a4",
+              "tries": 1,
+              "bytes": 0,
+              "error": ""
+            }
+          ],
+          "nodes": [
+            {
+              "id": 1,
+              "parent": 0,
+              "name": "",
+              "dir": 1,
+              "size": 0,
+              "generation": 0,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            },
+            {
+              "id": 2,
+              "parent": 1,
+              "name": "恢复 空格 %.bin",
+              "dir": 0,
+              "size": 32831,
+              "generation": 2,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            }
+          ],
+          "journal_chunks": 2,
+          "local_size": 32831,
+          "local_sha256": "c4abdfb7629b050ab93f9c0b07c23e2e5d10b7db8a4956912c42e079e87494a4",
+          "content_sha256": "c4abdfb7629b050ab93f9c0b07c23e2e5d10b7db8a4956912c42e079e87494a4",
+          "snapshots": [],
+          "integrity_check": "ok"
+        },
+        "crashed_remote": {
+          "恢复 空格 %.bin": {
+            "bytes": 32831,
+            "sha256": "c4abdfb7629b050ab93f9c0b07c23e2e5d10b7db8a4956912c42e079e87494a4"
+          }
+        },
+        "recovery_ready_status": {
+          "version": 2,
+          "pid": 82674,
+          "volumeID": "cde0b77a-5229-430c-b35d-0243922c4f55",
+          "online": false,
+          "paused": false,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 653888,
+          "queued": 1,
+          "uploading": 0,
+          "errors": 1,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [
+            {
+              "id": "58804668-72dc-4e39-8872-a7c681fc6161",
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "total": 32831,
+              "state": "verify",
+              "tries": 1,
+              "error": "服务重启，先核验远端结果",
+              "bytes": 0
+            }
+          ],
+          "badges": {
+            "": "online",
+            "恢复 空格 %.bin": "pending"
+          }
+        },
+        "settled_status": {
+          "version": 2,
+          "pid": 82674,
+          "volumeID": "cde0b77a-5229-430c-b35d-0243922c4f55",
+          "online": true,
+          "paused": false,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 653888,
+          "queued": 0,
+          "uploading": 0,
+          "errors": 0,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [],
+          "badges": {
+            "": "online",
+            "恢复 空格 %.bin": "online"
+          }
+        },
+        "recovered_db": {
+          "meta": {
+            "identity": "c9f348fb3976d7ab8d88fd2335d37fbea8bef8f9f26663fbe3fa283ab684e76e",
+            "initialized": "1",
+            "paused": "0",
+            "volume": "cde0b77a-5229-430c-b35d-0243922c4f55"
+          },
+          "operations": [
+            {
+              "id": "58804668-72dc-4e39-8872-a7c681fc6161",
+              "node": 2,
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "state": "done",
+              "generation": 2,
+              "size": 32831,
+              "hash": "c4abdfb7629b050ab93f9c0b07c23e2e5d10b7db8a4956912c42e079e87494a4",
+              "tries": 2,
+              "bytes": 32831,
+              "error": ""
+            }
+          ],
+          "nodes": [
+            {
+              "id": 1,
+              "parent": 0,
+              "name": "",
+              "dir": 1,
+              "size": 0,
+              "generation": 0,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            },
+            {
+              "id": 2,
+              "parent": 1,
+              "name": "恢复 空格 %.bin",
+              "dir": 0,
+              "size": 32831,
+              "generation": 2,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            }
+          ],
+          "journal_chunks": 0,
+          "local_size": 32831,
+          "local_sha256": "c4abdfb7629b050ab93f9c0b07c23e2e5d10b7db8a4956912c42e079e87494a4",
+          "content_sha256": "c4abdfb7629b050ab93f9c0b07c23e2e5d10b7db8a4956912c42e079e87494a4",
+          "snapshots": [],
+          "integrity_check": "ok"
+        },
+        "recovered_remote": {
+          "恢复 空格 %.bin": {
+            "bytes": 32831,
+            "sha256": "c4abdfb7629b050ab93f9c0b07c23e2e5d10b7db8a4956912c42e079e87494a4"
+          }
+        },
+        "fixture_stopped_exit_code": 0,
+        "offline_restart_status": {
+          "version": 2,
+          "pid": 82675,
+          "volumeID": "cde0b77a-5229-430c-b35d-0243922c4f55",
+          "online": false,
+          "paused": false,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 208896,
+          "queued": 0,
+          "uploading": 0,
+          "errors": 0,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [],
+          "badges": {
+            "": "online",
+            "恢复 空格 %.bin": "online"
+          }
+        },
+        "darwin_mount": {
+          "exit_code": 0,
+          "output": "",
+          "options": "port=49248,mountport=49248,tcp,nolocks,noatime,vers=3,soft,ro,nobrowse"
+        },
+        "darwin_offline_read": {
+          "names": [
+            "恢复 空格 %.bin"
+          ],
+          "bytes": 32831,
+          "sha256": "c4abdfb7629b050ab93f9c0b07c23e2e5d10b7db8a4956912c42e079e87494a4"
+        },
+        "offline_restart_db": {
+          "meta": {
+            "identity": "c9f348fb3976d7ab8d88fd2335d37fbea8bef8f9f26663fbe3fa283ab684e76e",
+            "initialized": "1",
+            "paused": "0",
+            "volume": "cde0b77a-5229-430c-b35d-0243922c4f55"
+          },
+          "operations": [
+            {
+              "id": "58804668-72dc-4e39-8872-a7c681fc6161",
+              "node": 2,
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "state": "done",
+              "generation": 2,
+              "size": 32831,
+              "hash": "c4abdfb7629b050ab93f9c0b07c23e2e5d10b7db8a4956912c42e079e87494a4",
+              "tries": 2,
+              "bytes": 32831,
+              "error": ""
+            }
+          ],
+          "nodes": [
+            {
+              "id": 1,
+              "parent": 0,
+              "name": "",
+              "dir": 1,
+              "size": 0,
+              "generation": 0,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            },
+            {
+              "id": 2,
+              "parent": 1,
+              "name": "恢复 空格 %.bin",
+              "dir": 0,
+              "size": 32831,
+              "generation": 2,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            }
+          ],
+          "journal_chunks": 0,
+          "local_size": 32831,
+          "local_sha256": "c4abdfb7629b050ab93f9c0b07c23e2e5d10b7db8a4956912c42e079e87494a4",
+          "content_sha256": "c4abdfb7629b050ab93f9c0b07c23e2e5d10b7db8a4956912c42e079e87494a4",
+          "snapshots": [],
+          "integrity_check": "ok"
+        },
+        "final_status": {
+          "version": 2,
+          "pid": 82675,
+          "volumeID": "cde0b77a-5229-430c-b35d-0243922c4f55",
+          "online": false,
+          "paused": false,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 208896,
+          "queued": 0,
+          "uploading": 0,
+          "errors": 0,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [],
+          "badges": {
+            "": "online",
+            "恢复 空格 %.bin": "online"
+          }
+        }
+      },
+      "cleanup": {
+        "unmount": {
+          "exit_code": 0,
+          "output": ""
+        },
+        "mount_remaining": false,
+        "service_exit_codes": [
+          91,
+          0,
+          0
+        ],
+        "service_shutdown_evidence": [
+          {},
+          {
+            "http_shutdown_acknowledged": true,
+            "elapsed_seconds": 0.052,
+            "exit_code": 0
+          },
+          {
+            "http_shutdown_acknowledged": true,
+            "elapsed_seconds": 0.093,
+            "exit_code": 0
+          }
+        ]
+      },
+      "ports": {
+        "nfs": 49248,
+        "control": 49249,
+        "fixture": 49250
+      },
+      "operationID": "58804668-72dc-4e39-8872-a7c681fc6161",
+      "fixture_stats": {
+        "active_connections": 0,
+        "active_data_connections": 0,
+        "authenticated": 3,
+        "bytes_downloaded": 32831,
+        "bytes_uploaded": 32831,
+        "commands": 0,
+        "connections": 3,
+        "data_connections": 0,
+        "errors": 2,
+        "kind": "sftp",
+        "last_error_type": "FileNotFoundError",
+        "operations": 21,
+        "operations_by_name": {
+          "close": 2,
+          "open": 2,
+          "posix_rename": 1,
+          "read": 2,
+          "realpath": 3,
+          "scandir": 1,
+          "setstat": 1,
+          "stat": 8,
+          "write": 1
+        },
+        "pid": 82660,
+        "requests": 21,
+        "responses_by_status": {},
+        "sftp_sessions": 3,
+        "started_at": "2026-10-15T01:39:59.892523+00:00",
+        "updated_at": "2026-10-15T01:40:02.666449+00:00",
+        "updated_at_unix_ms": 1792028402666
+      }
+    },
+    {
+      "kind": "sftp",
+      "boundary": "after-upload-commit",
+      "passed": true,
+      "upload_recovery_passed": true,
+      "work": "/Users/sigurd/Documents/Projects/cloudmount/.test-work/offline-faults/b464786859ae441b9415bd9ba24c757c/sftp-after-upload-commit-fd03ae2e",
+      "volumeID": "1c7ca844-cb56-470b-bb95-eeac56ac1332",
+      "identity": "644e632a7b73381da18434b314a02fc186356a28f16080ba2179b1505cf6dd82",
+      "expected_bytes": 32830,
+      "expected_sha256": "e1e096b6df9adcaa7fbce3b8116ec562347df37957853ae2596dd5bc26eec033",
+      "evidence": {
+        "initial_status": {
+          "version": 2,
+          "pid": 82687,
+          "volumeID": "1c7ca844-cb56-470b-bb95-eeac56ac1332",
+          "online": true,
+          "paused": false,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 280168,
+          "queued": 0,
+          "uploading": 0,
+          "errors": 0,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [],
+          "badges": {
+            "": "online"
+          }
+        },
+        "import_response": {
+          "ok": true
+        },
+        "paused_status": {
+          "version": 2,
+          "pid": 82687,
+          "volumeID": "1c7ca844-cb56-470b-bb95-eeac56ac1332",
+          "online": true,
+          "paused": true,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 280168,
+          "queued": 1,
+          "uploading": 0,
+          "errors": 0,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [
+            {
+              "id": "4b0b98d9-2818-426e-9cca-def94bc87522",
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "total": 32830,
+              "state": "queued",
+              "tries": 0,
+              "bytes": 0
+            }
+          ],
+          "badges": {
+            "": "online",
+            "恢复 空格 %.bin": "pending"
+          }
+        },
+        "before_crash_db": {
+          "meta": {
+            "identity": "644e632a7b73381da18434b314a02fc186356a28f16080ba2179b1505cf6dd82",
+            "initialized": "1",
+            "paused": "1",
+            "volume": "1c7ca844-cb56-470b-bb95-eeac56ac1332"
+          },
+          "operations": [
+            {
+              "id": "4b0b98d9-2818-426e-9cca-def94bc87522",
+              "node": 2,
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "state": "queued",
+              "generation": 2,
+              "size": 32830,
+              "hash": "",
+              "tries": 0,
+              "bytes": 0,
+              "error": ""
+            }
+          ],
+          "nodes": [
+            {
+              "id": 1,
+              "parent": 0,
+              "name": "",
+              "dir": 1,
+              "size": 0,
+              "generation": 0,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            },
+            {
+              "id": 2,
+              "parent": 1,
+              "name": "恢复 空格 %.bin",
+              "dir": 0,
+              "size": 32830,
+              "generation": 2,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            }
+          ],
+          "journal_chunks": 2,
+          "local_size": 32830,
+          "local_sha256": "e1e096b6df9adcaa7fbce3b8116ec562347df37957853ae2596dd5bc26eec033",
+          "content_sha256": null,
+          "snapshots": [],
+          "integrity_check": "ok"
+        },
+        "before_crash_remote": {},
+        "resume_response": {
+          "ok": true
+        },
+        "crash_exit_code": 91,
+        "crash_boundary_log": [
+          "2026/10/14 21:40:05 TEST crash boundary: after-upload-commit"
+        ],
+        "crashed_db": {
+          "meta": {
+            "identity": "644e632a7b73381da18434b314a02fc186356a28f16080ba2179b1505cf6dd82",
+            "initialized": "1",
+            "paused": "0",
+            "volume": "1c7ca844-cb56-470b-bb95-eeac56ac1332"
+          },
+          "operations": [
+            {
+              "id": "4b0b98d9-2818-426e-9cca-def94bc87522",
+              "node": 2,
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "state": "done",
+              "generation": 2,
+              "size": 32830,
+              "hash": "e1e096b6df9adcaa7fbce3b8116ec562347df37957853ae2596dd5bc26eec033",
+              "tries": 1,
+              "bytes": 32830,
+              "error": ""
+            }
+          ],
+          "nodes": [
+            {
+              "id": 1,
+              "parent": 0,
+              "name": "",
+              "dir": 1,
+              "size": 0,
+              "generation": 0,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            },
+            {
+              "id": 2,
+              "parent": 1,
+              "name": "恢复 空格 %.bin",
+              "dir": 0,
+              "size": 32830,
+              "generation": 2,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            }
+          ],
+          "journal_chunks": 0,
+          "local_size": 32830,
+          "local_sha256": "e1e096b6df9adcaa7fbce3b8116ec562347df37957853ae2596dd5bc26eec033",
+          "content_sha256": "e1e096b6df9adcaa7fbce3b8116ec562347df37957853ae2596dd5bc26eec033",
+          "snapshots": [],
+          "integrity_check": "ok"
+        },
+        "crashed_remote": {
+          "恢复 空格 %.bin": {
+            "bytes": 32830,
+            "sha256": "e1e096b6df9adcaa7fbce3b8116ec562347df37957853ae2596dd5bc26eec033"
+          }
+        },
+        "recovery_ready_status": {
+          "version": 2,
+          "pid": 82699,
+          "volumeID": "1c7ca844-cb56-470b-bb95-eeac56ac1332",
+          "online": false,
+          "paused": false,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 653888,
+          "queued": 0,
+          "uploading": 0,
+          "errors": 0,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [],
+          "badges": {
+            "": "online",
+            "恢复 空格 %.bin": "online"
+          }
+        },
+        "settled_status": {
+          "version": 2,
+          "pid": 82699,
+          "volumeID": "1c7ca844-cb56-470b-bb95-eeac56ac1332",
+          "online": true,
+          "paused": false,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 653888,
+          "queued": 0,
+          "uploading": 0,
+          "errors": 0,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [],
+          "badges": {
+            "": "online",
+            "恢复 空格 %.bin": "online"
+          }
+        },
+        "recovered_db": {
+          "meta": {
+            "identity": "644e632a7b73381da18434b314a02fc186356a28f16080ba2179b1505cf6dd82",
+            "initialized": "1",
+            "paused": "0",
+            "volume": "1c7ca844-cb56-470b-bb95-eeac56ac1332"
+          },
+          "operations": [
+            {
+              "id": "4b0b98d9-2818-426e-9cca-def94bc87522",
+              "node": 2,
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "state": "done",
+              "generation": 2,
+              "size": 32830,
+              "hash": "e1e096b6df9adcaa7fbce3b8116ec562347df37957853ae2596dd5bc26eec033",
+              "tries": 1,
+              "bytes": 32830,
+              "error": ""
+            }
+          ],
+          "nodes": [
+            {
+              "id": 1,
+              "parent": 0,
+              "name": "",
+              "dir": 1,
+              "size": 0,
+              "generation": 0,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            },
+            {
+              "id": 2,
+              "parent": 1,
+              "name": "恢复 空格 %.bin",
+              "dir": 0,
+              "size": 32830,
+              "generation": 2,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            }
+          ],
+          "journal_chunks": 0,
+          "local_size": 32830,
+          "local_sha256": "e1e096b6df9adcaa7fbce3b8116ec562347df37957853ae2596dd5bc26eec033",
+          "content_sha256": "e1e096b6df9adcaa7fbce3b8116ec562347df37957853ae2596dd5bc26eec033",
+          "snapshots": [],
+          "integrity_check": "ok"
+        },
+        "recovered_remote": {
+          "恢复 空格 %.bin": {
+            "bytes": 32830,
+            "sha256": "e1e096b6df9adcaa7fbce3b8116ec562347df37957853ae2596dd5bc26eec033"
+          }
+        },
+        "fixture_stopped_exit_code": 0,
+        "offline_restart_status": {
+          "version": 2,
+          "pid": 82700,
+          "volumeID": "1c7ca844-cb56-470b-bb95-eeac56ac1332",
+          "online": false,
+          "paused": false,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 208896,
+          "queued": 0,
+          "uploading": 0,
+          "errors": 0,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [],
+          "badges": {
+            "": "online",
+            "恢复 空格 %.bin": "online"
+          }
+        },
+        "darwin_mount": {
+          "exit_code": 0,
+          "output": "",
+          "options": "port=49276,mountport=49276,tcp,nolocks,noatime,vers=3,soft,ro,nobrowse"
+        },
+        "darwin_offline_read": {
+          "names": [
+            "恢复 空格 %.bin"
+          ],
+          "bytes": 32830,
+          "sha256": "e1e096b6df9adcaa7fbce3b8116ec562347df37957853ae2596dd5bc26eec033"
+        },
+        "offline_restart_db": {
+          "meta": {
+            "identity": "644e632a7b73381da18434b314a02fc186356a28f16080ba2179b1505cf6dd82",
+            "initialized": "1",
+            "paused": "0",
+            "volume": "1c7ca844-cb56-470b-bb95-eeac56ac1332"
+          },
+          "operations": [
+            {
+              "id": "4b0b98d9-2818-426e-9cca-def94bc87522",
+              "node": 2,
+              "kind": "upload",
+              "path": "恢复 空格 %.bin",
+              "state": "done",
+              "generation": 2,
+              "size": 32830,
+              "hash": "e1e096b6df9adcaa7fbce3b8116ec562347df37957853ae2596dd5bc26eec033",
+              "tries": 1,
+              "bytes": 32830,
+              "error": ""
+            }
+          ],
+          "nodes": [
+            {
+              "id": 1,
+              "parent": 0,
+              "name": "",
+              "dir": 1,
+              "size": 0,
+              "generation": 0,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            },
+            {
+              "id": 2,
+              "parent": 1,
+              "name": "恢复 空格 %.bin",
+              "dir": 0,
+              "size": 32830,
+              "generation": 2,
+              "complete": 1,
+              "deleted": 0,
+              "conflict": 0
+            }
+          ],
+          "journal_chunks": 0,
+          "local_size": 32830,
+          "local_sha256": "e1e096b6df9adcaa7fbce3b8116ec562347df37957853ae2596dd5bc26eec033",
+          "content_sha256": "e1e096b6df9adcaa7fbce3b8116ec562347df37957853ae2596dd5bc26eec033",
+          "snapshots": [],
+          "integrity_check": "ok"
+        },
+        "final_status": {
+          "version": 2,
+          "pid": 82700,
+          "volumeID": "1c7ca844-cb56-470b-bb95-eeac56ac1332",
+          "online": false,
+          "paused": false,
+          "initialized": true,
+          "identityBlocked": false,
+          "bytesUsed": 208896,
+          "queued": 0,
+          "uploading": 0,
+          "errors": 0,
+          "outOfSpace": false,
+          "speed": 0,
+          "bytesTransferred": 0,
+          "pinTotal": 0,
+          "pinReady": 0,
+          "conflicts": 0,
+          "conditionalWrites": false,
+          "lastError": "",
+          "transfers": [],
+          "badges": {
+            "": "online",
+            "恢复 空格 %.bin": "online"
+          }
+        }
+      },
+      "cleanup": {
+        "unmount": {
+          "exit_code": 0,
+          "output": ""
+        },
+        "mount_remaining": false,
+        "service_exit_codes": [
+          91,
+          0,
+          0
+        ],
+        "service_shutdown_evidence": [
+          {},
+          {
+            "http_shutdown_acknowledged": true,
+            "elapsed_seconds": 0.051,
+            "exit_code": 0
+          },
+          {
+            "http_shutdown_acknowledged": true,
+            "elapsed_seconds": 0.163,
+            "exit_code": 0
+          }
+        ]
+      },
+      "ports": {
+        "nfs": 49276,
+        "control": 49277,
+        "fixture": 49278
+      },
+      "operationID": "4b0b98d9-2818-426e-9cca-def94bc87522",
+      "fixture_stats": {
+        "active_connections": 0,
+        "active_data_connections": 0,
+        "authenticated": 3,
+        "bytes_downloaded": 0,
+        "bytes_uploaded": 32830,
+        "commands": 0,
+        "connections": 3,
+        "data_connections": 0,
+        "errors": 2,
+        "kind": "sftp",
+        "last_error_type": "FileNotFoundError",
+        "operations": 14,
+        "operations_by_name": {
+          "close": 1,
+          "open": 1,
+          "posix_rename": 1,
+          "realpath": 3,
+          "scandir": 1,
+          "setstat": 1,
+          "stat": 5,
+          "write": 1
+        },
+        "pid": 82684,
+        "requests": 14,
+        "responses_by_status": {},
+        "sftp_sessions": 3,
+        "started_at": "2026-10-15T01:40:03.142314+00:00",
+        "updated_at": "2026-10-15T01:40:05.913885+00:00",
+        "updated_at_unix_ms": 1792028405913
+      }
+    }
+  ],
+  "shutdown_deadline_seconds": 20,
+  "boundaries": [
+    "after-snapshot-commit",
+    "before-remote-mutation",
+    "after-remote-mutation",
+    "after-base-rename",
+    "before-upload-commit",
+    "after-upload-commit"
+  ],
+  "protocols": [
+    "sftp"
+  ],
+  "service_sha256": "80eb719d4626dc70c8de213ffa5ba99a96a73e6d107303805f8e53b7cc3a6c50",
+  "service_path": "/Users/sigurd/Documents/Projects/cloudmount/dist/CloudMount.app/Contents/Resources/cloudmount-service",
+  "session": "/Users/sigurd/Documents/Projects/cloudmount/.test-work/offline-faults/b464786859ae441b9415bd9ba24c757c",
+  "findings": [],
+  "upload_recovery_passed": true,
+  "shutdown_within_deadline": true,
+  "completed_at": "2026-10-15T01:40:06.329677+00:00",
+  "shutdown_over_deadline_boundaries": []
+}

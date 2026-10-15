@@ -1,0 +1,50 @@
+{
+  "date" : "2026-10-14T20:50:36Z",
+  "engineVersion" : "rclone v1.75.2",
+  "fixtureDelayMilliseconds" : 20,
+  "machine" : "Apple Silicon macOS (local loopback)",
+  "results" : [
+    {
+      "checks" : [
+        "bad-credentials-preflight-rejected",
+        "real-nfs-mount",
+        "rc-unauthenticated-denied",
+        "live-worker-adoption",
+        "unicode-read",
+        "large-cold-sha256",
+        "large-warm-sha256",
+        "partial-edit-sha256",
+        "temporary-file-rename-save",
+        "rename",
+        "delete",
+        "atomic-overwrite-existing-remote-sha256",
+        "4096-small-files-remote-byte-verification",
+        "small-files-prepared-sequential-fsync-and-clean-queue",
+        "direct-batch-upload-remote-byte-verification",
+        "safe-unmount-and-drain"
+      ],
+      "directBatchUploadSeconds" : 43.308562041667756,
+      "directoryColdMilliseconds" : 2324.221833376214,
+      "directoryWarmP95Milliseconds" : 39.610958308912814,
+      "largeFileColdMiBPerSecond" : 103.7292768611987,
+      "largeFileMiB" : 64,
+      "largeFileWarmMiBPerSecond" : 3796.3702132464373,
+      "performanceMode" : "throughput",
+      "protocolName" : "WebDAV",
+      "smallFileBytes" : 4096,
+      "smallFileCount" : 4096,
+      "smallFilePayloadPreparationSeconds" : 0.5172542500076815,
+      "smallFilePayloadSchema" : "4096 bytes repeating UInt8(truncatingIfNeeded: index * 31 + 7)",
+      "smallFileRemoteCommitSeconds" : 40.69257850002032,
+      "smallFileRemoteSyncSeconds" : 25.2940171250375,
+      "smallFileSaveMethod" : "prepared-sequential-posix-write-fsync",
+      "smallFileSaveSeconds" : 15.398561333306134
+    }
+  ],
+  "scope" : "Independent local servers; real system NFS mounts. Warm reads include OS and VFS caches. Not a WAN benchmark or a CloudMounter comparison. Durable save: prebuilt indexed payloads and paths; sequential POSIX write\/fsync, matching the offline check. smallFileSaveSeconds measures local durable writes only; smallFileRemoteSyncSeconds measures the subsequent remote byte verification and clean-queue wait; smallFileRemoteCommitSeconds retains total elapsed time from local save start. directBatchUploadSeconds includes remote byte verification and a clean queue. Performance-only: remote bytes and a clean queue verified, then normal unmount; outage, busy-unmount, worker-crash recovery and read-only checks are skipped. Batch timing includes remote verification and a clean queue.",
+  "serverImplementations" : [
+    "WsgiDAV + Cheroot",
+    "pyftpdlib",
+    "AsyncSSH"
+  ]
+}

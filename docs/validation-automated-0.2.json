@@ -1,0 +1,27 @@
+{
+  "date": "2026-10-14T22:09:22.880255+00:00",
+  "scope": "Local final checks; parent shell exit statuses also checked. Test and subtest counts are separate from package count.",
+  "go_test_counts": {
+    "pass": 420,
+    "skip": 5
+  },
+  "go_package_results": {
+    "github.com/Sigurd-git/cloudmount/engine/cmd/cloudmount-service": "skip",
+    "github.com/Sigurd-git/cloudmount/engine/internal/nfsserver": "pass",
+    "github.com/Sigurd-git/cloudmount/engine/internal/remote": "pass",
+    "github.com/Sigurd-git/cloudmount/engine/internal/store": "pass"
+  },
+  "swift_test_count": 61,
+  "go_vet_passed": true,
+  "input_snapshot": "01aeb2cb17dc10b19063af99c8b973b30f3cbd6fe6e4a376637f308ccf5b5e84",
+  "service_sha256": "9f76b410b2cd00a027fffb982c74889ba2753cc9230e1a348e20b179b37e8db4",
+  "logs_sha256": {
+    "release-go-tests-final.jsonl": "dd0ad502808e1b40017f4895e68496db37e2533eff2d863832919ed7cb652449",
+    "release-go-vet-final.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "release-swift-tests.log": "05a401ecc940390ef812bccc242c9c720c0f015d989861bb45e1301dab0cccd1",
+    "release-go-race.log": "d91ad8f801f24d0c94bc23f7938fab236a72afa58493919de4f8e3574b82f666",
+    "release-remote-race-final.log": "0c14e68903860b883679ebc0479768efe14d95007519eb356baecfe6b6e86590",
+    "release-sftp-move-race.log": "0f7242625641a881d81891283f16efa20442fb0b03bd68cc8166f5680af1dfdf",
+    "release-ssh-coalesce-race.log": "bd19ae161de6052f22206dffd1a85ec45f0f95d5308ff3fb3d4763a87269376b"
+  }
+}

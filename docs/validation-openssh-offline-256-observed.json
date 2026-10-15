@@ -1,0 +1,25 @@
+{
+  "date": "2026-10-14T22:05:15.024899+00:00",
+  "passed": true,
+  "exit_code": 0,
+  "elapsed_seconds": 22.169020833971445,
+  "scope": "Fresh 256-file full SSH regression after the status-observation/normal-disconnect wrapper repair. The prior 8192-file bulk run and its failure/recovery remain separate; this does not assert a full repeated 4096-file scenario.",
+  "binary_and_core_sha256": {
+    "Engine/bin/cloudmount-service": "9f76b410b2cd00a027fffb982c74889ba2753cc9230e1a348e20b179b37e8db4",
+    ".build/debug/cloudmount-ssh-check": "83c6c4021a4d019f9a66a02d8b49ac70377bdbe23a8f4136b4420a583e5b333d",
+    "Sources/CloudMountCore/MountEngine.swift": "c31c45aea70fba3d44918b4d9cb510d5088669fe8d6bd714b10556d8bf93c271"
+  },
+  "host_load_average_start": [
+    7.689453125,
+    12.82470703125,
+    18.6337890625
+  ],
+  "host_load_average_finish": [
+    8.736328125,
+    12.6474609375,
+    18.400390625
+  ],
+  "artifacts": [
+    "/private/tmp/cmssh-4EA7B8F7"
+  ]
+}

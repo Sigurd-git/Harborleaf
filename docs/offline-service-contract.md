@@ -1,0 +1,19 @@
+# CloudMount 离线文件服务接口
+
+服务版本为 `2`。Swift 宿主启动 `cloudmount-service`，通过已取消链接的私有标准输入传入一个 JSON 配置。参数只包含 `--nfs-port` 和 `--control-port`，凭据不进入参数、日志或持久会话。
+
+配置字段：`version`、`volumeID`（连接 UUID）、`identity`（含解析后 SSH 目标的 SHA-256）、`storePath`、`mountPath`、`token`、`readOnly`、`cacheBytes`、`minFreeBytes`、`directoryTTLSeconds`、`transfers`、`remote`（Go remote.Config）。`remote.options` 沿用 rclone 后端配置，密码已 obscure。
+
+控制服务只监听 `127.0.0.1`，每个请求必须带 `Authorization: Bearer <token>`，请求 JSON 限制 1 MiB；状态响应允许 16 MiB，以容纳大目录徽标。普通控制请求超时为 5 秒，批量导入允许最多 30 分钟，期间每个已复制文件分别持久进入同步队列。`GET /v1/status` 返回对象，不包 envelope：`version`、`pid`、`volumeID`、`online`、`paused`、`initialized`、`identityBlocked`、`bytesUsed`、`queued`、`uploading`、`errors`、`outOfSpace`、`speed`、`bytesTransferred`、`pinTotal`、`pinReady`、`conflicts`、`conditionalWrites`、`lastError`、`transfers`、`badges`。
+
+每项 transfers 字段：`id`（稳定操作 UUID）、`path`、`kind`、`state`、`bytes`、`total`、`tries`、`error`。badges 是相对路径到 ready/downloading/online/pending/conflict/error 的映射。
+
+`POST /v1/action` 接受 `{action,path?,source?,operationID?,resolution?}`。action 为 `pin`、`unpin`、`evict`、`pause`、`resume`、`retry`、`sync`、`import`、`resolve`、`flush`、`shutdown`。路径为连接根目录内相对路径；空字符串表示根目录。import source 为本地绝对路径，目录内容复制到 path，单个文件使用 source 名称。操作成功返回 `{ok:true}`，错误返回非 2xx `{error:"可读错误"}`。pin/sync 在持久事务记录后即返回，实际工作在后台执行。flush 只保证本地持久化。
+
+NFS 文件句柄包含持久 volumeID 与节点 ID，内容版本更新和目录重命名不更换句柄。删除重建产生新的 ID。系统 NFS 对本地持久化成功的写入返回 FILE_SYNC；没有完整内容的已有文件禁止离线写入。未知目录离线返回需要联网，已有目录离线保留命名空间。
+
+## 永久删除（0.2.1 build 5）
+
+`POST /v1/action` 的 `delete` 需要非空相对 `path` 与 UUID `operationID`；递归目录在同一个本地事务中登记。返回 `{ok:true,item:{operationID,path,isDirectory,acceptedAt}}` 表示本地已持久接受，不代表远端已完成。同 ID 同路径重试返回既有回执；不同路径复用 ID 会拒绝。未知目录需要联网，根目录和内部历史回收路径不可删除。
+
+旧 `trash` 返回 409 `trash_disabled`；不将旧软删除意图转换为永久删除。`GET /v1/trash` 和 `restore` 仅用于历史回收记录。身份验证、只读规则、离线同步和远端冲突保护继续生效。

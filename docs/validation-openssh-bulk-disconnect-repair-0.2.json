@@ -1,0 +1,15 @@
+{
+  "checks" : {
+    "concurrent_snapshot_and_normal_disconnect" : true,
+    "offline_store_preserved" : true,
+    "private_mount_removed" : true,
+    "restored_original_8193_done_store" : true,
+    "service_stopped" : true,
+    "session_removed" : true
+  },
+  "date" : "2026-10-14T22:05:29Z",
+  "disconnect_seconds" : 0.55464187497273088,
+  "passed" : true,
+  "scope" : "Recovered the original 8192-file fixture after the large-run busy error; exercised a concurrent status read and normal disconnect using the repaired wrapper. Remote fixture and master were already stopped by the original failing harness. This does not repeat the full 4096-file SSH scenario.",
+  "work" : "\/private\/tmp\/cmssh-EFD03561"
+}

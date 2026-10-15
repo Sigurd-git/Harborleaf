@@ -1,0 +1,185 @@
+import Foundation
+
+/// The wire response is an object, not an RC envelope. Nil Go slices/maps are
+/// accepted as empty; identity fields must always be present.
+struct OfflineStatus: Codable, Sendable {
+    var version: Int
+    var pid: Int32
+    var volumeID: UUID
+    var online: Bool
+    var paused: Bool
+    var initialized: Bool
+    var identityBlocked: Bool
+    var bytesUsed: Int64
+    var queued: Int
+    var uploading: Int
+    var errors: Int
+    var outOfSpace: Bool
+    var speed: Double
+    var bytesTransferred: Int64
+    var pinTotal: Int
+    var pinReady: Int
+    var conflicts: Int
+    var conditionalWrites: Bool
+    var lastError: String
+    var transfers: [OfflineTransfer]?
+    var badges: [String: String]?
+
+    func snapshot(mountPath: String, phase: MountPhase, migrationMessage: String = "") -> MountSnapshot {
+        MountSnapshot(phase: phase, message: identityBlocked ? "远端身份改变，旧队列已阻止回放" : (online ? "已挂载" : "离线缓存可用"),
+            mountPath: mountPath, bytesUsed: bytesUsed, queued: queued, uploading: uploading, errors: errors,
+            outOfSpace: outOfSpace, speed: speed, bytesTransferred: bytesTransferred, lastError: lastError,
+            online: online, paused: paused, initialized: initialized, identityBlocked: identityBlocked,
+            pinTotal: pinTotal, pinReady: pinReady, conflicts: conflicts, conditionalWrites: conditionalWrites,
+            transferItems: transfers ?? [], badges: badges ?? [:], engineVersion: 2, migrationMessage: migrationMessage)
+    }
+}
+
+struct OfflineAction: Codable, Sendable {
+    var action: String
+    var path: String?
+    var source: String?
+    var operationID: String?
+    var resolution: String?
+
+    func validate() throws {
+        guard ["pin", "unpin", "evict", "pause", "resume", "retry", "sync", "import", "resolve", "flush", "shutdown", "delete", "restore"].contains(action) else {
+            throw CloudMountError.invalid("未知离线服务操作。")
+        }
+        if let path { try OfflineControl.validatePath(path) }
+        if ["pin", "unpin", "evict", "sync", "import", "delete"].contains(action), path == nil {
+            throw CloudMountError.invalid("该操作需要连接根目录内的相对路径。")
+        }
+        if action == "delete" {
+            guard path?.isEmpty == false else { throw FileIntegrationError.invalidPath }
+            guard let operationID, UUID(uuidString: operationID) != nil else { throw FileIntegrationError.invalidRequest }
+        }
+        if action == "restore" {
+            guard let operationID, UUID(uuidString: operationID) != nil, path == nil else { throw FileIntegrationError.invalidRequest }
+        }
+        if action == "import" {
+            guard let source, source.hasPrefix("/"), !source.contains("\0"),
+                  !source.contains("\n"), !source.contains("\r"),
+                  !source.split(separator: "/").contains(where: { $0 == ".." || $0 == "." }) else {
+                throw CloudMountError.invalid("导入源必须是本地绝对路径。")
+            }
+        } else if source != nil { throw CloudMountError.invalid("只有导入操作接受本地源路径。") }
+        if action == "resolve" {
+            guard let operationID, UUID(uuidString: operationID) != nil,
+                  let resolution, !resolution.isEmpty, resolution.count <= 64,
+                  resolution.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || "_-".unicodeScalars.contains($0) }) else {
+                throw CloudMountError.invalid("冲突处理需要有效的操作 UUID 和处理方式。")
+            }
+        }
+    }
+}
+
+/// All actions verify the authenticated service identity first. No host/path
+/// input can redirect this client outside its fixed IPv4 loopback origin.
+struct OfflineControl: Sendable {
+    let port: UInt16
+    let token: String
+    let volumeID: UUID
+    let pid: Int32
+    private let session: URLSession
+    private static let shared: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.connectionProxyDictionary = [:]
+        configuration.httpShouldSetCookies = false
+        configuration.urlCache = nil
+        configuration.timeoutIntervalForRequest = 5
+        configuration.timeoutIntervalForResource = 1800
+        return URLSession(configuration: configuration, delegate: LoopbackDelegate(), delegateQueue: nil)
+    }()
+
+    init(port: UInt16, token: String, volumeID: UUID, pid: Int32, session: URLSession? = nil) {
+        self.port = port; self.token = token; self.volumeID = volumeID; self.pid = pid
+        self.session = session ?? Self.shared
+    }
+
+    static func validatePath(_ path: String) throws {
+        guard !path.hasPrefix("/"), !path.contains("\\"), !path.contains("\0"), !path.contains("\n"), !path.contains("\r"),
+              !path.split(separator: "/", omittingEmptySubsequences: false).contains(where: { $0 == "." || $0 == ".." }),
+              path.isEmpty || !path.split(separator: "/", omittingEmptySubsequences: false).contains("") else {
+            throw CloudMountError.invalid("路径必须是连接根目录内的相对路径，不能包含 . 或 ..。")
+        }
+    }
+
+    func request(_ endpoint: String, body: Data? = nil, timeout: TimeInterval = 5) throws -> URLRequest {
+        guard port > 0, pid > 0, token.count >= 32,
+              token.unicodeScalars.allSatisfy({ CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/=_-").contains($0) }),
+              ["status", "action", "trash"].contains(endpoint), (body?.count ?? 0) <= 1_048_576,
+              timeout > 0, timeout <= 1800 else {
+            throw CloudMountError.invalid("离线控制地址、认证或请求大小无效。")
+        }
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/v1/\(endpoint)")!)
+        request.httpMethod = body == nil ? "GET" : "POST"
+        request.timeoutInterval = timeout
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        return request
+    }
+
+    private func call<T: Decodable>(_ endpoint: String, body: Data? = nil, timeout: TimeInterval = 5, as: T.Type = T.self) async throws -> T {
+        let (data, response) = try await session.data(for: request(endpoint, body: body, timeout: timeout))
+        guard data.count <= 16_777_216 else { throw CloudMountError.engine("离线控制响应超过大小限制。") }
+        guard let http = response as? HTTPURLResponse, http.url?.host == "127.0.0.1", http.url?.port == Int(port),
+              (200..<300).contains(http.statusCode) else {
+            // Never echo arbitrary remote diagnostics: they may contain secrets.
+            if (response as? HTTPURLResponse)?.statusCode == 401 {
+                throw CloudMountError.engine("离线控制认证失败（unauthorized）。")
+            }
+            if (response as? HTTPURLResponse)?.statusCode == 409 {
+                switch (try? JSONDecoder().decode(ControlError.self, from: data))?.code {
+                case "exists": throw FileIntegrationError.collision
+                case "needs_network": throw FileIntegrationError.needsNetwork
+                case "busy": throw FileIntegrationError.busy
+                case "forbidden": throw FileIntegrationError.forbidden
+                default: throw FileIntegrationError.rejected
+                }
+            }
+            throw CloudMountError.engine("离线控制失败，请检查服务状态后重试。")
+        }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    func status() async throws -> OfflineStatus {
+        let status: OfflineStatus = try await call("status")
+        guard status.version == 2, status.pid == pid, status.volumeID == volumeID else {
+            throw CloudMountError.engine("离线服务版本、PID 或卷 ID 与会话不一致，拒绝操作。")
+        }
+        return status
+    }
+
+    func action(_ action: OfflineAction) async throws {
+        try action.validate()
+        _ = try await status()
+        let result: ActionResult = try await call("action", body: JSONEncoder().encode(action), timeout: ["import", "delete"].contains(action.action) ? 1800 : 5)
+        guard result.ok else { throw CloudMountError.engine("离线服务未确认操作成功。") }
+    }
+
+    func trashList() async throws -> [TrashItem] {
+        _ = try await status()
+        let result: TrashResult = try await call("trash")
+        let items = result.items ?? []
+        guard Set(items.map(\.id)).count == items.count else { throw FileIntegrationError.invalidResponse }
+        for item in items {
+            guard UUID(uuidString: item.id) != nil, !item.originalPath.isEmpty, item.size >= 0 else { throw FileIntegrationError.invalidResponse }
+            try Self.validatePath(item.originalPath)
+            try Self.validatePath(item.trashedPath)
+        }
+        return items
+    }
+
+    private struct TrashResult: Decodable { let items: [TrashItem]? }
+
+    private struct ControlError: Decodable { let code: String? }
+    private struct ActionResult: Decodable { let ok: Bool }
+    private final class LoopbackDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+}

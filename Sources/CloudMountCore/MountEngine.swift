@@ -1,0 +1,708 @@
+import Foundation
+import CryptoKit
+import Darwin
+
+public extension PerformanceMode {
+    /// Offline queue budget; legacy rclone retains its existing transfers value.
+    var offlineTransfers: Int {
+        switch self { case .balanced: return 8; case .throughput: return 16; case .lowMemory: return 2 }
+    }
+}
+
+/// No remote configuration or credentials are allowed in the durable journal.
+struct OfflineEngineSession: Codable, Sendable {
+    var engineVersion = 2
+    var id: UUID
+    var pid: Int32 = 0
+    var processBirth = ""
+    var nfsPort: UInt16
+    var controlPort: UInt16
+    var token: String
+    var mountPath: String
+    var exportName: String? = nil
+    var binaryPath: String
+    var identity: String
+    var storePath: String
+    var readOnly: Bool
+    var everMounted = false
+    var initialized = false
+    var migrationPending = false
+    var phase: MountPhase = .connecting
+    var message = ""
+    var control: OfflineControl { OfflineControl(port: controlPort, token: token, volumeID: id, pid: pid) }
+    var owned: Bool { LegacyMountEngine.owned(pid: pid, birth: processBirth, binaryPath: binaryPath) }
+}
+
+struct OfflineServiceConfiguration: Encodable, Sendable {
+    let version = 2
+    let volumeID: UUID
+    let identity: String
+    let storePath: String
+    let mountPath: String
+    let token: String
+    let readOnly: Bool
+    let cacheBytes: Int64
+    let minFreeBytes: Int64 = 2 * 1024 * 1024 * 1024
+    let directoryTTLSeconds: Int
+    let transfers: Int
+    let remote: Remote
+    var exportName: String? = nil
+    /// Bounded per-stream budget; zero keeps the service's previous behavior.
+    var readAheadBytes: Int64 = 0
+    struct Remote: Encodable, Sendable {
+        let kind: String
+        let name: String
+        let root: String
+        let options: [String: String]
+        var sshIdentity: [String: String]? = nil
+    }
+}
+
+/// A display/export alias only. Never changes the virtual root or mount path.
+enum NFSExportName {
+    private static func allowed(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+             .decimalNumber, .letterNumber, .otherNumber: return true
+        default: return " _-".unicodeScalars.contains(scalar)
+        }
+    }
+
+    static func isValid(_ name: String) -> Bool {
+        !name.isEmpty && name.utf8.count <= 255 &&
+            name == name.trimmingCharacters(in: .whitespacesAndNewlines) &&
+            name.unicodeScalars.allSatisfy(allowed)
+    }
+
+    static func make(_ name: String) -> String {
+        let safe = name.unicodeScalars.map {
+            allowed($0) ? String($0) : "_"
+        }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        var result = String(safe.prefix(64))
+        while result.utf8.count > 255 { result.removeLast() }
+        result = result.trimmingCharacters(in: .whitespacesAndNewlines)
+        return result.isEmpty ? "CloudMount" : result
+    }
+
+    static func forSession(previous: OfflineEngineSession?, profile: ConnectionProfile, mountPath: String) -> String {
+        if let saved = previous?.exportName { return saved }
+        // Upgrade an old journal from its original mount name, not a later
+        // profile rename. New connections use the current friendly name.
+        guard previous != nil else { return make(profile.name) }
+        let component = URL(fileURLWithPath: mountPath).lastPathComponent
+        let suffix = "-" + profile.id.uuidString.prefix(6)
+        return make(component.hasSuffix(suffix) ? String(component.dropLast(suffix.count)) : component)
+    }
+
+    static func source(_ name: String?) -> String { "127.0.0.1:/" + (name ?? "") }
+
+    static func matches(source: String, filesystem: String, exportName: String?) -> Bool {
+        guard filesystem == "nfs" else { return false }
+        if source == self.source(nil) { return true }
+        guard let exportName, isValid(exportName) else { return false }
+        return source == self.source(exportName)
+    }
+}
+
+private final class OfflineRuntime {
+    var record: OfflineEngineSession
+    var process: Process?
+    var value: MountSnapshot
+    init(_ record: OfflineEngineSession, process: Process? = nil) {
+        self.record = record; self.process = process
+        self.value = MountSnapshot(phase: record.phase, mountPath: record.mountPath, initialized: record.initialized, engineVersion: 2)
+    }
+}
+
+/// Serializes routing as well as lifecycle changes per volume. The two services
+/// never concurrently own a journal, mount, or cache for the same connection.
+public actor MountEngine {
+    private let binaryURL: URL
+    private let offlineBinaryURL: URL?
+    private let paths: AppPaths
+    private let legacy: LegacyMountEngine
+    private let automaticMonitoring: Bool
+    private var offline: [UUID: OfflineRuntime] = [:]
+    private var failures: [UUID: MountSnapshot] = [:]
+    private var legacyMigration: [UUID: String] = [:]
+    private var legacyIDs: Set<UUID> = []
+    private var invalidJournals: Set<UUID> = []
+    private var detachedIDs: Set<UUID> = []
+    private var busy: Set<UUID> = []
+    private var observing: Set<UUID> = []
+    private var disconnects: [UUID: Task<Void, Error>] = [:]
+    private var monitor: Task<Void, Never>?
+
+    public init(binaryURL: URL, offlineBinaryURL: URL? = nil, paths: AppPaths = AppPaths(), automaticMonitoring: Bool = true) {
+        self.binaryURL = binaryURL; self.offlineBinaryURL = offlineBinaryURL; self.paths = paths
+        self.automaticMonitoring = automaticMonitoring
+        // All ejects go through the wrapper so routing and migration metadata
+        // are updated even when only the legacy binary is available.
+        self.legacy = LegacyMountEngine(binaryURL: binaryURL, paths: paths, automaticMonitoring: false)
+    }
+    deinit { monitor?.cancel() }
+
+    public func activeIDs() -> [UUID] {
+        Array(legacyIDs.union(offline.keys).union(invalidJournals)).sorted { $0.uuidString < $1.uuidString }
+    }
+    public func hasSession(_ id: UUID) -> Bool { offline[id] != nil || invalidJournals.contains(id) || legacyIDs.contains(id) }
+    public func canReconnect(_ id: UUID) -> Bool {
+        guard !busy.contains(id), disconnects[id] == nil, !invalidJournals.contains(id), !detachedIDs.contains(id) else { return false }
+        if let runtime = offline[id] { return offlineBinaryURL != nil && !runtime.record.owned }
+        do {
+            if try sessionVersion(id) == 2 {
+                guard offlineBinaryURL != nil else { return false }
+                let record = try readOffline(id); try validate(record, id: id)
+                return !record.owned
+            }
+            guard let record = try readLegacy(id) else { return true }
+            try validateLegacy(record, id: id)
+            return !LegacyMountEngine.owned(record)
+        } catch { return false }
+    }
+
+    public func connect(_ profile: ConnectionProfile, secret: ConnectionSecret) async throws {
+        guard disconnects[profile.id] == nil, busy.insert(profile.id).inserted else { throw CloudMountError.pending("该连接正在处理。") }
+        defer { busy.remove(profile.id); startMonitor() }
+        try await waitForObservation(profile.id)
+        guard !invalidJournals.contains(profile.id) else { throw CloudMountError.engine("会话无法校验，请先处理原记录。") }
+        detachedIDs.remove(profile.id)
+        failures.removeValue(forKey: profile.id)
+        guard profile.engineVersion == nil || [1, 2].contains(profile.engineVersion!) else { throw CloudMountError.invalid("连接引擎版本无效。") }
+        let version = try sessionVersion(profile.id)
+        if version == 2 {
+            guard offlineBinaryURL != nil else { throw CloudMountError.unavailable("此连接需要离线服务程序，不能交给旧引擎。") }
+            if profile.engineVersion == 1 {
+                let failed = try readOffline(profile.id); try validate(failed, id: profile.id)
+                guard !failed.owned, !failed.initialized, !failed.everMounted, !LegacyMountEngine.anyMount(failed.mountPath),
+                      let backup = try readLegacyBackup(profile.id) else {
+                    throw CloudMountError.pending("只有已退出、尚未初始化且从未挂载的离线服务可以回退旧引擎。")
+                }
+                // Explicit fallback preserves the entire Go store, including a
+                // baseline committed immediately before a pre-status crash.
+                try protectedAtomicWrite(JSONEncoder().encode(backup), to: paths.session(profile.id))
+                offline.removeValue(forKey: profile.id)
+                legacyMigration[profile.id] = "离线基线尚未确认；已选择旧引擎回退，旧缓存和离线存储均保留，迁移尚未完成。"
+                try await connectLegacy(profile, secret: secret)
+                return
+            }
+            try await connectOffline(profile, secret: secret)
+            return
+        }
+        let legacySession = try readLegacy(profile.id)
+        if let legacySession { try validateLegacy(legacySession, id: profile.id) }
+        let cache = paths.cache(profile.id)
+        let dirty = try await Task.detached { try CacheInspector.hasPendingWrites(in: cache) }.value
+        if offlineBinaryURL == nil || profile.engineVersion == 1 || dirty ||
+            legacySession.map({ LegacyMountEngine.owned($0) || LegacyMountEngine.anyMount($0.mountPath) || !$0.jobs.isEmpty }) == true {
+            if offlineBinaryURL != nil {
+                legacyMigration[profile.id] = "旧服务或缓存仍在使用；请安全断开并排空写回后再迁移到离线引擎。"
+            }
+            try await connectLegacy(profile, secret: secret)
+            return
+        }
+        if let legacySession {
+            // Keep the old journal for an uninitialized-service fallback and keep
+            // its mount path even when the display name was subsequently changed.
+            guard legacySession.id == profile.id, LegacyMountEngine.compatibleBinary(legacySession.binaryPath, with: binaryURL),
+                  Self.validMountPath(legacySession.mountPath, paths: paths) else { throw CloudMountError.engine("旧会话身份或路径无效，拒绝迁移。") }
+            try protectedAtomicWrite(Data(contentsOf: paths.session(profile.id)), to: paths.legacySession(profile.id))
+        }
+        try await legacy.releaseForMigration(profile.id)
+        legacyIDs = Set(await legacy.activeIDs())
+        let fallbackRecord = try readLegacyBackup(profile.id)
+        do {
+            try await connectOffline(profile, secret: secret)
+        } catch {
+            let failure = error
+            // Only a fully stopped, never-initialized service can yield ownership.
+            if offline[profile.id] == nil, fallbackRecord != nil,
+               try sessionVersion(profile.id) != 2 {
+                legacyMigration[profile.id] = "离线初始目录基线未成功；已保留旧缓存并回退旧引擎，迁移尚未完成。"
+                failures.removeValue(forKey: profile.id)
+                try await connectLegacy(profile, secret: secret)
+                return
+            }
+            throw failure
+        }
+    }
+
+    private func connectLegacy(_ profile: ConnectionProfile, secret: ConnectionSecret) async throws {
+        do { try await legacy.connect(profile, secret: secret) }
+        catch { legacyIDs = Set(await legacy.activeIDs()); throw error }
+        legacyIDs = Set(await legacy.activeIDs())
+    }
+
+    public func recover(_ profiles: [ConnectionProfile]) async {
+        var oldProfiles: [ConnectionProfile] = []
+        for profile in profiles where !busy.contains(profile.id) && disconnects[profile.id] == nil {
+            guard offline[profile.id] == nil else { continue }
+            do {
+                guard let version = try sessionVersion(profile.id) else { continue }
+                if version != 2 {
+                    if let record = try readLegacy(profile.id) { try validateLegacy(record, id: profile.id) }
+                    oldProfiles.append(profile)
+                    if offlineBinaryURL != nil { legacyMigration[profile.id] = "旧连接已保留；请安全断开、排空写回后迁移。" }
+                    continue
+                }
+                busy.insert(profile.id)
+                defer { busy.remove(profile.id) }
+                let record = try readOffline(profile.id); try validate(record, id: profile.id)
+                let runtime = OfflineRuntime(record); offline[profile.id] = runtime
+                failures.removeValue(forKey: profile.id)
+                // Recovery only authenticates a live child. It never reads Keychain,
+                // computes SSH configuration, launches a child or mounts a volume.
+                if record.owned { _ = try await observe(runtime) }
+                else {
+                    runtime.record.phase = .failed
+                    runtime.record.message = "离线服务已退出；存储及原 NFS 端口已保留，可重新连接恢复。"
+                }
+            } catch {
+                if let runtime = offline[profile.id] { fail(runtime, error) }
+                else {
+                    invalidJournals.insert(profile.id)
+                    failures[profile.id] = MountSnapshot(phase: .failed, message: error.localizedDescription, engineVersion: 2)
+                }
+            }
+        }
+        await legacy.recover(oldProfiles)
+        legacyIDs = Set(await legacy.activeIDs())
+        startMonitor()
+    }
+
+    public func snapshot(_ id: UUID) async -> MountSnapshot {
+        if let runtime = offline[id] {
+            if !busy.contains(id), disconnects[id] == nil, observing.insert(id).inserted {
+                defer { observing.remove(id) }
+                do { _ = try await observe(runtime) } catch { fail(runtime, error) }
+            }
+            var value = runtime.value
+            value.phase = runtime.record.phase; value.mountPath = runtime.record.mountPath
+            if !runtime.record.message.isEmpty { value.message = runtime.record.message }
+            value.migrationMessage = migrationMessage(runtime.record)
+            return value
+        }
+        if let failure = failures[id] { return failure }
+        var value = await legacy.snapshot(id)
+        value.engineVersion = 1; value.migrationMessage = legacyMigration[id] ?? ""
+        return value
+    }
+
+    public func disconnect(_ id: UUID, timeout: TimeInterval = 120) async throws {
+        if let task = disconnects[id] { return try await awaitDisconnect(task) }
+        let task = Task { try await self.disconnectOwned(id, timeout: timeout) }
+        disconnects[id] = task
+        defer { disconnects.removeValue(forKey: id) }
+        try await awaitDisconnect(task)
+    }
+    private func awaitDisconnect(_ task: Task<Void, Error>) async throws {
+        // Disconnects share one operation. Cancellation aborts that operation,
+        // including an observation wait, for all callers before teardown proceeds.
+        try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: { task.cancel() }
+    }
+    private func disconnectOwned(_ id: UUID, timeout: TimeInterval) async throws {
+        guard busy.insert(id).inserted else { throw CloudMountError.pending("连接仍在执行操作。") }
+        defer { busy.remove(id) }
+        try await waitForObservation(id, timeout: min(5, max(0, timeout)))
+        guard let runtime = offline[id] else {
+            if invalidJournals.contains(id) { throw CloudMountError.engine("会话记录无法校验，拒绝卸载或删除。") }
+            let old = try readLegacy(id)
+            if old != nil, !legacyIDs.contains(id) { throw CloudMountError.pending("请先恢复旧会话，再安全断开。") }
+            try await legacy.disconnect(id, timeout: timeout)
+            legacyIDs = Set(await legacy.activeIDs())
+            detachedIDs.insert(id)
+            if let old, offlineBinaryURL != nil {
+                // Written only after legacy's ordinary unmount and safe cache drain.
+                try protectedAtomicWrite(JSONEncoder().encode(old), to: paths.legacySession(id))
+                legacyMigration[id] = "旧服务已安全断开；下次连接将建立离线目录基线，旧缓存保留。"
+            }
+            return
+        }
+        do {
+            try await unmount(runtime.record)
+            runtime.record.phase = .draining
+            runtime.record.message = "已卸载，正在持久化本地队列"
+            try save(runtime)
+            if runtime.record.owned {
+                try await runtime.record.control.action(OfflineAction(action: "flush"))
+                let status = try await runtime.record.control.status()
+                runtime.value = status.snapshot(mountPath: runtime.record.mountPath, phase: .disconnected, migrationMessage: migrationMessage(runtime.record))
+                try await runtime.record.control.action(OfflineAction(action: "shutdown"))
+                runtime.record.message = "本地队列已持久保存，正在等待离线服务关闭"
+                // Allow a bounded SFTP reconnect to unwind before the final checkpoint.
+                try await waitForExit(runtime.record, timeout: min(20, max(0, timeout)))
+            }
+            guard !runtime.record.owned, !LegacyMountEngine.anyMount(runtime.record.mountPath) else {
+                throw CloudMountError.pending("服务或挂载仍存在，已保留会话与离线存储。")
+            }
+            try FileManager.default.removeItem(at: paths.session(id))
+            var value = runtime.value
+            value.phase = .disconnected; value.online = false
+            value.message = value.hasPendingWrites ? "已断开；待同步数据保存在离线存储，下次连接继续同步" : "已断开；离线存储已保留"
+            failures[id] = value
+            offline.removeValue(forKey: id); detachedIDs.insert(id)
+        } catch { fail(runtime, error); throw error }
+    }
+
+    public func refresh(_ id: UUID) async throws {
+        try await refresh(id, path: "")
+    }
+    public func refresh(_ id: UUID, path: String) async throws {
+        let request = OfflineAction(action: "sync", path: path)
+        try request.validate()
+        if try isOffline(id) { try await action(id, request) }
+        else {
+            guard path.isEmpty else { throw CloudMountError.unavailable("旧引擎不支持按路径刷新。") }
+            try beginLegacy(id); defer { busy.remove(id) }
+            try await legacy.refresh(id)
+        }
+    }
+    public func retryUploads(_ id: UUID) async throws {
+        if try isOffline(id) { try await action(id, OfflineAction(action: "retry")) }
+        else {
+            try beginLegacy(id); defer { busy.remove(id) }
+            try await legacy.retryUploads(id)
+        }
+    }
+    public func upload(_ id: UUID, source: URL) async throws {
+        if try isOffline(id) {
+            guard source.isFileURL, FileManager.default.fileExists(atPath: source.path), offline[id]?.record.readOnly == false else {
+                throw CloudMountError.invalid("导入需要存在的本地文件及可写连接。")
+            }
+            try await action(id, OfflineAction(action: "import", path: "", source: source.path))
+        } else {
+            try beginLegacy(id); defer { busy.remove(id) }
+            try await legacy.upload(id, source: source)
+        }
+    }
+    public func pin(_ id: UUID, path: String) async throws { try await action(id, OfflineAction(action: "pin", path: path)) }
+    public func unpin(_ id: UUID, path: String) async throws { try await action(id, OfflineAction(action: "unpin", path: path)) }
+    public func evict(_ id: UUID, path: String) async throws { try await action(id, OfflineAction(action: "evict", path: path)) }
+    public func pause(_ id: UUID) async throws { try await action(id, OfflineAction(action: "pause")) }
+    public func resume(_ id: UUID) async throws { try await action(id, OfflineAction(action: "resume")) }
+    public func resolveConflict(_ id: UUID, operationID: String, resolution: String) async throws {
+        try await action(id, OfflineAction(action: "resolve", operationID: operationID, resolution: resolution))
+    }
+    public func resolveConflict(_ id: UUID, operationID: UUID, resolution: String) async throws {
+        try await resolveConflict(id, operationID: operationID.uuidString, resolution: resolution)
+    }
+
+    private func action(_ id: UUID, _ action: OfflineAction) async throws {
+        try action.validate()
+        guard let runtime = offline[id] else { throw CloudMountError.unavailable("该操作需要已恢复的离线引擎会话。") }
+        guard disconnects[id] == nil, busy.insert(id).inserted else { throw CloudMountError.pending("该连接正在执行操作。") }
+        defer { busy.remove(id) }
+        try await waitForObservation(id)
+        guard runtime.record.owned else { throw CloudMountError.engine("离线服务已退出或 PID 身份改变，拒绝操作。") }
+        do { try await runtime.record.control.action(action) }
+        catch { fail(runtime, error); throw error }
+    }
+
+    private func connectOffline(_ profile: ConnectionProfile, secret: ConnectionSecret) async throws {
+        try profile.validate()
+        guard let binary = offlineBinaryURL else { throw CloudMountError.unavailable("缺少离线服务程序。") }
+        if let current = offline[profile.id], current.record.owned { throw CloudMountError.pending("该连接已有活跃的离线服务。") }
+        let previous: OfflineEngineSession? = try sessionVersion(profile.id) == 2 ? readOffline(profile.id) : nil
+        if let previous {
+            try validate(previous, id: profile.id)
+            guard !previous.owned else { throw CloudMountError.pending("已有服务，请先恢复或断开。") }
+            guard !LegacyMountEngine.anyMount(previous.mountPath) || (previous.everMounted && LegacyMountEngine.mounted(previous.mountPath, exportName: previous.exportName)) else {
+                throw CloudMountError.pending("该路径存在未确认的挂载，拒绝接管。")
+            }
+        }
+        let backup = try readLegacyBackup(profile.id)
+        let identityInputs = try await Self.offlineIdentityInputs(profile)
+        let identity = identityInputs.fingerprint
+        let mountPath = previous?.mountPath ?? backup?.mountPath ?? paths.mount(profile).path
+        guard Self.validMountPath(mountPath, paths: paths), previous != nil || !LegacyMountEngine.anyMount(mountPath) else {
+            throw CloudMountError.pending("挂载位置已被使用，拒绝启动离线服务。")
+        }
+        let nfsPort = try previous?.nfsPort ?? LegacyMountEngine.port()
+        var controlPort = try previous?.controlPort ?? LegacyMountEngine.port()
+        while controlPort == nfsPort { controlPort = try LegacyMountEngine.port() }
+        var record = OfflineEngineSession(id: profile.id, nfsPort: nfsPort, controlPort: controlPort,
+            token: try previous?.token ?? LegacyMountEngine.token(), mountPath: mountPath,
+            exportName: NFSExportName.forSession(previous: previous, profile: profile, mountPath: mountPath),
+            binaryPath: binary.resolvingSymlinksInPath().path, identity: identity, storePath: paths.offline(profile.id).path,
+            readOnly: profile.readOnly, everMounted: previous?.everMounted ?? false, initialized: previous?.initialized ?? false,
+            migrationPending: previous?.migrationPending ?? (backup != nil || profile.engineVersion == nil || FileManager.default.fileExists(atPath: paths.cache(profile.id).path)))
+        let runtime = OfflineRuntime(record); offline[profile.id] = runtime
+        do {
+            try paths.prepare()
+            try FileManager.default.createDirectory(at: paths.offline(profile.id), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            if !LegacyMountEngine.anyMount(mountPath) {
+                try FileManager.default.createDirectory(atPath: mountPath, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            }
+            // Journal before spawn, then write the owned child's PID/birth immediately.
+            try save(runtime)
+            async let password = obscure(profile.usesOpenSSH ? "" : secret.password)
+            async let passphrase = obscure(profile.usesOpenSSH ? "" : secret.keyPassphrase)
+            let environment = try await RemoteConfiguration.environment(profile: profile, obscuredPassword: password, obscuredKeyPassphrase: passphrase)
+            let prefix = "RCLONE_CONFIG_" + profile.remoteName.uppercased() + "_"
+            var options = Dictionary(uniqueKeysWithValues: environment.map { (String($0.key.dropFirst(prefix.count)).lowercased(), $0.value) })
+            // The approved speed policy permits metadata/hash preflight on DAV
+            // servers without conditions; the snapshot exposes the CAS limitation.
+            if profile.kind == .webdav { options["allow_unconditional_writes"] = "true" }
+            let configuration = OfflineServiceConfiguration(volumeID: profile.id, identity: identity, storePath: record.storePath,
+                mountPath: mountPath, token: record.token, readOnly: profile.readOnly, cacheBytes: Int64(profile.cacheGiB) * 1024 * 1024 * 1024,
+                directoryTTLSeconds: profile.directoryCacheSeconds, transfers: profile.performance.offlineTransfers,
+                remote: .init(kind: profile.kind.rawValue, name: profile.remoteName, root: profile.remotePath, options: options,
+                    sshIdentity: identityInputs.sshIdentity), exportName: record.exportName,
+                readAheadBytes: Int64(profile.performance.readAheadMiB) * 1024 * 1024)
+            let inputData = try JSONEncoder().encode(configuration), logURL = paths.log(profile.id), journalURL = paths.session(profile.id)
+            var childEnvironment: [String: String] = [:]
+            if profile.usesOpenSSH {
+                childEnvironment["SSH_ASKPASS_REQUIRE"] = "never"
+                childEnvironment["PATH"] = (ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin") + ":/opt/homebrew/bin:/usr/local/bin"
+            }
+            var serviceArguments = ["--nfs-port", String(record.nfsPort), "--control-port", String(record.controlPort)]
+            #if DEBUG
+            if let directory = ProcessInfo.processInfo.environment["CLOUDMOUNT_TEST_PROFILE_DIR"],
+               directory.hasPrefix("/"), directory.contains("/.test-work/") {
+                let parent = URL(fileURLWithPath: directory, isDirectory: true)
+                try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                serviceArguments += ["--test-cpu-profile", parent.appendingPathComponent(profile.id.uuidString + "-" + UUID().uuidString + ".pprof").path]
+            }
+            #endif
+            let launchRecord = record, launchEnvironment = childEnvironment, launchArguments = serviceArguments
+            let launched = try await Task.detached { () -> (Process, OfflineEngineSession, Error?) in
+                let log = try Self.privateLog(logURL); defer { try? log.close() }
+                let input = try ProcessRunner.privateInput(inputData); defer { try? input.close() }
+                let process = Process(); process.executableURL = binary
+                process.arguments = launchArguments
+                process.environment = ProcessRunner.cleanEnvironment(launchEnvironment)
+                process.standardInput = input; process.standardOutput = log; process.standardError = log
+                try process.run()
+                var started = launchRecord; started.pid = process.processIdentifier; started.processBirth = LegacyMountEngine.birth(started.pid)
+                do { try protectedAtomicWrite(JSONEncoder().encode(started), to: journalURL); return (process, started, nil) }
+                catch { return (process, started, error) }
+            }.value
+            runtime.process = launched.0; runtime.record = launched.1; record = launched.1
+            if let error = launched.2 { throw error }
+            let deadline = ProcessInfo.processInfo.systemUptime + 30
+            var status: OfflineStatus?
+            while ProcessInfo.processInfo.systemUptime < deadline {
+                try Task.checkCancellation()
+                guard record.owned else { throw CloudMountError.engine("离线服务已退出；存储和日志已保留。") }
+                if let observed = try? await record.control.status() {
+                    runtime.record.initialized = runtime.record.initialized || observed.initialized
+                    runtime.value = observed.snapshot(mountPath: mountPath, phase: .connecting)
+                    try save(runtime)
+                    if observed.initialized { status = observed; break }
+                }
+                try await Task.sleep(nanoseconds: 200_000_000)
+            }
+            guard let status else { throw CloudMountError.engine("离线服务未完成初始目录基线；迁移尚未完成，原缓存已保留。") }
+            // Initialized stores remain mountable without a network preflight.
+            if !LegacyMountEngine.mounted(mountPath, exportName: record.exportName) {
+                let result = try await ProcessRunner.run(executable: URL(fileURLWithPath: "/sbin/mount"), arguments: [
+                    "-t", "nfs", "-o", "port=\(record.nfsPort),mountport=\(record.nfsPort),tcp,nolocks,noatime,nobrowse,vers=3", NFSExportName.source(record.exportName), mountPath])
+                guard result.status == 0, LegacyMountEngine.mounted(mountPath, exportName: record.exportName) else { throw CloudMountError.engine("离线 NFS 挂载失败：\(result.error) \(result.output)") }
+            }
+            runtime.record.everMounted = true; runtime.record.phase = .mounted; runtime.record.message = ""
+            if status.online && !status.identityBlocked { runtime.record.migrationPending = false }
+            _ = try await observe(runtime); try save(runtime)
+            legacyMigration.removeValue(forKey: profile.id)
+        } catch {
+            fail(runtime, error)
+            await cleanupUninitialized(runtime)
+            throw error
+        }
+    }
+
+    private func observe(_ runtime: OfflineRuntime) async throws -> MountSnapshot {
+        guard runtime.record.owned else { throw CloudMountError.engine("离线服务已退出或 PID 身份改变；存储和原端口已保留。") }
+        let status = try await runtime.record.control.status()
+        runtime.record.initialized = runtime.record.initialized || status.initialized
+        if status.initialized && status.online && !status.identityBlocked { runtime.record.migrationPending = false }
+        if LegacyMountEngine.mounted(runtime.record.mountPath, exportName: runtime.record.exportName) {
+            runtime.record.phase = .mounted; runtime.record.everMounted = true
+        } else if runtime.record.everMounted { runtime.record.phase = .draining }
+        runtime.record.message = ""
+        runtime.value = status.snapshot(mountPath: runtime.record.mountPath, phase: runtime.record.phase, migrationMessage: migrationMessage(runtime.record))
+        try save(runtime)
+        return runtime.value
+    }
+
+    private func cleanupUninitialized(_ runtime: OfflineRuntime) async {
+        guard !runtime.record.initialized, !runtime.record.everMounted, !LegacyMountEngine.anyMount(runtime.record.mountPath) else { return }
+        do {
+            // A child that died before status authentication may have committed a
+            // baseline. Preserve v2 ownership until its store can be reopened.
+            guard runtime.record.pid == 0 || runtime.record.owned else { return }
+            if runtime.record.owned {
+                let status = try await runtime.record.control.status()
+                guard !status.initialized else { runtime.record.initialized = true; try save(runtime); return }
+                try await runtime.record.control.action(OfflineAction(action: "flush"))
+                try await runtime.record.control.action(OfflineAction(action: "shutdown"))
+                try await waitForExit(runtime.record, timeout: 10)
+            }
+            guard !runtime.record.owned, !LegacyMountEngine.anyMount(runtime.record.mountPath) else { return }
+            if let backup = try readLegacyBackup(runtime.record.id) {
+                try protectedAtomicWrite(JSONEncoder().encode(backup), to: paths.session(runtime.record.id))
+            } else { try FileManager.default.removeItem(at: paths.session(runtime.record.id)) }
+            offline.removeValue(forKey: runtime.record.id)
+            failures[runtime.record.id] = runtime.value
+        } catch { /* Keep the journal whenever shutdown or ownership is uncertain. */ }
+    }
+
+    private func unmount(_ record: OfflineEngineSession) async throws {
+        guard LegacyMountEngine.mounted(record.mountPath, exportName: record.exportName) else {
+            guard !LegacyMountEngine.anyMount(record.mountPath) else { throw CloudMountError.pending("挂载路径被其他卷使用，拒绝卸载。") }
+            return
+        }
+        guard record.everMounted else { throw CloudMountError.pending("未确认的挂载，拒绝卸载。") }
+        let result = try await ProcessRunner.run(executable: URL(fileURLWithPath: "/usr/sbin/diskutil"), arguments: ["unmount", record.mountPath], timeout: 15)
+        guard result.status == 0, !LegacyMountEngine.anyMount(record.mountPath) else { throw CloudMountError.pending("普通卸载失败，已保留服务和待同步数据。") }
+    }
+    private func waitForExit(_ record: OfflineEngineSession, timeout: TimeInterval) async throws {
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        while record.owned, ProcessInfo.processInfo.systemUptime < deadline { try await Task.sleep(nanoseconds: 100_000_000) }
+        guard !record.owned else { throw CloudMountError.pending("离线服务尚未退出；会话和存储已保留。") }
+    }
+    private func save(_ runtime: OfflineRuntime) throws { try protectedAtomicWrite(JSONEncoder().encode(runtime.record), to: paths.session(runtime.record.id)) }
+    private func fail(_ runtime: OfflineRuntime, _ error: Error) {
+        runtime.record.phase = .failed; runtime.record.message = error.localizedDescription
+        runtime.value.phase = .failed; runtime.value.lastError = error.localizedDescription
+        try? save(runtime)
+    }
+    private func migrationMessage(_ record: OfflineEngineSession) -> String {
+        record.migrationPending ? "离线初始在线基线尚未确认；旧缓存保留，迁移尚未完成。" : ""
+    }
+    private func obscure(_ secret: String) async throws -> String {
+        guard !secret.isEmpty else { return "" }
+        let result = try await ProcessRunner.run(executable: binaryURL, arguments: ["obscure", "-"], input: Data(secret.utf8))
+        guard result.status == 0 else { throw CloudMountError.engine("凭据混淆失败，未启动离线服务。") }
+        return result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    private func beginLegacy(_ id: UUID) throws {
+        guard !invalidJournals.contains(id), disconnects[id] == nil, busy.insert(id).inserted else { throw CloudMountError.pending("该连接正在执行操作或会话无法校验。") }
+    }
+    private func waitForObservation(_ id: UUID, timeout: TimeInterval = 5) async throws {
+        // Callers reserve busy before suspending, so snapshots and the monitor
+        // cannot start another observation or race journal updates with teardown.
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        while observing.contains(id) {
+            try Task.checkCancellation()
+            guard ProcessInfo.processInfo.systemUptime < deadline else {
+                throw CloudMountError.pending("等待连接状态请求结束超时，请重试。")
+            }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        try Task.checkCancellation()
+    }
+    private func isOffline(_ id: UUID) throws -> Bool {
+        if offline[id] != nil { return true }
+        return try sessionVersion(id) == 2
+    }
+    private func sessionVersion(_ id: UUID) throws -> Int? {
+        let url = paths.session(id)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let header = try JSONDecoder().decode(SessionHeader.self, from: Data(contentsOf: url))
+        guard header.id == id, header.engineVersion == nil || [1, 2].contains(header.engineVersion!) else { throw CloudMountError.engine("会话 ID 或引擎版本无效，拒绝接管。") }
+        return header.engineVersion ?? 1
+    }
+    private struct SessionHeader: Decodable { let id: UUID; let engineVersion: Int? }
+    private func readOffline(_ id: UUID) throws -> OfflineEngineSession { try JSONDecoder().decode(OfflineEngineSession.self, from: Data(contentsOf: paths.session(id))) }
+    private func readLegacy(_ id: UUID) throws -> EngineSession? {
+        guard let version = try sessionVersion(id), version == 1 else { return nil }
+        return try JSONDecoder().decode(EngineSession.self, from: Data(contentsOf: paths.session(id)))
+    }
+    private func readLegacyBackup(_ id: UUID) throws -> EngineSession? {
+        let url = paths.legacySession(id)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let record = try JSONDecoder().decode(EngineSession.self, from: Data(contentsOf: url))
+        guard record.id == id, record.engineVersion == nil || record.engineVersion == 1,
+              Self.validMountPath(record.mountPath, paths: paths), LegacyMountEngine.compatibleBinary(record.binaryPath, with: binaryURL) else {
+            throw CloudMountError.engine("旧迁移备份校验失败，已保留原文件。")
+        }
+        return record
+    }
+    private func validate(_ record: OfflineEngineSession, id: UUID) throws {
+        guard let binary = offlineBinaryURL, record.engineVersion == 2, record.id == id,
+              record.binaryPath == binary.resolvingSymlinksInPath().path, Self.validMountPath(record.mountPath, paths: paths),
+              record.storePath == paths.offline(id).path, record.nfsPort > 0, record.controlPort > 0,
+              record.nfsPort != record.controlPort, record.identity.count == 64,
+              record.exportName.map(NFSExportName.isValid) ?? true else {
+            throw CloudMountError.engine("离线会话路径、版本或端口无效，拒绝接管。")
+        }
+        // Validate the authentication material even for a dead child.
+        _ = try OfflineControl(port: record.controlPort, token: record.token, volumeID: id, pid: max(1, record.pid)).request("status")
+    }
+    private func validateLegacy(_ record: EngineSession, id: UUID) throws {
+        guard record.id == id, record.engineVersion == nil || record.engineVersion == 1,
+              Self.validMountPath(record.mountPath, paths: paths), LegacyMountEngine.compatibleBinary(record.binaryPath, with: binaryURL),
+              record.nfsPort > 0, record.rcPort > 0, record.nfsPort != record.rcPort, record.rcToken.count >= 32 else {
+            throw CloudMountError.engine("旧会话路径或身份校验失败，拒绝接管。")
+        }
+    }
+    private static func validMountPath(_ path: String, paths: AppPaths) -> Bool {
+        path.hasPrefix("/") && URL(fileURLWithPath: path, isDirectory: true).deletingLastPathComponent().path == paths.mounts.path &&
+        !path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." })
+    }
+    private static func privateLog(_ url: URL) throws -> FileHandle {
+        let descriptor = open(url.path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
+        guard descriptor >= 0 else { throw CloudMountError.engine("无法打开私有离线日志。") }
+        guard fchmod(descriptor, mode_t(0o600)) == 0 else { close(descriptor); throw CloudMountError.engine("无法保护离线日志。") }
+        return FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+    }
+
+    static func offlineIdentity(_ profile: ConnectionProfile) async throws -> String {
+        let inputs = try await offlineIdentityInputs(profile)
+        return inputs.fingerprint
+    }
+
+    static func offlineIdentityInputs(_ profile: ConnectionProfile) async throws -> (fingerprint: String, sshIdentity: [String: String]?) {
+        var target: [String: String] = ["kind": profile.kind.rawValue, "root": profile.remotePath, "readOnly": String(profile.readOnly)]
+        var sshIdentity: [String: String]?
+        if profile.usesOpenSSH, let ssh = profile.openSSH {
+            try ssh.validate()
+            // ssh -G evaluates Host/Match/Include without opening an SSH connection.
+            // Never propagate its output or stderr (which can reveal private paths).
+            let result: ProcessOutput
+            do {
+                result = try await ProcessRunner.run(executable: URL(fileURLWithPath: "/usr/bin/ssh", isDirectory: false), arguments: ["-G"] + ssh.arguments, timeout: 8)
+            } catch is CancellationError { throw CancellationError() }
+            catch { throw CloudMountError.invalid("无法解析 OpenSSH 有效目标配置。") }
+            guard result.status == 0 else { throw CloudMountError.invalid("无法解析 OpenSSH 有效目标配置。") }
+            let keys = Set(["hostname", "user", "port", "identityfile", "proxyjump", "controlpath",
+                            "proxycommand", "identityagent", "certificatefile"])
+            var effective: [String: String] = [:]
+            for line in result.output.split(separator: "\n") {
+                let pair = line.split(maxSplits: 1, whereSeparator: { $0 == " " || $0 == "\t" })
+                guard pair.count == 2, keys.contains(String(pair[0])) else { continue }
+                let key = String(pair[0]), value = String(pair[1])
+                effective[key] = effective[key].map { $0 + "\n" + value } ?? value
+            }
+            guard effective["hostname"] != nil, effective["user"] != nil, effective["port"] != nil else { throw CloudMountError.invalid("OpenSSH 有效目标配置不完整。") }
+            target.merge(effective) { _, value in value }
+            sshIdentity = effective
+        } else {
+            target["endpoint"] = profile.endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+            target["username"] = profile.username; target["privateKeyPath"] = expandedPath(profile.privateKeyPath)
+            target["knownHostsPath"] = expandedPath(profile.knownHostsPath); target["hostKeys"] = profile.hostKeys
+            target["ftpTLS"] = String(profile.ftpTLS)
+        }
+        let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
+        let fingerprint = SHA256.hash(data: try encoder.encode(target)).map { String(format: "%02x", $0) }.joined()
+        return (fingerprint, sshIdentity)
+    }
+    private func startMonitor() {
+        guard automaticMonitoring, monitor == nil else { return }
+        monitor = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let self else { return }; await self.tick()
+            }
+        }
+    }
+    private func tick() async {
+        let ids = Set(offline.keys).union(legacyIDs)
+        for id in ids.sorted(by: { $0.uuidString < $1.uuidString }) where !busy.contains(id) && disconnects[id] == nil {
+            let value = await snapshot(id)
+            if value.phase == .draining { try? await disconnect(id) }
+        }
+    }
+}

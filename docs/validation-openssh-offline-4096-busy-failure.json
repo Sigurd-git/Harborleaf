@@ -1,0 +1,27 @@
+{
+  "date": "2026-10-14T21:58:38.962523+00:00",
+  "passed": false,
+  "exit_code": 1,
+  "elapsed_seconds": 977.7471224999754,
+  "scope": "4,096-file functional verification with explicitly extended 600-second first remote-byte and offline-queue windows. This run may overlap final release checks; timings do not establish an isolated performance pass.",
+  "binary_sha256": {
+    "Engine/bin/cloudmount-service": "9f76b410b2cd00a027fffb982c74889ba2753cc9230e1a348e20b179b37e8db4",
+    ".build/debug/cloudmount-ssh-check": "206d69ae05129f28916bfad362cafd6f73466333a1b8f9e527b6bb413a3ef8be",
+    "Vendor/rclone/arm64/rclone": "af0257730173748dc9706ad3c83288bf3a0c5d5e9768fef20235e375e9d835e1"
+  },
+  "binaries_unchanged": true,
+  "host_load_average_start": [
+    7.599609375,
+    24.65673828125,
+    23.97900390625
+  ],
+  "host_load_average_finish": [
+    15.31591796875,
+    23.23583984375,
+    24.02001953125
+  ],
+  "artifacts": [
+    "/private/tmp/cmssh-EFD03561"
+  ],
+  "report": null
+}

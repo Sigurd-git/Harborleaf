@@ -1,0 +1,37 @@
+{
+  "timestamp": "2026-10-15T01:44:54.441629+00:00",
+  "version": "0.2.2",
+  "build": "7",
+  "installed_app": "/Applications/CloudMount.app",
+  "backup_app": "/Users/sigurd/Documents/Projects/cloudmount/dist/CloudMount-backup-20261014-214126.app",
+  "signed_service_sha256": "80eb719d4626dc70c8de213ffa5ba99a96a73e6d107303805f8e53b7cc3a6c50",
+  "all_installed_executable_hashes_match_manifest": true,
+  "strict_deep_signature_verified": true,
+  "status": {
+    "paused": false,
+    "errors": 0,
+    "identityBlocked": false,
+    "mountID": "710577A6-F1E4-42F6-9708-3A48B024E01C",
+    "online": true,
+    "initialized": true,
+    "root": "/Users/sigurd/CloudMount/MSTE-710577",
+    "readOnly": false,
+    "queued": 0,
+    "bytesUsed": 288335600,
+    "uploading": 0,
+    "conflicts": 0
+  },
+  "ssh_master_before_update": 77631,
+  "ssh_master_after_update": 77631,
+  "ui_observations": {
+    "finder_visible_green_ready_badges": true,
+    "finder_five_context_menu_actions_present_and_enabled": true,
+    "finder_cloudmount_favorite_without_127_server_group": true,
+    "cloudmount_explanatory_text_fully_visible": true,
+    "sheru_native_list_view": true,
+    "sheru_themed_mode_disabled": true
+  },
+  "limitations": [
+    "Sheru native Move to Trash remains unsupported for these NFS mounts. Use the CloudMount permanent delete entry in Finder."
+  ]
+}

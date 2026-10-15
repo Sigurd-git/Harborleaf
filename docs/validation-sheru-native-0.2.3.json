@@ -1,0 +1,248 @@
+{
+  "recordedUTC": "2026-10-15T05:34:06.713793+00:00",
+  "version": "0.2.3",
+  "build": 9,
+  "architecture": "arm64",
+  "installation": {
+    "timestamp": "2026-10-15T05:26:38.123924+00:00",
+    "apps": {
+      "Sheru": {
+        "backup": "/Users/sigurd/Library/Application Support/CloudMount/Sheru-backups/20261015-012638/Sheru.app",
+        "installed": "/Applications/Sheru.app",
+        "executableSHA256": "3373501b3a6adfeaeb16ce2eccb8ddc975f02c000e41fa63532733dc7e7010b8",
+        "source": "/Users/sigurd/Documents/Projects/cloudmount/.test-work/sheru-native-0.2.3/release/Sheru.app"
+      },
+      "CloudMount": {
+        "backup": "/Users/sigurd/Documents/Projects/cloudmount/dist/CloudMount-backup-20261015-012638.app",
+        "installed": "/Applications/CloudMount.app",
+        "executableSHA256": "0d581369f678d5004ab82c181d6a11b33e4a0041bcabbeb77734602c1ff20cf9",
+        "source": "/Users/sigurd/Documents/Projects/cloudmount/dist/CloudMount.app"
+      }
+    }
+  },
+  "serviceSHA256": "80eb719d4626dc70c8de213ffa5ba99a96a73e6d107303805f8e53b7cc3a6c50",
+  "serviceIdenticalToPerformanceValidated022Build7": true,
+  "performanceMatrixRerunThisRevision": false,
+  "sourceSHA256": "fcd6ae30c328d521a7229bf127a28512ac45c249f2d06e08623ae46f696a4afe",
+  "executables": {
+    "MacOS/CloudMount": {
+      "sha256": "0d581369f678d5004ab82c181d6a11b33e4a0041bcabbeb77734602c1ff20cf9",
+      "bytes": 4118448,
+      "architecture": "arm64"
+    },
+    "MacOS/cloudmountctl": {
+      "sha256": "b3280c386293c7cc28e81900c08a90e04fd46d94bf01f2557bb55a8918538a98",
+      "bytes": 1791008,
+      "architecture": "arm64"
+    },
+    "Resources/cloudmount-service": {
+      "sha256": "80eb719d4626dc70c8de213ffa5ba99a96a73e6d107303805f8e53b7cc3a6c50",
+      "bytes": 22668176,
+      "architecture": "arm64"
+    },
+    "Resources/rclone": {
+      "sha256": "2ac3e5b556dbca3f6a81f7c489e3a264391beff1bf507b5cd4b2b58db18fff78",
+      "bytes": 88250160,
+      "architecture": "arm64"
+    },
+    "PlugIns/CloudMountFinder.appex/Contents/MacOS/CloudMountFinder": {
+      "sha256": "cc572ac2c4da722a56759a6d9fb224835fae418a841987eb4bd65a13d5c9e964",
+      "bytes": 222752,
+      "architecture": "arm64"
+    }
+  },
+  "sheruBridge": {
+    "hostVersion": "0.1.17",
+    "version": "0.2.3",
+    "originalExecutableSHA256": "59f8cba6239f1aa59dac3892d922516d30ceefdfa6e7df7d06a79f61cf6666db",
+    "installedExecutableSHA256": "3373501b3a6adfeaeb16ce2eccb8ddc975f02c000e41fa63532733dc7e7010b8",
+    "installedLibrarySHA256": "d7fc570818c1cd95da8d3d7ef8e3e3493c0002f246a1e6702915878263226865",
+    "mainSignature": "adhoc, hardened runtime",
+    "originalEntitlementsPreserved": true,
+    "dylibHasNoIndependentEntitlements": true,
+    "nestedRunnerBytesAndOfficialSignaturePreserved": true,
+    "vendorSignatureAndNotarizationDoNotApplyToModifiedMainApp": true,
+    "officialUpdatesMayReplaceBridge": true,
+    "unknownBuildRefused": true
+  },
+  "tests": {
+    "swift": {
+      "executed": 74,
+      "skipped": 1,
+      "failures": 0
+    },
+    "nativePolicyChecks": 24,
+    "nativePolicyPassed": true,
+    "packagedSheruRunnerSimulationPassed": true,
+    "signatureAndBuildManifestPassed": true
+  },
+  "actualGUI": {
+    "sheruMode": "native list, restored after icon checks",
+    "fourFirstLevelCommandsVisibleAndEnabledOnInstalledMSTE": true,
+    "nativeListSinglePinUnpinEvictPassed": true,
+    "nativeIconSelectionPassed": true,
+    "localNFSMultiSelectionPinPassed": true,
+    "ordinaryLocalFolderKeptOriginalMenu": true,
+    "blankAreaDidNotReuseSelectedFileCommands": true,
+    "syntheticStatusEntryExcluded": true,
+    "installedUnicodeDirectoryPin": {
+      "unicodeDirectoryPinnedFromInstalledNativeMenu": true,
+      "quotedUnicodeChildFullyCached": true,
+      "childSHA256": "7f2a917de7c4e5fb53bbcb47a2ad8c07c38173c1177e7f41213eee7aaa65edbf",
+      "cancelledDeletePreservedReplacement": true,
+      "fixtureState": {
+        "initialized": true,
+        "identityBlocked": false,
+        "readOnly": false,
+        "uploading": 0,
+        "online": true,
+        "bytesUsed": 505856,
+        "conflicts": 0,
+        "mountID": "29E62BF5-2FF4-4F15-BA83-5FAB0CE3FAF9",
+        "errors": 0,
+        "queued": 0,
+        "root": "/Users/sigurd/CloudMount/CloudMount 菜单验证-29E62B",
+        "paused": false
+      },
+      "pins": [
+        [
+          3
+        ],
+        [
+          4
+        ],
+        [
+          5
+        ]
+      ]
+    },
+    "deleteConfirmationInspectedAndCancelled": true,
+    "deleteConfirmationDefault": "Cancel",
+    "confirmedDeleteViaGUI": false,
+    "finderReadyBadgesVisible": true,
+    "finderCommandsPresent": true,
+    "settingsButtonsAndDescriptionsFullyVisibleWithoutEllipses": true,
+    "narrowWindowResizeNotConfirmed": true,
+    "readOnlyAndRootDeleteMenuDisabledByCodeNotSeparateGUICases": true
+  },
+  "permanentDeleteNonGUI": {
+    "mountID": "29E62BF5-2FF4-4F15-BA83-5FAB0CE3FAF9",
+    "noTrashRecord": true,
+    "operationID": "700C5DFA-3EF7-4220-8D45-2E8639780AFB",
+    "permanentDeleteAccepted": true,
+    "remoteDeleteObserved": true,
+    "replacementSurvivedOldOperationID": true,
+    "sameOperationRetryAccepted": true,
+    "scope": "Owned disposable loopback fixture only; GUI confirmation was inspected and cancelled separately"
+  },
+  "fixtureStateBeforeRestart": {
+    "timestamp": "2026-10-15T05:26:03.026653+00:00",
+    "fixture": {
+      "mountID": "29E62BF5-2FF4-4F15-BA83-5FAB0CE3FAF9",
+      "pid": 28064,
+      "root": "/Users/sigurd/CloudMount/CloudMount 菜单验证-29E62B",
+      "store": "/Users/sigurd/Library/Application Support/CloudMount/Offline/29E62BF5-2FF4-4F15-BA83-5FAB0CE3FAF9"
+    },
+    "finalCandidatePinState": [
+      [
+        "keep.txt",
+        1
+      ],
+      [
+        "offline.txt",
+        1
+      ]
+    ],
+    "finalCandidateRanges": [
+      [
+        3,
+        0,
+        5632
+      ],
+      [
+        4,
+        0,
+        6400
+      ]
+    ],
+    "remoteBytes": 6400,
+    "deletedReaddirEntryErrno": 2,
+    "postDeleteDirectoryRegression": {
+      "old": {
+        "exit": 1,
+        "reply": {
+          "ok": false,
+          "error": {
+            "code": "unavailable",
+            "message": "本机文件服务不可用，请确认连接已挂载。"
+          }
+        }
+      },
+      "new": {
+        "exit": 0,
+        "reply": {
+          "result": {
+            "mountID": "29E62BF5-2FF4-4F15-BA83-5FAB0CE3FAF9",
+            "items": [
+              {
+                "state": "ready",
+                "path": "keep.txt",
+                "size": 5632,
+                "isDirectory": false
+              },
+              {
+                "state": "ready",
+                "path": "offline.txt",
+                "size": 6400,
+                "isDirectory": false
+              },
+              {
+                "state": "online",
+                "path": "目录 空格",
+                "size": 0,
+                "isDirectory": true
+              }
+            ],
+            "root": "/Users/sigurd/CloudMount/CloudMount 菜单验证-29E62B",
+            "path": ""
+          },
+          "ok": true
+        }
+      }
+    }
+  },
+  "fixtureSafelyDisconnectedAndServerStopped": {
+    "pid": 27892,
+    "ownedProcessVerified": true,
+    "fixtureSafelyUnmounted": true
+  },
+  "productionAfterUpdate": {
+    "mountID": "710577A6-F1E4-42F6-9708-3A48B024E01C",
+    "uploading": 0,
+    "queued": 0,
+    "errors": 0,
+    "conflicts": 0,
+    "bytesUsed": 290774496,
+    "initialized": true,
+    "identityBlocked": false,
+    "root": "/Users/sigurd/CloudMount/MSTE-710577",
+    "online": true,
+    "paused": false,
+    "readOnly": false
+  },
+  "sshMaster": {
+    "pidBefore": 7402,
+    "pidAfter": 7402,
+    "controlPath": "/tmp/unix-scripts-vnc-501-bluehive3.sock"
+  },
+  "productionMutations": {
+    "deletes": false,
+    "restores": false,
+    "pinRulesChanged": false
+  },
+  "limitations": [
+    "Bridge is a local compatibility patch for exact Sheru 0.1.17 arm64; other hosts and connectors not covered.",
+    "Sheru per-file badges are outside this menu bridge.",
+    "REA Hopper provider cleanup did not acknowledge closure; no Hopper process observed, private /tmp/rea-gBRQb8 runtime retained."
+  ]
+}

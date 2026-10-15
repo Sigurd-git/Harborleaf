@@ -1,0 +1,44 @@
+{
+  "version": "0.2.2",
+  "build": "8",
+  "verified_utc": "2026-10-15T01:53:36.932474+00:00",
+  "installed_path": "/Applications/CloudMount.app",
+  "source_sha256": "f5c1f5f9fe187d34e9b83de2fd23ffa8eaaf8115009aee22530f43d435eee53f",
+  "changed_source_inputs": [
+    "Sources/CloudMount/MainViews.swift",
+    "scripts/build-app.sh",
+    "scripts/build-finder.sh"
+  ],
+  "service_sha256": "80eb719d4626dc70c8de213ffa5ba99a96a73e6d107303805f8e53b7cc3a6c50",
+  "service_identical_to_validated_build7": true,
+  "backup": "/Users/sigurd/Documents/Projects/cloudmount/dist/CloudMount-backup-20261014-215240.app",
+  "status": {
+    "online": true,
+    "root": "/Users/sigurd/CloudMount/MSTE-710577",
+    "paused": false,
+    "readOnly": false,
+    "queued": 0,
+    "uploading": 0,
+    "bytesUsed": 287128440,
+    "initialized": true,
+    "identityBlocked": false,
+    "conflicts": 0,
+    "mountID": "710577A6-F1E4-42F6-9708-3A48B024E01C",
+    "errors": 0
+  },
+  "historical_items": [],
+  "ssh_master_pid_before_and_after": 77631,
+  "gui_verification": {
+    "method": "CUA accessibility and actual screenshot of installed application",
+    "empty_history_card_absent": true,
+    "offline_panel_followed_by_transfer_queue": true,
+    "online_status_visible": true,
+    "old_empty_state_text_absent": true
+  },
+  "code_review": {
+    "history_discovery_task_attached_to_visible_connection_detail": true,
+    "history_or_error_displays_legacy_panel": true,
+    "permanent_delete_confirmation_unchanged": true
+  },
+  "verification_scope": "Release build, strict signatures, executable manifest, installed GUI, live clean connection and SSH master. Existing build7 performance evidence applies to the identical service binary. No production delete or restore performed."
+}

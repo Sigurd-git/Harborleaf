@@ -1,0 +1,27 @@
+{
+  "date": "2026-10-14T22:02:08.786295+00:00",
+  "passed": true,
+  "scope": "After the large-run disconnect busy failure, independently reverified all 8192 remote file bytes and durable queue. This is bulk-content evidence, not a pass for the entire failed OpenSSH scenario or an isolated benchmark.",
+  "work": "/private/tmp/cmssh-EFD03561",
+  "service_sha256": "9f76b410b2cd00a027fffb982c74889ba2753cc9230e1a348e20b179b37e8db4",
+  "checks": {
+    "remote_4096_every_byte": true,
+    "remote/writes_4096_every_byte": true
+  },
+  "stores": [
+    {
+      "id": "EC201272-E581-4C66-A873-720D63B97A24",
+      "states": [
+        [
+          "done",
+          8193
+        ]
+      ],
+      "sqlite_integrity": "ok"
+    }
+  ],
+  "fixture_authentications": 1,
+  "fixture_sftp_sessions": 9,
+  "original_total_run_seconds": 977.7471224999754,
+  "failure": "Normal disconnect collided with a read-only monitor observation; retained for regression repair."
+}

@@ -1,0 +1,69 @@
+{
+  "command": [
+    "/Users/sigurd/Documents/Projects/cloudmount/.build/debug/cloudmount-check",
+    "webdav",
+    "--throughput",
+    "--many-small-files",
+    "--durable-save",
+    "--performance-only",
+    "--delay-ms",
+    "80"
+  ],
+  "exit_code": 1,
+  "delay_ms": 80.0,
+  "rate_kib": 0,
+  "host_load_average_start": [
+    8.59814453125,
+    9.60302734375,
+    13.23388671875
+  ],
+  "host_load_average_finish": [
+    7.27978515625,
+    9.23876953125,
+    13.0185546875
+  ],
+  "binary_sha256": {
+    ".build/debug/cloudmount-check": "89808ad8a01d81a444df719e7a7e740fa542a629a47c958d2b5ead8d5e33319f",
+    "Vendor/rclone/arm64/rclone": "af0257730173748dc9706ad3c83288bf3a0c5d5e9768fef20235e375e9d835e1"
+  },
+  "service_peak_rss_kib": 207248,
+  "service_rss_by_pid_kib": {
+    "61466": 207248
+  },
+  "work": [
+    "/Users/sigurd/Documents/Projects/cloudmount/.test-work/integration-FC8C2BF8-A5AA-4B79-BCC7-C58C3BA5882E"
+  ],
+  "protocol_server_runs": [
+    {
+      "active_connections": 0,
+      "active_data_connections": 0,
+      "authenticated": 0,
+      "bytes_downloaded": 68540684,
+      "bytes_uploaded": 1297,
+      "commands": 0,
+      "connections": 6,
+      "data_connections": 0,
+      "errors": 1,
+      "kind": "webdav",
+      "operations": 16,
+      "operations_by_name": {
+        "GET": 5,
+        "PROPFIND": 8,
+        "PUT": 3
+      },
+      "pid": 61431,
+      "requests": 16,
+      "responses_by_status": {
+        "201": 2,
+        "204": 1,
+        "206": 5,
+        "207": 7,
+        "401": 1
+      },
+      "sftp_sessions": 0,
+      "started_at": "2026-10-14T21:09:39.814961+00:00",
+      "updated_at": "2026-10-14T21:10:02.452396+00:00",
+      "updated_at_unix_ms": 1792012202452
+    }
+  ]
+}
