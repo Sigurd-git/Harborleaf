@@ -336,6 +336,9 @@ private final class CloudMountNativeBridge: NSObject, NSMenuItemValidation {
             mounts = []; generations = [:]; statuses = [:]; badgeSamples = [:]; sampled = -.infinity
             NativePreview.shared.remember([])
             NativeFavoritesDrag.shared.remember([])
+            NativeNavigation.shared.remember([])
+            NativePathActions.shared.remember([])
+            NativeFileDrag.shared.remember([])
         } else if kind == "mounts", let array = event["mounts"] as? [[String: Any]], array.count <= 256 {
             guard let data = try? JSONSerialization.data(withJSONObject: array),
                   let next = try? JSONDecoder().decode([NativeMount].self, from: data),
@@ -353,6 +356,9 @@ private final class CloudMountNativeBridge: NSObject, NSMenuItemValidation {
             NativeOpen.shared.remember(next)
             NativePreview.shared.remember(next)
             NativeFavoritesDrag.shared.remember(next)
+            NativeNavigation.shared.remember(next, generations: nextGenerations)
+            NativePathActions.shared.remember(next)
+            NativeFileDrag.shared.remember(next, generations: nextGenerations)
             NativeFavorites.reconcile(next)
         } else if let raw = event["mountID"] as? String, let id = UUID(uuidString: raw),
                   let paths = event["paths"] as? [String], paths.count <= 256 {
@@ -414,6 +420,9 @@ private final class CloudMountNativeBridge: NSObject, NSMenuItemValidation {
     func update(_ menu: NSMenu, controller: NSViewController) {
         for item in menu.items where item.identifier?.rawValue.hasPrefix("cloudmount.native.") == true {
             menu.removeItem(item)
+        }
+        for item in menu.items where item.action.flatMap({ NativePathAction(rawValue: NSStringFromSelector($0)) }) != nil {
+            if let enabled = NativePathActions.shared.menuValidation(controller) { item.isEnabled = enabled }
         }
         // The original delegate already reconciled the right-click selection.
         guard let selected = selection(controller) else { return }
@@ -581,7 +590,7 @@ public func cloudMountSheruInstall() {
     let info = Bundle.main.infoDictionary ?? [:]
     guard Bundle.main.bundleIdentifier == "tech.typesafe.sheru",
           info["CFBundleShortVersionString"] as? String == "0.1.17",
-          info["CloudMountNativeBridgeVersion"] as? String == "0.2.11",
+          info["CloudMountNativeBridgeVersion"] as? String == "0.2.12",
           info["CloudMountOriginalExecutableSHA256"] as? String == "59f8cba6239f1aa59dac3892d922516d30ceefdfa6e7df7d06a79f61cf6666db",
           let cls = NSClassFromString("Sheru.FileBrowserViewController"),
           objc_getAssociatedObject(cls, &installedKey) == nil,
@@ -602,6 +611,20 @@ public func cloudMountSheruInstall() {
     NativeOutlineHooks.install(on: cls) { controller, notification in
         CloudMountNativeBridge.shared.preserveOutline(controller, notification: notification)
     }
+    for name in ["Sheru.FileBrowserViewController", "Sheru.FileListViewController", "Sheru.IconGridViewController"] {
+        if let target = NSClassFromString(name) {
+            NativeOutlineHooks.installMutations(on: target) { controller in
+                CloudMountNativeBridge.shared.preserveOutline(controller, notification: nil)
+            }
+        }
+    }
+    if let list = NSClassFromString("Sheru.FileListViewController") {
+        NativeFileDrag.install(on: list) { controller in
+            CloudMountNativeBridge.shared.preserveOutline(controller, notification: nil)
+        }
+    }
+    NativePathHooks.install(on: cls)
+    NativeNavigation.install(on: cls)
     for name in ["moveToTrash:", "deletePermanently:", "addToFavorites:", "removeFromFavorites:"] {
         let selector = NSSelectorFromString(name)
         guard let action = class_getInstanceMethod(cls, selector), method_getNumberOfArguments(action) == 3,

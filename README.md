@@ -1,6 +1,6 @@
 # CloudMount 0.2
 
-原生 macOS 远端磁盘应用，只提供 **WebDAV、FTP / FTPS、SFTP**。当前源码版本为 **0.2.11（build 17）**：修复 Quick Look 与文件选择的联动，补齐列表和图标视图的方向键导航、关闭后的焦点恢复，以及 Command-Down 打开。保留卷占用诊断和重试退出。Sheru 原生视图显示 `.ai` 内容缩略图，支持空格 Quick Look、多文件预览、所有普通文件原位打开、打开方式和文件夹拖入 Favorites。`.ai` 默认交给 VectorCraft；其他文件使用系统默认应用。保留自定义挂载位置、离线读写、同步图标、快捷永久删除和目录展开状态。见 [0.2.11 Finder 行为验收与限制](docs/finder-behavior-0.2.11.md)、[0.2.10 退出修复](docs/unmount-0.2.10.md) 和 [0.2.9 使用与验收](docs/thumbnails-0.2.9.md)。
+原生 macOS 远端磁盘应用，只提供 **WebDAV、FTP / FTPS、SFTP**。当前源码版本为 **0.2.12（build 18）**：修复快速切换目录后的粘贴目标，增加 Copy Path、Reveal in Finder、新建与拖放后的目录状态恢复。保留 Quick Look 方向键联动、关闭后的焦点恢复及 Command-Down 打开。保留卷占用诊断和重试退出。Sheru 原生视图显示 `.ai` 内容缩略图，支持空格 Quick Look、多文件预览、所有普通文件原位打开、打开方式和文件夹拖入 Favorites。`.ai` 默认交给 VectorCraft；其他文件使用系统默认应用。保留自定义挂载位置、离线读写、同步图标、快捷永久删除和目录展开状态。见 [0.2.12 文件操作验收](docs/finder-actions-0.2.12.md)、[0.2.11 Finder 行为验收与限制](docs/finder-behavior-0.2.11.md)、[0.2.10 退出修复](docs/unmount-0.2.10.md) 和 [0.2.9 使用与验收](docs/thumbnails-0.2.9.md)。
 
 界面使用 SwiftUI，文件访问使用 macOS 系统 NFS。Go 服务将目录、稳定文件 ID、内容范围、增量修改日志、固定规则和同步操作保存在 SQLite WAL 和本地内容库中，提交本地数据后才确认保存成功。FTP / SFTP 使用固定 rclone 1.75.2 后端；WebDAV 使用支持 ETag 和条件请求的适配层。无需 macFUSE。
 

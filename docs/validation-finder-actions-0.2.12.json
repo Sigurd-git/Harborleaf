@@ -1,0 +1,86 @@
+{
+  "version": "0.2.12",
+  "build": 18,
+  "date": "2026-10-15",
+  "sheru_base": "0.1.17",
+  "bridge": "0.2.12",
+  "tests": {
+    "native_suites": {
+      "actions": 136,
+      "bridge": 45,
+      "favorites-drag": 68,
+      "file-drag": 141,
+      "navigation": 50,
+      "open": 186,
+      "path-actions": 165,
+      "preview": 476,
+      "thumbnail-render": 64,
+      "thumbnails": 36,
+      "watch": 9
+    },
+    "native_checks": 1376,
+    "swift_executed": 128,
+    "swift_passed": 128,
+    "swift_skipped": 0,
+    "swift_failed": 0,
+    "build_warnings": 0
+  },
+  "gui": {
+    "paste_delayed_candidate": {
+      "injected_propfind_seconds": 2,
+      "deferred_before_destination_match": true,
+      "dispatch_seconds": 2.132,
+      "destination_and_bytes_verified": true
+    },
+    "paste_final_candidate": {
+      "deferred_before_destination_match": true,
+      "dispatch_seconds": 0.031,
+      "directory_cache_hit": true,
+      "destination_and_bytes_verified": true
+    },
+    "navigate_away_cancels_pending": true,
+    "copy_path_original_mount_url_read_back": true,
+    "reveal_in_finder_original_file_selected_and_preview_verified": true,
+    "new_folder_preserves_expansion": true,
+    "new_file_preserves_expansion": true,
+    "same_connection_list_drop": {
+      "source_absent_local_and_remote": true,
+      "destination_bytes_match": true,
+      "sha256": "6d5130f9847554b32716f538301cb28d68c62ecdd307c4dfc5eb1541e981e3d4",
+      "user_confirmed_expansion": true,
+      "ax_confirmed_two_levels_expanded": true
+    },
+    "drag_ui_performed_by_user_confirmed_by_AX_and_disk": true
+  },
+  "installation": {
+    "atomic_exchange_with_backup": true,
+    "normal_exit_and_unmount": true,
+    "signatures_verified": true,
+    "installed_cloudmount_executable_hashes_match_manifest": true,
+    "sheru_runtime_state": "loaded",
+    "current_process_and_bridge_digests_verified": true,
+    "sheru_bridge_sha256": "08cccd0a85450f2bad9097309be970cd075c779392c75f866a0d362ae07f92bc",
+    "both_existing_connections_online": true,
+    "both_queues_uploads_errors_conflicts_zero": true,
+    "mste_mount_path": "~/CloudMount/MSTE",
+    "mste_favorite_visible_and_browsable": true,
+    "mste_ai_thumbnails_and_offline_badges_observed": true,
+    "cache_and_permanent_delete_policy_preserved": true,
+    "quick_look_down_arrow_fig1_to_fig2_verified": true
+  },
+  "limits": [
+    "Same-connection native list folder-row moves only; external-source, cross-connection, Option-copy and icon-grid drops are not supported by this adapter.",
+    "Multi-file moves preflight all paths, stop on failure, report completed count and do not roll back an entire batch.",
+    "Multi-selection and folder-move cases ran on temporary filesystem fixtures, not separately in the real GUI.",
+    "New Folder and New File preserve host naming behavior, including a same-name untitled collision error.",
+    "Exact Sheru 0.1.17 bridge only; a vendor update needs a newly verified adapter."
+  ],
+  "investigation": {
+    "static_llvm_and_reflection_metadata_used": true,
+    "rea_hopper_open_failed_no_decompilation_claim": true,
+    "rea_close_cleanup_unconfirmed": [
+      "hopper-document",
+      "private runtime retained"
+    ]
+  }
+}

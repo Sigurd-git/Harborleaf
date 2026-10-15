@@ -15,7 +15,7 @@ import sys
 import tempfile
 
 
-BRIDGE_VERSION = "0.2.11"
+BRIDGE_VERSION = "0.2.12"
 SHERU_VERSION = "0.1.17"
 BUNDLE_IDENTIFIER = "tech.typesafe.sheru"
 OFFICIAL_EXECUTABLE_SHA256 = "59f8cba6239f1aa59dac3892d922516d30ceefdfa6e7df7d06a79f61cf6666db"
@@ -194,6 +194,9 @@ def build_copy(source: Path, output: Path, report: Path) -> None:
     preview_source = integration / "native-preview.swift"
     open_with_source = integration / "native-open-with.swift"
     favorites_drag_source = integration / "native-favorites-drag.swift"
+    path_actions_source = integration / "native-path-actions.swift"
+    navigation_source = integration / "native-navigation.swift"
+    file_drag_source = integration / "native-file-drag.swift"
     bootstrap_source = integration / "native-bootstrap.m"
     require(bridge_source.is_file(), f"Bridge source is not ready: {bridge_source}")
     require(badge_source.is_file(), f"Badge source is missing: {badge_source}")
@@ -203,6 +206,7 @@ def build_copy(source: Path, output: Path, report: Path) -> None:
     require(thumbnail_source.is_file() and renderer_source.is_file(), "Thumbnail sources are missing.")
     require(favorites_drag_source.is_file(), "Favorites drag source is missing.")
     require(preview_source.is_file() and open_with_source.is_file(), "Preview/open-with sources are missing.")
+    require(file_drag_source.is_file() and path_actions_source.is_file() and navigation_source.is_file(), "File operation sources are missing.")
     require(bootstrap_source.is_file(), f"Bootstrap source is missing: {bootstrap_source}")
     with tempfile.TemporaryDirectory(prefix="cloudmount-sheru-native-") as temporary:
         work = Path(temporary)
@@ -215,7 +219,7 @@ def build_copy(source: Path, output: Path, report: Path) -> None:
              str(bootstrap_source), "-o", str(bootstrap_object)])
         run(["/usr/bin/swiftc", "-swift-version", "5", "-emit-library", "-O",
              "-module-name", "CloudMountSheruBridge", "-framework", "AppKit",
-             str(bridge_source), str(badge_source), str(watch_source), str(runtime_source), str(actions_source), str(open_source), str(thumbnail_source), str(renderer_source), str(preview_source), str(open_with_source), str(favorites_drag_source), str(bootstrap_object), "-Xlinker", "-install_name",
+             str(bridge_source), str(badge_source), str(watch_source), str(runtime_source), str(actions_source), str(open_source), str(thumbnail_source), str(renderer_source), str(preview_source), str(open_with_source), str(favorites_drag_source), str(navigation_source), str(path_actions_source), str(file_drag_source), str(bootstrap_object), "-Xlinker", "-install_name",
              "-Xlinker", DYLIB_PATH, "-o", str(library)])
         library_header = library.read_bytes()[:16]
         require(len(library_header) == 16, "Compiled bridge has no Mach-O header.")
