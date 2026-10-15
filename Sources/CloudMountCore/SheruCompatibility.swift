@@ -98,7 +98,7 @@ struct SheruBackupDiscoveryError: Error, LocalizedError {
 /// This helper does no UI, preference writes, launches, or process termination.
 /// Expensive hashing/copying/signature checks always run off MainActor.
 public enum SheruCompatibility {
-    public static let bridgeVersion = "0.2.7"
+    public static let bridgeVersion = "0.2.8"
     public static let officialExecutableSHA256 = "59f8cba6239f1aa59dac3892d922516d30ceefdfa6e7df7d06a79f61cf6666db"
     static let officialRunnerSHA256 = "e8db130228c1469cac8d336defc866788a42f2124518c9b5f344fa7a2f8af33e"
     // Immutable official executable payload, excluding header padding and the
@@ -130,7 +130,7 @@ public enum SheruCompatibility {
             let installed = try await verify(paths.application, false)
             let loaded = validMarker(directory: paths.runtimeDirectory, identity: installed)
             return .init(state: loaded ? .loaded : (running ? .unsupported : .installedNotRunning), bridgeVersion: installed.bridgeVersion,
-                detail: (loaded ? "CloudMount 0.2.7 桥接已在当前 Sheru 进程载入，身份与文件摘要已验证。" :
+                detail: (loaded ? "CloudMount 0.2.8 桥接已在当前 Sheru 进程载入，身份与文件摘要已验证。" :
                     (running ? "Sheru 正在运行，但未验证到当前桥接的有效载入标记；请正常退出后重新打开。" : "兼容桥接已安装，Sheru 尚未运行。")) + backupDetail,
                 canRestore: backup && !running, isRunning: running)
         } catch {
@@ -138,7 +138,7 @@ public enum SheruCompatibility {
             // official original is safe to restore over itself, but has no bridge.
             let official = (try? await verify(paths.application, true)) != nil
             return .init(state: .unsupported, bridgeVersion: nil,
-                detail: (official ? "当前为已验证的官方 Sheru 0.1.17，尚未安装 CloudMount 0.2.7 桥接。" : "Sheru 版本、桥接或签名不受支持；没有修改应用。") + backupDetail,
+                detail: (official ? "当前为已验证的官方 Sheru 0.1.17，尚未安装 CloudMount 0.2.8 桥接。" : "Sheru 版本、桥接或签名不受支持；没有修改应用。") + backupDetail,
                 canRestore: official && backup && !running, isRunning: running)
         }
     }

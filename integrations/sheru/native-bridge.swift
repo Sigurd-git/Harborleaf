@@ -271,6 +271,7 @@ private final class CloudMountNativeBridge: NSObject, NSMenuItemValidation {
     private var deleteKeys: Any?
 
     func start() {
+        NativeOpen.shared.start()
         watch.start()
         deleteKeys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, NativeDeleteShortcut.matches(keyCode: event.keyCode, modifiers: event.modifierFlags, isRepeat: event.isARepeat),
@@ -335,6 +336,7 @@ private final class CloudMountNativeBridge: NSObject, NSMenuItemValidation {
                 statuses.removeValue(forKey: id); badgeSamples.removeValue(forKey: id)
             }
             mounts = next; generations = nextGenerations; sampled = now
+            NativeOpen.shared.remember(next)
             NativeFavorites.reconcile(next)
         } else if let raw = event["mountID"] as? String, let id = UUID(uuidString: raw),
                   let paths = event["paths"] as? [String], paths.count <= 256 {
@@ -562,7 +564,7 @@ public func cloudMountSheruInstall() {
     let info = Bundle.main.infoDictionary ?? [:]
     guard Bundle.main.bundleIdentifier == "tech.typesafe.sheru",
           info["CFBundleShortVersionString"] as? String == "0.1.17",
-          info["CloudMountNativeBridgeVersion"] as? String == "0.2.7",
+          info["CloudMountNativeBridgeVersion"] as? String == "0.2.8",
           info["CloudMountOriginalExecutableSHA256"] as? String == "59f8cba6239f1aa59dac3892d922516d30ceefdfa6e7df7d06a79f61cf6666db",
           let cls = NSClassFromString("Sheru.FileBrowserViewController"),
           objc_getAssociatedObject(cls, &installedKey) == nil,
@@ -578,6 +580,7 @@ public func cloudMountSheruInstall() {
         }
     }
     method_setImplementation(method, imp_implementationWithBlock(hook))
+    NativeOpen.install(on: cls)
     for name in ["moveToTrash:", "deletePermanently:", "addToFavorites:", "removeFromFavorites:"] {
         let selector = NSSelectorFromString(name)
         guard let action = class_getInstanceMethod(cls, selector), method_getNumberOfArguments(action) == 3,

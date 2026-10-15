@@ -1,0 +1,90 @@
+{
+  "version": "0.2.8",
+  "build": 14,
+  "date": "2026-10-15",
+  "platform": "macOS arm64",
+  "sheru": "0.1.17",
+  "bridge": "0.2.8",
+  "vectorcraft": "0.11.0",
+  "tests": {
+    "swift": 119,
+    "swift_failures": 0,
+    "swift_skipped": 0,
+    "native_open": 180,
+    "native_selection": 45,
+    "native_actions": 54,
+    "native_watch": 9,
+    "runner_groups": 4,
+    "go": "TestCachedAvailability and TestWatchedStatus suite passed"
+  },
+  "gui": {
+    "connector_list_double_click": true,
+    "connector_context_open": true,
+    "icon_double_click_final_bridge": true,
+    "cmd_o_offline": true,
+    "local_mount_list_double_click_final_bridge": true,
+    "vectorcraft_original_path_save": true,
+    "offline_save_and_reopen_pending": true,
+    "offline_reopened_object_center_x_pt": 122,
+    "final_online_save_object_center_x_pt": 123,
+    "reconnect_hash_match": true,
+    "settled_queued": 0,
+    "settled_errors": 0,
+    "settled_conflicts": 0
+  },
+  "content_GETs": {
+    "initial_pin": 2,
+    "additional_cached_open_reads": 0,
+    "after_reconnect": 0
+  },
+  "benchmark": {
+    "method": "VectorCraft CLI info total process wall time; five trials per path; same 1894251-byte AI sample; includes OS cache effects",
+    "results": {
+      "local": {
+        "samples_ms": [
+          470.0661670649424,
+          171.91237502265722,
+          161.049084039405,
+          170.27608293574303,
+          214.3268749350682
+        ],
+        "median_ms": 171.91237502265722
+      },
+      "mounted_cached": {
+        "samples_ms": [
+          194.60795808117837,
+          184.46679192129523,
+          171.10999999567866,
+          165.08370894007385,
+          164.99504202511162
+        ],
+        "median_ms": 171.10999999567866
+      }
+    }
+  },
+  "preservation": {
+    "connections_unchanged": true,
+    "favorites_unchanged": true,
+    "MSTE_mount": "~/CloudMount/MSTE",
+    "MSTE_sample_hash_unchanged": true,
+    "MSTE_local_counts": {
+      "1": 986
+    },
+    "MSTE_pin_rules": 1
+  },
+  "installation": {
+    "cloudmount": "/Applications/CloudMount.app",
+    "sheru": "/Applications/Sheru.app",
+    "atomic_exchange": true,
+    "strict_signatures_passed": true,
+    "cloudmount_build_manifest_verified": true,
+    "modified_sheru_redistributed": false
+  },
+  "limits": [
+    "GUI first-frame latency not timed",
+    "Uncached files and linked resources still need network",
+    "Ordinary Illustrator AI may have import loss and require first Save As in VectorCraft",
+    "Bridge restricted to verified Sheru arm64 0.1.17",
+    "Local ad-hoc signatures; not notarized"
+  ]
+}

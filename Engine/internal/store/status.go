@@ -20,7 +20,7 @@ func (s *Store) Status() (Status, error) {
 			s.mu.Unlock()
 		}
 	}()
-	status := Status{Version: 2, PID: os.Getpid(), VolumeID: s.opts.Volume, Online: s.online.Load(), Paused: s.paused.Load(), Initialized: s.initialized.Load(), IdentityBlocked: s.blocked.Load(), OutOfSpace: s.space.Load(), LastError: s.lastError, Badges: map[string]string{}, Transfers: []Operation{}, BytesTransferred: s.transferred.Load()}
+	status := Status{Version: 2, PID: os.Getpid(), VolumeID: s.opts.Volume, Online: s.online.Load(), Paused: s.paused.Load(), Initialized: s.initialized.Load(), IdentityBlocked: s.blocked.Load(), OutOfSpace: s.space.Load(), LastError: s.lastError, Badges: map[string]string{}, Cached: map[string]bool{}, Transfers: []Operation{}, BytesTransferred: s.transferred.Load()}
 	if status.IdentityBlocked {
 		status.Online = false
 		if !strings.HasPrefix(status.LastError, ErrIdentity.Error()) {
@@ -230,6 +230,9 @@ func (s *Store) Status() (Status, error) {
 			badge = "conflict"
 		}
 		status.Badges[nodePath(id)] = badge
+		if !n.Dir {
+			status.Cached[nodePath(id)] = n.Complete
+		}
 	}
 	if status.Online && !status.IdentityBlocked && status.Errors == 0 && status.Conflicts == 0 && !status.OutOfSpace && status.Queued+status.Uploading == 0 {
 		status.LastError = ""

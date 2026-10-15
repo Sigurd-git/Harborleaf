@@ -1,6 +1,6 @@
 # CloudMount 0.2
 
-原生 macOS 远端磁盘应用，只提供 **WebDAV、FTP / FTPS、SFTP**。当前源码版本为 **0.2.7（build 13）**：支持自定义挂载名称和本地位置，补齐 Sheru 原生文件夹收藏、Cmd+Backspace 永久删除及删除后的目录展开状态。保留离线读写、自适应小文件同步、WebDAV 增量目录刷新、有界大文件预读和常驻状态订阅。见 [0.2.7 使用与验收记录](docs/usability-0.2.7.md)。
+原生 macOS 远端磁盘应用，只提供 **WebDAV、FTP / FTPS、SFTP**。当前源码版本为 **0.2.8（build 14）**：Sheru 原生视图双击、右键 Open 和 ⌘O 直接打开挂载原文件，`.ai` 交给 VectorCraft，不再经过下载另存窗口。保留自定义挂载位置、收藏、快捷删除和目录展开状态。保留离线读写、自适应小文件同步、WebDAV 增量目录刷新、有界大文件预读和常驻状态订阅。见 [0.2.8 打开与编辑验收](docs/local-open-0.2.8.md)。
 
 界面使用 SwiftUI，文件访问使用 macOS 系统 NFS。Go 服务将目录、稳定文件 ID、内容范围、增量修改日志、固定规则和同步操作保存在 SQLite WAL 和本地内容库中，提交本地数据后才确认保存成功。FTP / SFTP 使用固定 rclone 1.75.2 后端；WebDAV 使用支持 ETag 和条件请求的适配层。无需 macFUSE。
 
@@ -88,7 +88,7 @@ uv run python scripts/validate-offline-faults.py --run --binary "$PWD/dist/Cloud
 
 测试使用独立回环服务器、测试账户、密钥和 `.test-work/` 目录。0.2.2 分别测量 20／80 ms TCP 往返延迟与服务器逐操作延迟，核对在线、断网重启和恢复同步后的内容及目录。当前结果、性能门槛和限制见 [0.2.6 实测](docs/optimization-0.2.6.md)；此前版本见 [0.2.2 实测](docs/optimization-0.2.2.md)。
 
-调查见 [源应用调查](docs/investigation.md)，服务接口见 [离线服务契约](docs/offline-service-contract.md)，第三方材料见 [许可证清单](docs/third-party-licenses.md)。本版使用与安装结果见 [0.2.7 验证记录](docs/usability-0.2.7.md) 和 [脱敏验收数据](docs/validation-usability-0.2.7.json)；服务性能与故障证据保留在 [0.2.6 验证记录](docs/optimization-0.2.6.md)。
+调查见 [源应用调查](docs/investigation.md)，服务接口见 [离线服务契约](docs/offline-service-contract.md)，第三方材料见 [许可证清单](docs/third-party-licenses.md)。本版使用与安装结果见 [0.2.8 验证记录](docs/local-open-0.2.8.md) 和 [脱敏验收数据](docs/validation-local-open-0.2.8.json)；服务性能与故障证据保留在 [0.2.6 验证记录](docs/optimization-0.2.6.md)。
 
 
 ## 删除与文件管理器

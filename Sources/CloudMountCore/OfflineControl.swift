@@ -24,6 +24,7 @@ struct OfflineStatus: Codable, Sendable {
     var lastError: String
     var transfers: [OfflineTransfer]?
     var badges: [String: String]?
+    var cached: [String: Bool]?
 
     func snapshot(mountPath: String, phase: MountPhase, migrationMessage: String = "") -> MountSnapshot {
         MountSnapshot(phase: phase, message: identityBlocked ? "远端身份改变，旧队列已阻止回放" : (online ? "已挂载" : "离线缓存可用"),

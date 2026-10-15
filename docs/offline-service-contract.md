@@ -27,3 +27,7 @@ NFS 文件句柄包含持久 volumeID 与节点 ID，内容版本更新和目录
 `cloudmountctl --watch` 接受每行一个命令：`watch` 携带 `subscription`、`mountID`、`paths`；`unwatch` 携带 `subscription`；`refresh` 刷新会话与内核挂载身份；`close` 关闭全部订阅并退出。每行最多 64 KiB。它只提供状态读取，不接受删除等写操作；替换订阅先取消旧流，断线或挂载代次改变立即失效缓存。Sheru 共用一个自有进程，在不可见时取消文件订阅；一次性操作继续使用既有接口。
 
 WebDAV `directory_sync` 表将目录节点、原路径及 RFC 6578 token 一起持久化。事务只在完整解析、校验且未跳过受保护本地变更时推进 token。失效 token 重取基线，不支持 REPORT 的目录回退 `List`，目录重命名后不复用旧路径 token。
+
+## 文件打开的完整缓存状态（0.2.8）
+
+`GET /v1/status` 的可选 `cached` 字段为相对路径到布尔值的映射，仅包含未删除的普通文件。值来自持久节点的 `complete` 状态，与是否固定、pending/conflict/error 徽标独立；目录不被当作完整文件。此查询不读取内容，也不访问远端。CLI `status.result.cached` 按请求的 `paths` 过滤并校验相对路径；旧服务缺失字段时不伪造完整性。Sheru 的离线打开以完整缓存为准，因此未同步的本地编辑仍可重新打开。

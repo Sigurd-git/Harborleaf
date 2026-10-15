@@ -4,6 +4,13 @@ import XCTest
 @testable import CloudMountCore
 
 final class FileIntegrationTests: XCTestCase {
+    func testCachedAvailabilityIsIndependentOfBadgeAndFiltersPaths() {
+        let cached = FileIntegration.integrationCached([
+            "": true, "edited.ai": true, "partial.ai": false, "../private": true, "/etc/passwd": true
+        ], paths: ["edited.ai", "partial.ai", "missing.ai", "../private", ""])
+        XCTAssertEqual(cached, ["edited.ai": true, "partial.ai": false])
+    }
+
     func testPluginBadgeSnapshotAllowsOnlyRelativePathsAndKnownStates() {
         let badges = FileIntegration.integrationBadges([
             "": "ready", "目录/文 件.txt": "pending", "a.txt": "online",

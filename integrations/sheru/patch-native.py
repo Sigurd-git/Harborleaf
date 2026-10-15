@@ -15,7 +15,7 @@ import sys
 import tempfile
 
 
-BRIDGE_VERSION = "0.2.7"
+BRIDGE_VERSION = "0.2.8"
 SHERU_VERSION = "0.1.17"
 BUNDLE_IDENTIFIER = "tech.typesafe.sheru"
 OFFICIAL_EXECUTABLE_SHA256 = "59f8cba6239f1aa59dac3892d922516d30ceefdfa6e7df7d06a79f61cf6666db"
@@ -188,11 +188,13 @@ def build_copy(source: Path, output: Path, report: Path) -> None:
     watch_source = integration / "native-watch.swift"
     runtime_source = integration / "native-runtime.swift"
     actions_source = integration / "native-actions.swift"
+    open_source = integration / "native-open.swift"
     bootstrap_source = integration / "native-bootstrap.m"
     require(bridge_source.is_file(), f"Bridge source is not ready: {bridge_source}")
     require(badge_source.is_file(), f"Badge source is missing: {badge_source}")
     require(watch_source.is_file() and runtime_source.is_file(), "Watch/runtime source is missing.")
     require(actions_source.is_file(), "Native action source is missing.")
+    require(open_source.is_file(), "Native open source is missing.")
     require(bootstrap_source.is_file(), f"Bootstrap source is missing: {bootstrap_source}")
     with tempfile.TemporaryDirectory(prefix="cloudmount-sheru-native-") as temporary:
         work = Path(temporary)
@@ -205,7 +207,7 @@ def build_copy(source: Path, output: Path, report: Path) -> None:
              str(bootstrap_source), "-o", str(bootstrap_object)])
         run(["/usr/bin/swiftc", "-swift-version", "5", "-emit-library", "-O",
              "-module-name", "CloudMountSheruBridge", "-framework", "AppKit",
-             str(bridge_source), str(badge_source), str(watch_source), str(runtime_source), str(actions_source), str(bootstrap_object), "-Xlinker", "-install_name",
+             str(bridge_source), str(badge_source), str(watch_source), str(runtime_source), str(actions_source), str(open_source), str(bootstrap_object), "-Xlinker", "-install_name",
              "-Xlinker", DYLIB_PATH, "-o", str(library)])
         library_header = library.read_bytes()[:16]
         require(len(library_header) == 16, "Compiled bridge has no Mach-O header.")

@@ -108,6 +108,8 @@ public struct IntegrationStatus: Encodable, Sendable {
     /// Mount-relative, allow-listed states for file-manager plugins. Reading
     /// these never enumerates NFS directories or downloads remote contents.
     public let badges: [String: String]
+    /// Complete local file bytes, independent of pin and synchronization state.
+    public let cached: [String: Bool]?
 }
 
 /// This actor performs filesystem work away from MainActor. Its public API never
@@ -228,7 +230,8 @@ public actor FileIntegration {
             return try result(IntegrationStatus(mountID: id, root: record.mountPath, online: status.online, paused: status.paused,
                 initialized: status.initialized, identityBlocked: status.identityBlocked, readOnly: record.readOnly,
                 queued: status.queued, uploading: status.uploading, errors: status.errors, conflicts: status.conflicts,
-                bytesUsed: status.bytesUsed, badges: Self.integrationBadges(status.badges ?? [:], paths: request.paths)))
+                bytesUsed: status.bytesUsed, badges: Self.integrationBadges(status.badges ?? [:], paths: request.paths),
+                cached: status.cached.map { Self.integrationCached($0, paths: request.paths) }))
         }
         let path = request.path ?? ""
         try FilePathSafety.check(path, root: root)
@@ -267,6 +270,16 @@ public actor FileIntegration {
                                state: allowed.contains(badge) ? badge : "unknown"))
         }
         return try result(DirectoryResult(mountID: id, root: record.mountPath, path: path, items: files))
+    }
+
+    static func integrationCached(_ cached: [String: Bool], paths: [String]? = nil) -> [String: Bool] {
+        var result: [String: Bool] = [:]
+        for path in paths ?? Array(cached.keys) {
+            if !path.isEmpty, let complete = cached[path], (try? FilePathSafety.validate(path)) != nil {
+                result[path] = complete
+            }
+        }
+        return result
     }
 
     static func integrationBadges(_ badges: [String: String], paths: [String]? = nil) -> [String: String] {

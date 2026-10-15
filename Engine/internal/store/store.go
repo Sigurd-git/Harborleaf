@@ -89,6 +89,7 @@ type Status struct {
 	LastError         string                 `json:"lastError"`
 	Transfers         []Operation            `json:"transfers"`
 	Badges            map[string]string      `json:"badges"`
+	Cached            map[string]bool        `json:"cached,omitempty"`
 	SyncConcurrency   int                    `json:"syncConcurrency"`
 	SyncStages        map[string]stageSample `json:"syncStages,omitempty"`
 }
