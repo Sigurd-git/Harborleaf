@@ -1,0 +1,1118 @@
+{
+  "schema_version": 1,
+  "version": "0.2.6",
+  "build": "12",
+  "validated_utc": "2026-10-15T15:39:47.619883+00:00",
+  "platform": "macOS 27.0.1 arm64",
+  "delivery_state": "Installed and functionally validated; performance exceptions explicitly retained.",
+  "source_sha256": "909cca9b01b66043dd72a7e4d89c959f2be10e9a51ec8c23644cdd8a506dd29d",
+  "executables": {
+    "MacOS/CloudMount": {
+      "sha256": "cb1e490cae2daf5fa486c25bd40ee0f7650de0334dfac39485bd9723d9523a43",
+      "bytes": 4613568,
+      "architecture": "arm64"
+    },
+    "MacOS/cloudmountctl": {
+      "sha256": "03191cadbab25f53399ac3a06d9713678b364240fb638391d74f3f4df6cb7540",
+      "bytes": 2202480,
+      "architecture": "arm64"
+    },
+    "Resources/cloudmount-service": {
+      "sha256": "9110b83f12b779f68c0598db8966ba69e0ada95cadc20748cb3307dd90172bae",
+      "bytes": 22792256,
+      "architecture": "arm64"
+    },
+    "Resources/rclone": {
+      "sha256": "2ac3e5b556dbca3f6a81f7c489e3a264391beff1bf507b5cd4b2b58db18fff78",
+      "bytes": 88250160,
+      "architecture": "arm64"
+    },
+    "PlugIns/CloudMountFinder.appex/Contents/MacOS/CloudMountFinder": {
+      "sha256": "26041f43a85d3939c9a86797efaa4e66880a7808373a496187471cefadf0c47c",
+      "bytes": 222752,
+      "architecture": "arm64"
+    }
+  },
+  "baseline_service_sha256": "80eb719d4626dc70c8de213ffa5ba99a96a73e6d107303805f8e53b7cc3a6c50",
+  "performance_host_sha256": "ded73006cecf6b5bf1d429e121059cb6d9cc54c7b02a7787c3b22952e91121cd",
+  "features_implemented": [
+    "adaptive_sync_and_stage_metrics",
+    "bounded_progressive_large_reads",
+    "webdav_rfc6578_directory_sync",
+    "sheru_persistent_selective_status_watch",
+    "cross_protocol_fault_acceptance_and_error_badges",
+    "sheru_compatibility_and_verified_restore"
+  ],
+  "automated_validation": {
+    "go": {
+      "internal_and_command_tests": true,
+      "vet": true,
+      "targeted_race_tests": true,
+      "final_read_buffer_and_window_tests_and_races": true
+    },
+    "swift": {
+      "tests": 99,
+      "failures": 0,
+      "skipped": 0,
+      "verified_real_bundle_restore_in_temporary_copies": true
+    },
+    "fault_tooling_python": {
+      "tests": 9,
+      "failures": 0
+    },
+    "sheru_native_bridge": {
+      "tests": 45,
+      "failures": 0
+    },
+    "sheru_watch": {
+      "tests": 9,
+      "failures": 0
+    },
+    "sheru_runner": {
+      "tests": 3,
+      "failures": 0
+    },
+    "openssh": {
+      "checks": [
+        "alias-include-user-host-port-resolution",
+        "quoted-config-and-key-paths",
+        "public-key-only-authentication",
+        "existing-master-and-local-tunnel",
+        "real-nfs-mount-through-openssh",
+        "large-file-sha256",
+        "config-remotecommand-and-tty-overridden",
+        "config-localforward-not-duplicated",
+        "small-file-nfs-save-and-every-remote-byte",
+        "parallel-batch-upload-every-remote-byte",
+        "same-master-pid-through-preflight-and-transfers",
+        "one-authenticated-ssh-transport-multiple-sftp-channels",
+        "normal-unmount-and-offline-store-preserved",
+        "external-master-and-tunnel-survive-disconnect",
+        "configured-identityfile-without-master",
+        "runtime-alias-rewrite-blocks-live-service-replay",
+        "blocked-operation-survives-normal-disconnect",
+        "restored-target-replays-same-operation-other-endpoint-untouched",
+        "configured-proxyjump-real-engine-nfs-read-and-disconnect",
+        "wrong-host-rejected-noninteractively",
+        "wrong-host-offline-first-connection-ssh-diagnostic",
+        "wrong-client-rejected-noninteractively",
+        "wrong-client-offline-first-connection-ssh-diagnostic",
+        "encrypted-private-key-through-configured-agent"
+      ],
+      "count": 24,
+      "passed": true,
+      "master_ssh_connections": 1,
+      "master_authentications": 1
+    },
+    "offline_read_write_restart_and_resume_protocols": [
+      "webdav",
+      "ftp",
+      "sftp"
+    ],
+    "final_service_faults": {
+      "service_sha256": "9110b83f12b779f68c0598db8966ba69e0ada95cadc20748cb3307dd90172bae",
+      "count": 36,
+      "passed": 36,
+      "groups": [
+        {
+          "name": "upload_crash_boundaries",
+          "count": 18,
+          "passed": true,
+          "record_sha256": "df1b4e071277e98a4c27b209a2719998c83e910677b4e18bc851d18e5403b36f",
+          "scenarios": [
+            "after-base-rename",
+            "after-remote-mutation",
+            "after-snapshot-commit",
+            "after-upload-commit",
+            "before-remote-mutation",
+            "before-upload-commit"
+          ]
+        },
+        {
+          "name": "namespace_and_space",
+          "count": 6,
+          "passed": true,
+          "record_sha256": "35692b45c3fe753dacb4adb5b60638177555502c5c35f33ebfc2302eb9db2eff",
+          "scenarios": [
+            "namespace",
+            "space"
+          ]
+        },
+        {
+          "name": "rename_response_loss",
+          "count": 3,
+          "passed": true,
+          "record_sha256": "b7e146049651b6f7c29f8c99da6ba40ce108309fbcc5d89534a18e393d36d021",
+          "scenarios": [
+            "namespace"
+          ]
+        },
+        {
+          "name": "delete_response_loss",
+          "count": 3,
+          "passed": true,
+          "record_sha256": "518befd0a1779b7682494fdb4a847dc20e18a7e71909cb0e4cbc18f4d1570ad9",
+          "scenarios": [
+            "namespace"
+          ]
+        },
+        {
+          "name": "permanent_delete_recovery",
+          "count": 3,
+          "passed": true,
+          "record_sha256": "7aa3c71ac8a27b4036a0f0f7bce6075e4092c6a0b31d8fb6e5b2d5e617d5a988",
+          "scenarios": [
+            "namespace"
+          ]
+        },
+        {
+          "name": "conflict_copy_response_loss",
+          "count": 3,
+          "passed": true,
+          "record_sha256": "9a01729fe44b96235ec36e3939644f52e635170c550d3b303d74ae674294f318",
+          "scenarios": [
+            "namespace"
+          ]
+        }
+      ]
+    }
+  },
+  "performance": {
+    "method": "Frozen 0.2.5 and final signed 0.2.6 service; same host and Darwin NFS; three alternating rounds for small-file matrices. No outlier trimming.",
+    "gates": {
+      "cached_directory_p95_ms": 50,
+      "median_max_regression_percent": 10,
+      "regression_metrics": [
+        "local_small_save_seconds",
+        "remote_cold_large_read_seconds"
+      ]
+    },
+    "small_file_comparisons": [
+      {
+        "protocol": "webdav",
+        "files": 4096,
+        "file_bytes": 4096,
+        "cold_files": 4096,
+        "rtt_ms": 0,
+        "operation_delay_ms": 0,
+        "alternating_rounds": 3,
+        "content_validation_passed": true,
+        "median_regression_gate_passed": true,
+        "every_round_directory_gate_passed": true,
+        "candidate_directory_p95_ms_by_round": [
+          13.022750033997,
+          14.531125081703067,
+          13.294541742652655
+        ],
+        "medians": {
+          "local_small_save_seconds": {
+            "baseline": 9.109943791641854,
+            "candidate": 8.44030604173895,
+            "change_percent": -7.3506243860393505
+          },
+          "remote_queue_finish_seconds": {
+            "baseline": 51.71923058340326,
+            "candidate": 52.27424395829439,
+            "change_percent": 1.0731276715265636
+          },
+          "save_to_remote_total_seconds": {
+            "baseline": 63.20701937493868,
+            "candidate": 63.9130433750106,
+            "change_percent": 1.117002521324162
+          },
+          "remote_cold_first_4k_seconds": {
+            "baseline": 0.06569362501613796,
+            "candidate": 0.053939458332024515,
+            "change_percent": -17.892400794180517
+          },
+          "remote_cold_large_read_seconds": {
+            "baseline": 0.48738133325241506,
+            "candidate": 0.4293652083724737,
+            "change_percent": -11.903641137173949
+          },
+          "directory_warm_p95_milliseconds": {
+            "baseline": 39.28266663569957,
+            "candidate": 13.294541742652655,
+            "change_percent": -66.15672284688854
+          }
+        },
+        "evidence": {
+          "record": "final3-webdav-4096.json",
+          "sha256": "7702ed7d85a8e1bc4053ada56e27274f811ce0e5484c28a2126676bba89d2844"
+        },
+        "requests_by_round": [
+          {
+            "round": 1,
+            "label": "baseline",
+            "requests": 20679,
+            "service_rss_kib": 69232
+          },
+          {
+            "round": 1,
+            "label": "candidate",
+            "requests": 21078,
+            "service_rss_kib": 70240
+          },
+          {
+            "round": 2,
+            "label": "candidate",
+            "requests": 21541,
+            "service_rss_kib": 72224
+          },
+          {
+            "round": 2,
+            "label": "baseline",
+            "requests": 20740,
+            "service_rss_kib": 69744
+          },
+          {
+            "round": 3,
+            "label": "baseline",
+            "requests": 20589,
+            "service_rss_kib": 73888
+          },
+          {
+            "round": 3,
+            "label": "candidate",
+            "requests": 20762,
+            "service_rss_kib": 74112
+          }
+        ]
+      },
+      {
+        "protocol": "sftp",
+        "files": 4096,
+        "file_bytes": 4096,
+        "cold_files": 4096,
+        "rtt_ms": 0,
+        "operation_delay_ms": 0,
+        "alternating_rounds": 3,
+        "content_validation_passed": true,
+        "median_regression_gate_passed": true,
+        "every_round_directory_gate_passed": false,
+        "candidate_directory_p95_ms_by_round": [
+          13.719875016249716,
+          63.50441672839224,
+          22.319708252325654
+        ],
+        "medians": {
+          "local_small_save_seconds": {
+            "baseline": 9.139163666637614,
+            "candidate": 8.203791916603222,
+            "change_percent": -10.234763093793287
+          },
+          "remote_queue_finish_seconds": {
+            "baseline": 65.5794321250869,
+            "candidate": 61.313661458319984,
+            "change_percent": -6.504738648285846
+          },
+          "save_to_remote_total_seconds": {
+            "baseline": 78.39464220835362,
+            "candidate": 73.3127662083134,
+            "change_percent": -6.482427697716686
+          },
+          "remote_cold_first_4k_seconds": {
+            "baseline": 0.030656083254143596,
+            "candidate": 0.03363262501079589,
+            "change_percent": 9.709465269833428
+          },
+          "remote_cold_large_read_seconds": {
+            "baseline": 0.37732674996368587,
+            "candidate": 0.35532637499272823,
+            "change_percent": -5.830589793348862
+          },
+          "directory_warm_p95_milliseconds": {
+            "baseline": 12.970916694030166,
+            "candidate": 22.319708252325654,
+            "change_percent": 72.07502583528462
+          }
+        },
+        "evidence": {
+          "record": "final3-sftp-4096.json",
+          "sha256": "ea9fc830fb6b1379ce210719289d0ca737f29fe2c8c7fd8119442edee12c6d48"
+        },
+        "requests_by_round": [
+          {
+            "round": 1,
+            "label": "baseline",
+            "requests": 65995,
+            "service_rss_kib": 80496
+          },
+          {
+            "round": 1,
+            "label": "candidate",
+            "requests": 65979,
+            "service_rss_kib": 89040
+          },
+          {
+            "round": 2,
+            "label": "candidate",
+            "requests": 65980,
+            "service_rss_kib": 88032
+          },
+          {
+            "round": 2,
+            "label": "baseline",
+            "requests": 65975,
+            "service_rss_kib": 75744
+          },
+          {
+            "round": 3,
+            "label": "baseline",
+            "requests": 65963,
+            "service_rss_kib": 75040
+          },
+          {
+            "round": 3,
+            "label": "candidate",
+            "requests": 65975,
+            "service_rss_kib": 87424
+          }
+        ]
+      },
+      {
+        "protocol": "sftp",
+        "files": 1024,
+        "file_bytes": 4096,
+        "cold_files": 128,
+        "rtt_ms": 20,
+        "operation_delay_ms": 0,
+        "alternating_rounds": 3,
+        "content_validation_passed": true,
+        "median_regression_gate_passed": true,
+        "every_round_directory_gate_passed": true,
+        "candidate_directory_p95_ms_by_round": [
+          3.2146667363122106,
+          3.1415834091603756,
+          3.022999968379736
+        ],
+        "medians": {
+          "local_small_save_seconds": {
+            "baseline": 1.534065541694872,
+            "candidate": 1.4667780832387507,
+            "change_percent": -4.386217969656014
+          },
+          "remote_queue_finish_seconds": {
+            "baseline": 26.699668249930255,
+            "candidate": 27.138902624952607,
+            "change_percent": 1.6450930060657232
+          },
+          "save_to_remote_total_seconds": {
+            "baseline": 28.831557041732594,
+            "candidate": 29.24413929169532,
+            "change_percent": 1.4310092561616639
+          },
+          "remote_cold_first_4k_seconds": {
+            "baseline": 0.15008149994537234,
+            "candidate": 0.15730120823718607,
+            "change_percent": 4.810525144299338
+          },
+          "remote_cold_large_read_seconds": {
+            "baseline": 1.0027733333408833,
+            "candidate": 1.0194910416612402,
+            "change_percent": 1.6671472769084872
+          },
+          "directory_warm_p95_milliseconds": {
+            "baseline": 3.0461250571534038,
+            "candidate": 3.1415834091603756,
+            "change_percent": 3.1337633949992005
+          }
+        },
+        "evidence": {
+          "record": "final3-sftp-rtt-20ms-1024.json",
+          "sha256": "f9550b8d8d54123e9e4fa84971484e0286d52dd7fea9499e02b1f113129566d2"
+        },
+        "requests_by_round": [
+          {
+            "round": 1,
+            "label": "baseline",
+            "requests": 11406,
+            "service_rss_kib": 46272
+          },
+          {
+            "round": 1,
+            "label": "candidate",
+            "requests": 11407,
+            "service_rss_kib": 101952
+          },
+          {
+            "round": 2,
+            "label": "candidate",
+            "requests": 11407,
+            "service_rss_kib": 85824
+          },
+          {
+            "round": 2,
+            "label": "baseline",
+            "requests": 11407,
+            "service_rss_kib": 46912
+          },
+          {
+            "round": 3,
+            "label": "baseline",
+            "requests": 11408,
+            "service_rss_kib": 48240
+          },
+          {
+            "round": 3,
+            "label": "candidate",
+            "requests": 11407,
+            "service_rss_kib": 88080
+          }
+        ]
+      },
+      {
+        "protocol": "sftp",
+        "files": 1024,
+        "file_bytes": 4096,
+        "cold_files": 128,
+        "rtt_ms": 80,
+        "operation_delay_ms": 0,
+        "alternating_rounds": 3,
+        "content_validation_passed": true,
+        "median_regression_gate_passed": true,
+        "every_round_directory_gate_passed": true,
+        "candidate_directory_p95_ms_by_round": [
+          3.564625047147274,
+          3.138249972835183,
+          3.0984999611973763
+        ],
+        "medians": {
+          "local_small_save_seconds": {
+            "baseline": 1.5212078749900684,
+            "candidate": 1.6423218749696389,
+            "change_percent": 7.961699513313469
+          },
+          "remote_queue_finish_seconds": {
+            "baseline": 93.35932499996852,
+            "candidate": 92.07006754167378,
+            "change_percent": -1.3809627032920102
+          },
+          "save_to_remote_total_seconds": {
+            "baseline": 98.05424220836721,
+            "candidate": 95.29539891669992,
+            "change_percent": -2.813588917249188
+          },
+          "remote_cold_first_4k_seconds": {
+            "baseline": 0.514842874952592,
+            "candidate": 0.5258195833303034,
+            "change_percent": 2.1320501674850334
+          },
+          "remote_cold_large_read_seconds": {
+            "baseline": 3.506041874992661,
+            "candidate": 3.5097950000781566,
+            "change_percent": 0.10704735480386862
+          },
+          "directory_warm_p95_milliseconds": {
+            "baseline": 3.2405416714027524,
+            "candidate": 3.138249972835183,
+            "change_percent": -3.156623458055696
+          }
+        },
+        "evidence": {
+          "record": "final3-sftp-rtt-80ms-1024.json",
+          "sha256": "30ce18d6cb8e7d97e290049167bd5b789d0476ab7ba6bd0f8cb4fc6c9d0c3dd2"
+        },
+        "requests_by_round": [
+          {
+            "round": 1,
+            "label": "baseline",
+            "requests": 11441,
+            "service_rss_kib": 46128
+          },
+          {
+            "round": 1,
+            "label": "candidate",
+            "requests": 11441,
+            "service_rss_kib": 81456
+          },
+          {
+            "round": 2,
+            "label": "candidate",
+            "requests": 11443,
+            "service_rss_kib": 82096
+          },
+          {
+            "round": 2,
+            "label": "baseline",
+            "requests": 11446,
+            "service_rss_kib": 45408
+          },
+          {
+            "round": 3,
+            "label": "baseline",
+            "requests": 11442,
+            "service_rss_kib": 44288
+          },
+          {
+            "round": 3,
+            "label": "candidate",
+            "requests": 11446,
+            "service_rss_kib": 81408
+          }
+        ]
+      },
+      {
+        "protocol": "webdav",
+        "files": 1024,
+        "file_bytes": 4096,
+        "cold_files": 128,
+        "rtt_ms": 0,
+        "operation_delay_ms": 20,
+        "alternating_rounds": 3,
+        "content_validation_passed": true,
+        "median_regression_gate_passed": true,
+        "every_round_directory_gate_passed": true,
+        "candidate_directory_p95_ms_by_round": [
+          3.993916674517095,
+          3.076541586779058,
+          4.3445833725854754
+        ],
+        "medians": {
+          "local_small_save_seconds": {
+            "baseline": 1.5278609165688977,
+            "candidate": 1.5050277916016057,
+            "change_percent": -1.4944504908580347
+          },
+          "remote_queue_finish_seconds": {
+            "baseline": 13.563690374954604,
+            "candidate": 12.643750833231024,
+            "change_percent": -6.782369077240591
+          },
+          "save_to_remote_total_seconds": {
+            "baseline": 15.705823041615076,
+            "candidate": 14.801396124996245,
+            "change_percent": -5.758545185581221
+          },
+          "remote_cold_first_4k_seconds": {
+            "baseline": 0.07167208334431052,
+            "candidate": 0.0770206666784361,
+            "change_percent": 7.462575502976732
+          },
+          "remote_cold_large_read_seconds": {
+            "baseline": 0.547926125000231,
+            "candidate": 0.5154093332821503,
+            "change_percent": -5.9345211397005215
+          },
+          "directory_warm_p95_milliseconds": {
+            "baseline": 3.104666597209871,
+            "candidate": 3.993916674517095,
+            "change_percent": 28.642369461068174
+          }
+        },
+        "evidence": {
+          "record": "final3-webdav-operation-delay-20ms-1024.json",
+          "sha256": "b9c3bb6c108670244e9121906e48c41007433e376b3af05716c62ced19dc7a3d"
+        },
+        "requests_by_round": [
+          {
+            "round": 1,
+            "label": "baseline",
+            "requests": 4277,
+            "service_rss_kib": 44080
+          },
+          {
+            "round": 1,
+            "label": "candidate",
+            "requests": 4283,
+            "service_rss_kib": 42592
+          },
+          {
+            "round": 2,
+            "label": "candidate",
+            "requests": 4283,
+            "service_rss_kib": 43456
+          },
+          {
+            "round": 2,
+            "label": "baseline",
+            "requests": 4278,
+            "service_rss_kib": 42000
+          },
+          {
+            "round": 3,
+            "label": "baseline",
+            "requests": 4978,
+            "service_rss_kib": 41888
+          },
+          {
+            "round": 3,
+            "label": "candidate",
+            "requests": 4391,
+            "service_rss_kib": 43152
+          }
+        ]
+      },
+      {
+        "protocol": "webdav",
+        "files": 1024,
+        "file_bytes": 4096,
+        "cold_files": 128,
+        "rtt_ms": 0,
+        "operation_delay_ms": 80,
+        "alternating_rounds": 3,
+        "content_validation_passed": true,
+        "median_regression_gate_passed": true,
+        "every_round_directory_gate_passed": true,
+        "candidate_directory_p95_ms_by_round": [
+          3.31129168625921,
+          3.8217499386519194,
+          8.971125003881752
+        ],
+        "medians": {
+          "local_small_save_seconds": {
+            "baseline": 1.5065551666775718,
+            "candidate": 1.6130487499758601,
+            "change_percent": 7.068681297156898
+          },
+          "remote_queue_finish_seconds": {
+            "baseline": 28.03766166663263,
+            "candidate": 20.98792212503031,
+            "change_percent": -25.143821283756175
+          },
+          "save_to_remote_total_seconds": {
+            "baseline": 30.840973083279096,
+            "candidate": 23.288911416660994,
+            "change_percent": -24.487105663707375
+          },
+          "remote_cold_first_4k_seconds": {
+            "baseline": 0.14920908329077065,
+            "candidate": 0.13910837506409734,
+            "change_percent": -6.769499553180413
+          },
+          "remote_cold_large_read_seconds": {
+            "baseline": 0.8118751666042954,
+            "candidate": 0.8070162916556001,
+            "change_percent": -0.5984756214453268
+          },
+          "directory_warm_p95_milliseconds": {
+            "baseline": 3.263291670009494,
+            "candidate": 3.8217499386519194,
+            "change_percent": 17.113342143909584
+          }
+        },
+        "evidence": {
+          "record": "final3-webdav-operation-delay-80ms-1024.json",
+          "sha256": "e6131d0f9533e147a25eb3f4f56d40db80f7ad152f0d48dcb2c81ae9a52296e1"
+        },
+        "requests_by_round": [
+          {
+            "round": 1,
+            "label": "baseline",
+            "requests": 4288,
+            "service_rss_kib": 42784
+          },
+          {
+            "round": 1,
+            "label": "candidate",
+            "requests": 4476,
+            "service_rss_kib": 41552
+          },
+          {
+            "round": 2,
+            "label": "candidate",
+            "requests": 4425,
+            "service_rss_kib": 42544
+          },
+          {
+            "round": 2,
+            "label": "baseline",
+            "requests": 4296,
+            "service_rss_kib": 41440
+          },
+          {
+            "round": 3,
+            "label": "baseline",
+            "requests": 4554,
+            "service_rss_kib": 42032
+          },
+          {
+            "round": 3,
+            "label": "candidate",
+            "requests": 4431,
+            "service_rss_kib": 42560
+          }
+        ]
+      }
+    ],
+    "quiet_cached_directory_diagnostics": [
+      {
+        "protocol": "sftp",
+        "rtt_ms": 0,
+        "entries": 4096,
+        "directory_ttl_seconds": 30,
+        "batches": [
+          {
+            "phase": "online-00-nfs",
+            "sample_count": 100,
+            "p50_ms": 31.764958,
+            "p95_ms": 44.4575,
+            "max_ms": 67.481791,
+            "p95_at_most_50ms": true,
+            "all_names_correct": true,
+            "all_sample_calls_within_ttl": true,
+            "directory_refreshed_during_batch": false
+          },
+          {
+            "phase": "fixture-stopped-00-nfs",
+            "sample_count": 100,
+            "p50_ms": 28.697375,
+            "p95_ms": 31.965375,
+            "max_ms": 61.65975,
+            "p95_at_most_50ms": true,
+            "all_names_correct": true,
+            "all_sample_calls_within_ttl": true,
+            "directory_refreshed_during_batch": false
+          }
+        ],
+        "record_sha256": "ade9b1aae3cb097e34d1c5c6c02d7f65919fd2a7062614062a6aa0f2e55b5789"
+      },
+      {
+        "protocol": "sftp",
+        "rtt_ms": 20,
+        "entries": 4096,
+        "directory_ttl_seconds": 30,
+        "batches": [
+          {
+            "phase": "online-00-nfs",
+            "sample_count": 100,
+            "p50_ms": 27.753292,
+            "p95_ms": 30.639708,
+            "max_ms": 53.121,
+            "p95_at_most_50ms": true,
+            "all_names_correct": true,
+            "all_sample_calls_within_ttl": true,
+            "directory_refreshed_during_batch": false
+          },
+          {
+            "phase": "fixture-stopped-00-nfs",
+            "sample_count": 100,
+            "p50_ms": 28.180583,
+            "p95_ms": 32.341042,
+            "max_ms": 57.344375,
+            "p95_at_most_50ms": true,
+            "all_names_correct": true,
+            "all_sample_calls_within_ttl": true,
+            "directory_refreshed_during_batch": false
+          }
+        ],
+        "record_sha256": "68f646f65934464eab375352bc22c9e5a683fdfa991b2e5bec1f12b2a3e5d70a"
+      },
+      {
+        "protocol": "sftp",
+        "rtt_ms": 80,
+        "entries": 4096,
+        "directory_ttl_seconds": 30,
+        "batches": [
+          {
+            "phase": "online-00-nfs",
+            "sample_count": 100,
+            "p50_ms": 26.804792,
+            "p95_ms": 29.590708,
+            "max_ms": 53.793834,
+            "p95_at_most_50ms": true,
+            "all_names_correct": true,
+            "all_sample_calls_within_ttl": true,
+            "directory_refreshed_during_batch": false
+          },
+          {
+            "phase": "fixture-stopped-00-nfs",
+            "sample_count": 100,
+            "p50_ms": 27.527833,
+            "p95_ms": 30.044542,
+            "max_ms": 53.6875,
+            "p95_at_most_50ms": true,
+            "all_names_correct": true,
+            "all_sample_calls_within_ttl": true,
+            "directory_refreshed_during_batch": false
+          }
+        ],
+        "record_sha256": "5a959eb1565980fcbce423425f9f25a885945c5ceba88f3ffcbc9a4096ed738b"
+      }
+    ],
+    "large_read_local": [
+      {
+        "protocol": "sftp",
+        "mode": "sequential",
+        "file_bytes": 1073741824,
+        "passed": true,
+        "online_read": {
+          "bytes": 1073741824,
+          "sha256": "2c06ade942ee3f17a048dd1064b2fab046a4bb95386d8bb41b68dc6711ac2af3",
+          "first_4KiB_seconds": 0.018357499968260527,
+          "seconds": 3.594906667014584
+        },
+        "remote_bytes_downloaded": 1073741824,
+        "remote_open_count": 1,
+        "service_peak_rss_mib": 79.421875,
+        "offline_restart_read_bytes": 4096,
+        "offline_cache_integrity": "ok",
+        "normal_unmount": true
+      },
+      {
+        "protocol": "sftp",
+        "mode": "seek",
+        "file_bytes": 10737418240,
+        "passed": true,
+        "online_read": {
+          "bytes": 4096,
+          "sha256": "12f51875c1545afac5b3bd4b3fd5131a9ed9f50ff248b84b01986d0934716f68",
+          "first_4KiB_seconds": 0.009619124932214618,
+          "seconds": 0.009645540965721011
+        },
+        "remote_bytes_downloaded": 131072,
+        "remote_open_count": 1,
+        "service_peak_rss_mib": 23.734375,
+        "offline_restart_read_bytes": 4096,
+        "offline_cache_integrity": "ok",
+        "normal_unmount": true
+      },
+      {
+        "protocol": "webdav",
+        "mode": "sequential",
+        "file_bytes": 1073741824,
+        "passed": true,
+        "online_read": {
+          "bytes": 1073741824,
+          "sha256": "2c06ade942ee3f17a048dd1064b2fab046a4bb95386d8bb41b68dc6711ac2af3",
+          "first_4KiB_seconds": 0.058816166943870485,
+          "seconds": 4.365956875029951
+        },
+        "remote_bytes_downloaded": 1073743532,
+        "remote_open_count": null,
+        "service_peak_rss_mib": 27.6875,
+        "offline_restart_read_bytes": 4096,
+        "offline_cache_integrity": "ok",
+        "normal_unmount": true
+      },
+      {
+        "protocol": "webdav",
+        "mode": "seek",
+        "file_bytes": 10737418240,
+        "passed": true,
+        "online_read": {
+          "bytes": 4096,
+          "sha256": "12f51875c1545afac5b3bd4b3fd5131a9ed9f50ff248b84b01986d0934716f68",
+          "first_4KiB_seconds": 0.0452025419799611,
+          "seconds": 0.04524124995805323
+        },
+        "remote_bytes_downloaded": 16778921,
+        "remote_open_count": null,
+        "service_peak_rss_mib": 22.5625,
+        "offline_restart_read_bytes": 4096,
+        "offline_cache_integrity": "ok",
+        "normal_unmount": true
+      },
+      {
+        "protocol": "ftp",
+        "mode": "sequential",
+        "file_bytes": 1073741824,
+        "passed": true,
+        "online_read": {
+          "bytes": 1073741824,
+          "sha256": "2c06ade942ee3f17a048dd1064b2fab046a4bb95386d8bb41b68dc6711ac2af3",
+          "first_4KiB_seconds": 0.016805834020487964,
+          "seconds": 3.866620959015563
+        },
+        "remote_bytes_downloaded": 1073741931,
+        "remote_open_count": null,
+        "service_peak_rss_mib": 114.0,
+        "offline_restart_read_bytes": 4096,
+        "offline_cache_integrity": "ok",
+        "normal_unmount": true
+      },
+      {
+        "protocol": "ftp",
+        "mode": "seek",
+        "file_bytes": 10737418240,
+        "passed": true,
+        "online_read": {
+          "bytes": 4096,
+          "sha256": "12f51875c1545afac5b3bd4b3fd5131a9ed9f50ff248b84b01986d0934716f68",
+          "first_4KiB_seconds": 0.014908500015735626,
+          "seconds": 0.01493679208215326
+        },
+        "remote_bytes_downloaded": 131175,
+        "remote_open_count": null,
+        "service_peak_rss_mib": 21.671875,
+        "offline_restart_read_bytes": 4096,
+        "offline_cache_integrity": "ok",
+        "normal_unmount": true
+      }
+    ],
+    "large_read_sftp_80ms": {
+      "candidate": [
+        {
+          "protocol": "sftp",
+          "mode": "sequential",
+          "file_bytes": 1073741824,
+          "passed": true,
+          "online_read": {
+            "bytes": 1073741824,
+            "sha256": "2c06ade942ee3f17a048dd1064b2fab046a4bb95386d8bb41b68dc6711ac2af3",
+            "first_4KiB_seconds": 0.5077680409885943,
+            "seconds": 48.784656499978155
+          },
+          "remote_bytes_downloaded": 1073741824,
+          "remote_open_count": 1,
+          "service_peak_rss_mib": 83.171875,
+          "offline_restart_read_bytes": 4096,
+          "offline_cache_integrity": "ok",
+          "normal_unmount": true
+        },
+        {
+          "protocol": "sftp",
+          "mode": "seek",
+          "file_bytes": 10737418240,
+          "passed": true,
+          "online_read": {
+            "bytes": 4096,
+            "sha256": "12f51875c1545afac5b3bd4b3fd5131a9ed9f50ff248b84b01986d0934716f68",
+            "first_4KiB_seconds": 0.43372491700574756,
+            "seconds": 0.4338641669601202
+          },
+          "remote_bytes_downloaded": 131072,
+          "remote_open_count": 1,
+          "service_peak_rss_mib": 23.984375,
+          "offline_restart_read_bytes": 4096,
+          "offline_cache_integrity": "ok",
+          "normal_unmount": true
+        }
+      ],
+      "baseline": [
+        {
+          "protocol": "sftp",
+          "mode": "sequential",
+          "file_bytes": 1073741824,
+          "passed": true,
+          "online_read": {
+            "bytes": 1073741824,
+            "sha256": "2c06ade942ee3f17a048dd1064b2fab046a4bb95386d8bb41b68dc6711ac2af3",
+            "first_4KiB_seconds": 1.984590458101593,
+            "seconds": 129.2400087080896
+          },
+          "remote_bytes_downloaded": 2147483648,
+          "remote_open_count": 65,
+          "service_peak_rss_mib": 40.484375,
+          "offline_restart_read_bytes": 4096,
+          "offline_cache_integrity": "ok",
+          "normal_unmount": true
+        }
+      ]
+    },
+    "rfc6578_unit_fixture": {
+      "entries": 4096,
+      "baseline_report_bytes": 1294421,
+      "one_change_report_bytes": 401,
+      "reports_each": 1,
+      "scope": "Controlled RFC6578 fixture; unsupported WsgiDAV performance fixture uses full-list fallback."
+    },
+    "ordinary_webdav_requests": {
+      "uploads": 16,
+      "total_requests": 64,
+      "prechecks": 48,
+      "scope": "Controlled baseline measurement, no ordinary upload request-reduction claim."
+    },
+    "retained_exceptions": [
+      {
+        "case": "sftp_4096_round_2",
+        "directory_p95_ms": 63.50441672839224,
+        "limit_ms": 50,
+        "passed": false,
+        "evidence": {
+          "record": "final3-sftp-4096.json",
+          "sha256": "ea9fc830fb6b1379ce210719289d0ca737f29fe2c8c7fd8119442edee12c6d48"
+        }
+      },
+      {
+        "case": "sftp_80ms_directory_initial_online",
+        "directory_p95_ms": 51.123,
+        "limit_ms": 50,
+        "passed": false,
+        "evidence": {
+          "record": "report.json",
+          "sha256": "1fe97180e0d8ec74d41d3e9379939cf6e500537007eac5c7e609d44405a03b87"
+        }
+      },
+      {
+        "case": "sftp_20ms_128_file_short_run",
+        "local_save_regression_percent": 11.759,
+        "limit_percent": 10,
+        "passed": false,
+        "evidence": {
+          "record": "final3-sftp-rtt-20ms.json",
+          "sha256": "bd78b38d8b96397243150280d426483b8a41f14e123fd7452bfed35381405c2c"
+        }
+      }
+    ],
+    "exception_interpretation": "Quiet 4096-entry 0/20/80 ms online/offline diagnostics pass 50 ms; this does not erase earlier failures or guarantee all host loads. No proven causal attribution to scheduler or store mutex."
+  },
+  "actual_ui_validation": {
+    "method": "Actual installed applications controlled through accessibility and inspected screenshots; independent loopback fixture.",
+    "sheru_host_version": "0.1.17",
+    "native_bridge_version": "0.2.6",
+    "native_mode": true,
+    "single_sidebar_entry": true,
+    "list_and_icon_views": true,
+    "observed_real_states": [
+      "online",
+      "ready",
+      "downloading",
+      "pending",
+      "error",
+      "conflict"
+    ],
+    "real_conflict_retained_both_versions": true,
+    "pin_unpin_evict_menus_executed_and_store_verified": true,
+    "permanent_delete_dialog_checked_and_cancelled": true,
+    "local_folder_no_cloud_badges_or_commands": true,
+    "local_folder_native_move_to_trash_preserved": true,
+    "one_owned_watch_child_stable_over_30_seconds": true,
+    "watch_child_sigterm": {
+      "only_owned_child": true,
+      "badges_cleared": true,
+      "reconnected": true,
+      "duplicate_children": 0
+    },
+    "finder_real_ready_badges_and_cloudmount_context_commands": true,
+    "finder_volume_label_uses_connection_name": true,
+    "compatibility_loaded_in_current_process_verified": true,
+    "restore_disabled_while_sheru_running": true,
+    "long_button_labels_and_descriptions_accessible_without_truncation": true,
+    "fixture_normally_disconnected_no_saved_profile": true,
+    "returned_to_existing_connection_native_list_and_terminal": true
+  },
+  "installation": {
+    "cloudmount_version": "0.2.6",
+    "build": "12",
+    "sheru_bridge_version": "0.2.6",
+    "deep_strict_signatures": true,
+    "all_installed_cloudmount_executable_hashes_match_build": true,
+    "previous_applications_backed_up": true,
+    "verified_official_sheru_backup_retained": true,
+    "existing_connection_uuid_mount_and_store_retained": true,
+    "connections_config_sha256_unchanged_across_update": true,
+    "online_after_update": true,
+    "queued": 0,
+    "uploading": 0,
+    "errors": 0,
+    "conflicts": 0,
+    "current_ssh_master_pid_preserved_across_update": true,
+    "existing_ssh_tunnel_pid_and_listener_preserved_across_update": true,
+    "permanent_delete_policy": true,
+    "marta_reinstalled": false
+  },
+  "limits": [
+    "Only this Apple Silicon Mac was exercised; local ad hoc signatures are not notarized distribution.",
+    "FTP/SFTP and WebDAV without reliable conditional commits retain a check-to-commit race window.",
+    "RFC6578 savings require server support; unsupported endpoints use a complete listing.",
+    "SFTP 80 ms large sequential read trades a sampled service RSS increase from about 40.5 to 83.2 MiB for reduced latency and network I/O.",
+    "Fault injection is process-crash and network-response-loss coverage, not hardware power-loss verification.",
+    "Initial conflict response-loss tests exposed delayed Darwin NFS visibility; exact bytes and directory inventory are now awaited boundedly, without remounting or weakening byte checks.",
+    "Initial WebDAV offline validation timed out during extreme host load and link outage; complete later online/offline/resume rerun passed. Initial report retained locally.",
+    "The initial SSH master exited during an unrelated earlier outage before installation; the replacement already active immediately before this update was preserved.",
+    "Sheru bridge supports only the precisely verified arm64 0.1.17 host; an official update requires a fresh compatibility assessment.",
+    "Finder retains its system Move to Trash item. Use the CloudMount permanent-delete command for CloudMount volumes."
+  ],
+  "privacy": "Allowlisted summary only; no credentials, private keys, user remote endpoints, real file contents, absolute workspace paths or raw fixture reports."
+}

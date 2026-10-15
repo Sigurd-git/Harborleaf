@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import socket
 import subprocess
 import threading
@@ -13,13 +14,16 @@ import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+UV = shutil.which("uv") or str(Path.home() / ".local" / "bin" / "uv")
 
 
-def binary_fingerprints(service_binary: Path | None = None) -> dict[str, str]:
+def binary_fingerprints(service_binary: Path | None = None, check_binary: Path | None = None) -> dict[str, str]:
     fingerprints = {}
     for name in ("Engine/bin/cloudmount-service", ".build/debug/cloudmount-offline-check"):
         value = hashlib.sha256()
         source = service_binary if name.startswith("Engine/") and service_binary else ROOT / name
+        if name.startswith(".build/") and check_binary:
+            source = check_binary
         with source.open("rb") as binary:
             for chunk in iter(lambda: binary.read(1024 * 1024), b""):
                 value.update(chunk)
@@ -37,7 +41,8 @@ def run_case(kind: str, files: int, output: Path, delay_ms: int = 0,
              rate_kib: float = 0, ignore_conditions: bool = False, cold_files: int = 0,
              cpu_profile: bool = False, directory_ttl: int = 1, pause_save: bool = False,
              online_only: bool = False, remote_deadline: int = 180,
-             rtt_ms: int = 0, service_binary: Path | None = None) -> dict:
+             rtt_ms: int = 0, service_binary: Path | None = None,
+             check_binary: Path | None = None) -> dict:
     if rtt_ms and kind != "sftp":
         raise ValueError("TCP RTT validation currently supports SFTP only")
     work = ROOT / ".test-work" / "offline" / f"{kind}-{uuid.uuid4().hex[:10]}"
@@ -86,7 +91,7 @@ def run_case(kind: str, files: int, output: Path, delay_ms: int = 0,
         ready.unlink(missing_ok=True)
         protocol_ready = work / "protocol-ready.json" if rtt_ms else ready
         protocol_ready.unlink(missing_ok=True)
-        command = ["uv", "run", "python", "scripts/protocol-fixture.py", kind,
+        command = [UV, "run", "python", "scripts/protocol-fixture.py", kind,
                    "--root", str(work / "remote"), "--port", str(server_port),
                    "--ready", str(protocol_ready), "--key", str(key), "--stats", str(work / "requests.json")]
         if delay_ms:
@@ -104,7 +109,7 @@ def run_case(kind: str, files: int, output: Path, delay_ms: int = 0,
         if rtt_ms:
             proxy_ready = work / "proxy-ready.json"
             proxy_ready.unlink(missing_ok=True)
-            proxy = subprocess.Popen(["uv", "run", "python", "scripts/latency-proxy.py",
+            proxy = subprocess.Popen([UV, "run", "python", "scripts/latency-proxy.py",
                 "--port", str(port), "--target-port", str(server_port), "--rtt-ms", str(rtt_ms),
                 "--ready", str(proxy_ready), "--stats", str(work / "proxy-stats.json")],
                 cwd=ROOT, stdout=server_log, stderr=subprocess.STDOUT)
@@ -161,17 +166,17 @@ def run_case(kind: str, files: int, output: Path, delay_ms: int = 0,
                      "host_load_average_start": os.getloadavg(),
                      "work": str(work), "phases": {}}
     try:
-        reports["binary_sha256"] = binary_fingerprints(service_binary)
+        reports["binary_sha256"] = binary_fingerprints(service_binary, check_binary)
         start_server()
         for phase in reports["phases_requested"]:
-            if binary_fingerprints(service_binary) != reports["binary_sha256"]:
+            if binary_fingerprints(service_binary, check_binary) != reports["binary_sha256"]:
                 raise RuntimeError("Validation binaries changed between phases; rerun with frozen binaries")
             if phase == "offline":
                 stop_server()
             elif phase == "resume":
                 start_server()
             report = work / f"{phase}.json"
-            command = [str(ROOT / ".build" / "debug" / "cloudmount-offline-check"),
+            command = [str(check_binary or ROOT / ".build" / "debug" / "cloudmount-offline-check"),
                        "--kind", kind, "--port", str(port), "--work", str(work),
                        "--report", str(report), "--files", str(files), "--phase", phase]
             command += ["--directory-ttl", str(directory_ttl)]
@@ -191,7 +196,7 @@ def run_case(kind: str, files: int, output: Path, delay_ms: int = 0,
             result = subprocess.run(command, cwd=ROOT, text=True, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, env=environment,
                                     timeout=max(600, remote_deadline + 180, files * delay_ms / 1000 * 6 + 180))
-            if binary_fingerprints(service_binary) != reports["binary_sha256"]:
+            if binary_fingerprints(service_binary, check_binary) != reports["binary_sha256"]:
                 raise RuntimeError("Validation binaries changed during a phase; discard this run")
             (work / f"{phase}.log").write_text(result.stdout)
             if report.exists():
@@ -228,6 +233,7 @@ def main() -> None:
     parser.add_argument("--rtt-ms", type=int, choices=[0, 20, 80], default=0,
                         help="SFTP TCP propagation RTT; distinct from per-operation --delay-ms")
     parser.add_argument("--service-binary", type=Path, help="Frozen service binary to compare")
+    parser.add_argument("--check-binary", type=Path, help="Frozen validation host to keep comparisons stable")
     parser.add_argument("--rate-kib", type=float, default=0)
     parser.add_argument("--ignore-conditions", action="store_true")
     parser.add_argument("--cold-files", type=int, default=0)
@@ -249,7 +255,7 @@ def main() -> None:
         reports.append(run_case(kind, args.files, per_case, args.delay_ms,
                                 args.rate_kib, args.ignore_conditions, args.cold_files,
                                 args.cpu_profile, args.directory_ttl, args.pause_save, args.online_only,
-                                args.remote_deadline, args.rtt_ms, args.service_binary))
+                                args.remote_deadline, args.rtt_ms, args.service_binary, args.check_binary))
     args.output.write_text(json.dumps(reports, indent=2, ensure_ascii=False) + "\n")
     if not all(report["passed"] for report in reports):
         raise SystemExit(1)

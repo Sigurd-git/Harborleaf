@@ -15,7 +15,7 @@ import sys
 import tempfile
 
 
-BRIDGE_VERSION = "0.2.5"
+BRIDGE_VERSION = "0.2.6"
 SHERU_VERSION = "0.1.17"
 BUNDLE_IDENTIFIER = "tech.typesafe.sheru"
 OFFICIAL_EXECUTABLE_SHA256 = "59f8cba6239f1aa59dac3892d922516d30ceefdfa6e7df7d06a79f61cf6666db"
@@ -28,7 +28,7 @@ EXPECTED_ENTITLEMENTS = {
     "com.apple.security.cs.allow-unsigned-executable-memory": True,
     "com.apple.security.cs.disable-library-validation": True,
 }
-METADATA_KEYS = ("CloudMountNativeBridgeVersion", "CloudMountOriginalExecutableSHA256")
+METADATA_KEYS = ("CloudMountNativeBridgeVersion", "CloudMountOriginalExecutableSHA256", "CloudMountNativeBridgeSHA256")
 
 
 class PatchError(Exception):
@@ -185,9 +185,12 @@ def build_copy(source: Path, output: Path, report: Path) -> None:
     integration = Path(__file__).resolve().parent
     bridge_source = integration / "native-bridge.swift"
     badge_source = integration / "native-badges.swift"
+    watch_source = integration / "native-watch.swift"
+    runtime_source = integration / "native-runtime.swift"
     bootstrap_source = integration / "native-bootstrap.m"
     require(bridge_source.is_file(), f"Bridge source is not ready: {bridge_source}")
     require(badge_source.is_file(), f"Badge source is missing: {badge_source}")
+    require(watch_source.is_file() and runtime_source.is_file(), "Watch/runtime source is missing.")
     require(bootstrap_source.is_file(), f"Bootstrap source is missing: {bootstrap_source}")
     with tempfile.TemporaryDirectory(prefix="cloudmount-sheru-native-") as temporary:
         work = Path(temporary)
@@ -200,7 +203,7 @@ def build_copy(source: Path, output: Path, report: Path) -> None:
              str(bootstrap_source), "-o", str(bootstrap_object)])
         run(["/usr/bin/swiftc", "-swift-version", "5", "-emit-library", "-O",
              "-module-name", "CloudMountSheruBridge", "-framework", "AppKit",
-             str(bridge_source), str(badge_source), str(bootstrap_object), "-Xlinker", "-install_name",
+             str(bridge_source), str(badge_source), str(watch_source), str(runtime_source), str(bootstrap_object), "-Xlinker", "-install_name",
              "-Xlinker", DYLIB_PATH, "-o", str(library)])
         library_header = library.read_bytes()[:16]
         require(len(library_header) == 16, "Compiled bridge has no Mach-O header.")
@@ -221,13 +224,15 @@ def build_copy(source: Path, output: Path, report: Path) -> None:
         with output_library.open("xb") as destination:
             destination.write(library.read_bytes())
         output_library.chmod(0o755)
+        # Sign before recording the digest: codesign changes the dylib bytes.
+        run(["/usr/bin/codesign", "--force", "--sign", "-", "--options", "runtime", str(output_library)])
         updated_info = dict(info)
         updated_info[METADATA_KEYS[0]] = BRIDGE_VERSION
         updated_info[METADATA_KEYS[1]] = OFFICIAL_EXECUTABLE_SHA256
+        updated_info[METADATA_KEYS[2]] = sha256(output_library.read_bytes())
         info_format = plistlib.FMT_BINARY if source_info_bytes.startswith(b"bplist00") else plistlib.FMT_XML
         output_info.write_bytes(plistlib.dumps(updated_info, fmt=info_format, sort_keys=False))
         print("Signing only the new dylib and main app with original entitlements and hardened runtime.", flush=True)
-        run(["/usr/bin/codesign", "--force", "--sign", "-", "--options", "runtime", str(output_library)])
         run(["/usr/bin/codesign", "--force", "--sign", "-", "--options", "runtime",
              "--entitlements", str(original_entitlements_file), str(output)])
         verify(output, deep=True)

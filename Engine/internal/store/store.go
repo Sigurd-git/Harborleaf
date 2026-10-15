@@ -68,27 +68,29 @@ type Operation struct {
 }
 
 type Status struct {
-	Version           int               `json:"version"`
-	PID               int               `json:"pid"`
-	VolumeID          string            `json:"volumeID"`
-	Online            bool              `json:"online"`
-	Paused            bool              `json:"paused"`
-	Initialized       bool              `json:"initialized"`
-	IdentityBlocked   bool              `json:"identityBlocked"`
-	BytesUsed         int64             `json:"bytesUsed"`
-	Queued            int               `json:"queued"`
-	Uploading         int               `json:"uploading"`
-	Errors            int               `json:"errors"`
-	OutOfSpace        bool              `json:"outOfSpace"`
-	Speed             float64           `json:"speed"`
-	BytesTransferred  int64             `json:"bytesTransferred"`
-	PinTotal          int               `json:"pinTotal"`
-	PinReady          int               `json:"pinReady"`
-	Conflicts         int               `json:"conflicts"`
-	ConditionalWrites bool              `json:"conditionalWrites"`
-	LastError         string            `json:"lastError"`
-	Transfers         []Operation       `json:"transfers"`
-	Badges            map[string]string `json:"badges"`
+	Version           int                    `json:"version"`
+	PID               int                    `json:"pid"`
+	VolumeID          string                 `json:"volumeID"`
+	Online            bool                   `json:"online"`
+	Paused            bool                   `json:"paused"`
+	Initialized       bool                   `json:"initialized"`
+	IdentityBlocked   bool                   `json:"identityBlocked"`
+	BytesUsed         int64                  `json:"bytesUsed"`
+	Queued            int                    `json:"queued"`
+	Uploading         int                    `json:"uploading"`
+	Errors            int                    `json:"errors"`
+	OutOfSpace        bool                   `json:"outOfSpace"`
+	Speed             float64                `json:"speed"`
+	BytesTransferred  int64                  `json:"bytesTransferred"`
+	PinTotal          int                    `json:"pinTotal"`
+	PinReady          int                    `json:"pinReady"`
+	Conflicts         int                    `json:"conflicts"`
+	ConditionalWrites bool                   `json:"conditionalWrites"`
+	LastError         string                 `json:"lastError"`
+	Transfers         []Operation            `json:"transfers"`
+	Badges            map[string]string      `json:"badges"`
+	SyncConcurrency   int                    `json:"syncConcurrency"`
+	SyncStages        map[string]stageSample `json:"syncStages,omitempty"`
 }
 
 type Store struct {
@@ -133,6 +135,8 @@ type Store struct {
 	readAhead                      map[int64]*readAheadStream
 	readAheadClosing               bool
 	readAheadWorkers               sync.WaitGroup
+	syncTuning                     syncTuning
+	statusEvents                   *statusNotifier
 }
 
 const schema = `
@@ -148,6 +152,7 @@ CREATE TABLE IF NOT EXISTS chunks(seq INTEGER PRIMARY KEY AUTOINCREMENT,node INT
 CREATE INDEX IF NOT EXISTS chunk_nodes ON chunks(node,generation,seq);
 CREATE TABLE IF NOT EXISTS ranges(node INTEGER NOT NULL,start INTEGER NOT NULL,end INTEGER NOT NULL,PRIMARY KEY(node,start));
 CREATE TABLE IF NOT EXISTS pins(node INTEGER PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS directory_sync(node INTEGER PRIMARY KEY, path TEXT NOT NULL, token TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS trash(id TEXT PRIMARY KEY, node INTEGER NOT NULL, original_path TEXT NOT NULL,
  trashed_path TEXT NOT NULL, deleted_at TEXT NOT NULL, restored_at TEXT NOT NULL DEFAULT '',
  size INTEGER NOT NULL, is_directory INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'trashed',
@@ -203,8 +208,14 @@ func Open(opts Options) (*Store, error) {
 		return nil, fmt.Errorf("离线文件层已被另一服务使用: %w", err)
 	}
 	cache := &metadataCache{}
+	statusEvents := newStatusNotifier()
 	sqlite := &sqlite3.SQLiteDriver{ConnectHook: func(connection *sqlite3.SQLiteConn) error {
-		connection.RegisterUpdateHook(cache.invalidate)
+		connection.RegisterUpdateHook(func(operation int, database, table string, id int64) {
+			cache.invalidate(operation, database, table, id)
+			if table == "nodes" || table == "ops" || table == "pins" || table == "meta" {
+				statusEvents.publish()
+			}
+		})
 		return nil
 	}}
 	db := sql.OpenDB(sqliteConnector{dsn: filepath.Join(opts.Path, "state.sqlite") + "?_journal_mode=WAL&_synchronous=FULL&_busy_timeout=10000&_foreign_keys=on", sqlite: sqlite})
@@ -226,7 +237,7 @@ func Open(opts Options) (*Store, error) {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Store{db: db, opts: opts, metadata: cache, inuse: map[int64]int{}, accesses: map[int64]int64{}, active: map[string]bool{}, wake: make(chan struct{}, 1), ctx: ctx, cancel: cancel, start: time.Now()}
+	s := &Store{db: db, opts: opts, metadata: cache, inuse: map[int64]int{}, accesses: map[int64]int64{}, active: map[string]bool{}, wake: make(chan struct{}, 1), statusEvents: statusEvents, ctx: ctx, cancel: cancel, start: time.Now()}
 	s.lockFile = lock
 	compact := strings.ReplaceAll(opts.Volume, "-", "")
 	decoded, err := hex.DecodeString(compact)
@@ -295,6 +306,9 @@ func (s *Store) nodeLock(id int64) *sync.Mutex {
 	return v.(*sync.Mutex)
 }
 func (s *Store) signal() {
+	if s.statusEvents != nil {
+		s.statusEvents.publish()
+	}
 	select {
 	case s.wake <- struct{}{}:
 	default:

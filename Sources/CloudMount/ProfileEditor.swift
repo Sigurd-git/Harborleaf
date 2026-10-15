@@ -134,7 +134,7 @@ struct ProfileEditor: View {
                     Picker("性能模式", selection: $profile.performance) {
                         ForEach(PerformanceMode.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
-                    Text("\((profile.engineVersion ?? 1) >= 2 ? profile.performance.offlineTransfers : profile.performance.transfers) 路并发传输 · \(profile.performance.readStreams) 路读取 · \(profile.performance.bufferMiB) MiB 缓冲。均衡适用于 WebDAV 和 SFTP 的日常小文件访问。")
+                    Text("\((profile.engineVersion ?? 1) >= 2 ? profile.performance.offlineTransferDescription : "\(profile.performance.transfers) 路并发传输") · \(profile.performance.readStreams) 路读取 · \(profile.performance.bufferMiB) MiB 缓冲。均衡适用于 WebDAV 和 SFTP 的日常小文件访问。")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Stepper("缓存上限：\(profile.cacheGiB) GiB", value: $profile.cacheGiB, in: 1...1024)
                     Stepper("目录缓存：\(profile.directoryCacheSeconds) 秒", value: $profile.directoryCacheSeconds, in: 1...3600)

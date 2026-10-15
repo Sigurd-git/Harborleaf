@@ -1050,6 +1050,9 @@ func TestStoreCacheWeakReadAheadReturnsDurablePrefixBeforeTail(t *testing.T) {
 	gate := &uploadGate{entered: make(chan []byte, 1), release: make(chan struct{})}
 	barrier := &cacheBarrierBackend{cacheCountingBackend: &cacheCountingBackend{memoryBackend: b}, offset: 0, cutoff: 1 << 20, gate: gate}
 	restartWithCacheBackend(t, h, barrier)
+	if err := h.store.Pause(false); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(gate.unblock)
 	// This foreground read finishes even though the same remote stream is held
 	// before its tail. Sequential NFS-sized reads must not issue new range GETs.
@@ -1076,6 +1079,9 @@ func TestStoreCacheCloseCancelsReadAheadAndKeepsDurablePrefix(t *testing.T) {
 	gate := &uploadGate{entered: make(chan []byte, 1), release: make(chan struct{})}
 	barrier := &cacheBarrierBackend{cacheCountingBackend: &cacheCountingBackend{memoryBackend: b}, offset: 0, cutoff: 1 << 20, gate: gate}
 	restartWithCacheBackend(t, h, barrier)
+	if err := h.store.Pause(false); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(gate.unblock)
 	cacheReadWithin(t, cacheNFSFilesystem(t, h.store), "segmented.bin", 0, strings.Repeat("a", 4096))
 	cacheWaitGate(t, gate)

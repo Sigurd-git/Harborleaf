@@ -30,6 +30,8 @@ func (s *Store) Status() (Status, error) {
 	if s.backend != nil {
 		status.ConditionalWrites = s.backend.Conditional()
 	}
+	status.SyncConcurrency = s.syncLimit(time.Now())
+	status.SyncStages = s.syncMetricsLocked()
 	now := time.Now()
 	if !s.lastSample.IsZero() {
 		status.Speed = float64(status.BytesTransferred-s.lastSampleBytes) / now.Sub(s.lastSample).Seconds()
@@ -43,6 +45,7 @@ func (s *Store) Status() (Status, error) {
 		return status, e
 	}
 	dirty := map[int64]bool{}
+	failedNodes := map[int64]bool{}
 	conflicts := map[int64]bool{}
 	for rows.Next() {
 		var node int64
@@ -63,6 +66,7 @@ func (s *Store) Status() (Status, error) {
 			status.Queued++
 			if failed {
 				status.Errors++
+				failedNodes[node] = true
 			}
 		}
 	}
@@ -218,6 +222,9 @@ func (s *Store) Status() (Status, error) {
 		}
 		if dirty[id] {
 			badge = "pending"
+		}
+		if failedNodes[id] {
+			badge = "error"
 		}
 		if n.Conflict || conflicts[id] {
 			badge = "conflict"

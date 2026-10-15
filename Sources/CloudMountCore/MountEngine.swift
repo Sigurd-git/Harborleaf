@@ -7,6 +7,13 @@ public extension PerformanceMode {
     var offlineTransfers: Int {
         switch self { case .balanced: return 8; case .throughput: return 16; case .lowMemory: return 2 }
     }
+
+    var offlineTransferDescription: String {
+        let maximum = offlineTransfers >= 4 ? min(32, offlineTransfers * 2) : offlineTransfers
+        return maximum == offlineTransfers
+            ? "最多 \(maximum) 路传输"
+            : "起始 \(offlineTransfers) 路，自动调整至最多 \(maximum) 路传输"
+    }
 }
 
 /// No remote configuration or credentials are allowed in the durable journal.

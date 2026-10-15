@@ -2,6 +2,7 @@ import AppKit
 import ObjectiveC
 import OSLog
 import Darwin
+import CryptoKit
 
 // This is a local compatibility bridge for the exact Sheru build checked by
 // patch-native.py. No Swift function addresses, memory offsets or credentials
@@ -72,24 +73,27 @@ struct NativeSelection: Equatable {
 
 // Kernel mount identity, using MNT_NOWAIT: no server request is made while a
 // menu opens. Recheck this identity before dispatch to reject stale mounts.
-func nativeMountGeneration(_ root: String) -> String? {
+func nativeMountGenerations() -> [String: String] {
     let count = getfsstat(nil, 0, MNT_NOWAIT)
-    guard count > 0, count < 4096 else { return nil }
+    guard count > 0, count < 4096 else { return [:] }
     typealias MountStat = statfs
     var records = [MountStat](repeating: MountStat(), count: Int(count) + 8)
     let actual = records.withUnsafeMutableBufferPointer {
         getfsstat($0.baseAddress, Int32($0.count * MemoryLayout<MountStat>.stride), MNT_NOWAIT)
     }
-    guard actual > 0, actual <= records.count else { return nil }
+    guard actual > 0, actual <= records.count else { return [:] }
+    var result: [String: String] = [:]
     for index in 0..<Int(actual) {
         var record = records[index]
         let path = withUnsafePointer(to: &record.f_mntonname) {
             $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
         }
-        if path == root { return "\(record.f_fsid.val.0):\(record.f_fsid.val.1)" }
+        result[path] = "\(record.f_fsid.val.0):\(record.f_fsid.val.1)"
     }
-    return nil
+    return result
 }
+
+func nativeMountGeneration(_ root: String) -> String? { nativeMountGenerations()[root] }
 
 enum NativeCLIError: LocalizedError {
     case rejected(String)
@@ -230,8 +234,14 @@ private func nativeIndexedValuesInCollection<C: RandomAccessCollection>(_ values
 }
 
 func nativeDescendants<T: NSView>(_ view: NSView, as type: T.Type) -> [T] {
-    if let match = view as? T { return [match] }
-    return view.subviews.flatMap { nativeDescendants($0, as: type) }
+    var stack = [view], found: [T] = [], visited = 0
+    while let current = stack.popLast(), visited < 4096 {
+        visited += 1
+        if let match = current as? T { found.append(match); continue }
+        let remaining = max(0, 4096 - visited - stack.count)
+        stack.append(contentsOf: current.subviews.prefix(remaining).reversed())
+    }
+    return found
 }
 
 private final class NativeMenuContext: NSObject {
@@ -251,71 +261,100 @@ private final class CloudMountNativeBridge: NSObject, NSMenuItemValidation {
     private let worker = DispatchQueue(label: "com.sigurd.cloudmount.sheru-commands", qos: .utility)
     private var mounts: [NativeMount] = []
     private var sampled = -Double.infinity
-    private var refreshing = false
     private var statuses: [UUID: [String: String]] = [:]
     private var interests: [UUID: Set<String>] = [:]
     private var generations: [UUID: String] = [:]
     private var timer: Timer?
+    private var badgeSamples: [UUID: [String: TimeInterval]] = [:]
+    private var lastScan = -Double.infinity
+    private lazy var watch = NativeWatch { [weak self] event in self?.watchEvent(event) }
     private var tick = 0
     private var busy = false
 
     func start() {
-        refreshMounts()
+        watch.start()
         let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
             guard let self else { return }
-            self.updateBadges()
-            self.tick += 1
-            if self.tick % 4 == 0 { self.refreshMounts() }
+            let visible = NSApplication.shared.windows.contains {
+                $0.isVisible && !$0.isMiniaturized && $0.occlusionState.contains(.visible)
+            }
+            let interval: TimeInterval = !visible ? 15 : (NSApplication.shared.isActive ? 0.5 : 3)
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - self.lastScan >= interval {
+                self.lastScan = now
+                if visible { self.updateBadges() }
+                else { self.interests = [:]; self.statuses = [:]; self.badgeSamples = [:]; self.watch.replace([:]) }
+            }
         }
         self.timer = timer
         RunLoop.main.add(timer, forMode: .common)
     }
 
     private func updateBadges() {
-        let active = nativeSnapshotIsFresh(sampled) ? mounts.filter { generations[$0.mountID] != nil } : []
-        interests = NativeBadges.refresh(mounts: active, statuses: statuses)
+        let now = ProcessInfo.processInfo.systemUptime
+        let current = nativeMountGenerations()
+        let active = nativeSnapshotIsFresh(sampled, maximumAge: 35) ? mounts.filter {
+            let expected = generations[$0.mountID]
+            return expected != nil && current[$0.root] == expected
+        } : []
+        var fresh: [UUID: [String: String]] = [:]
+        for (id, badges) in statuses {
+            fresh[id] = badges.filter { nativeSnapshotIsFresh(badgeSamples[id]?[$0.key] ?? -.infinity, now: now, maximumAge: 35) }
+        }
+        interests = NativeBadges.refresh(mounts: active, statuses: fresh)
+        for (id, badges) in statuses {
+            statuses[id] = badges.filter { interests[id]?.contains($0.key) == true }
+            badgeSamples[id] = badgeSamples[id]?.filter { interests[id]?.contains($0.key) == true }
+        }
+        watch.replace(interests)
     }
 
-    private func refreshMounts() {
-        guard !refreshing else { return }
-        refreshing = true
-        let watched = interests
-        worker.async {
-            // Age the entire result from the start of this poll, not its end:
-            // a later slow batch must not renew an earlier stale green badge.
-            let started = ProcessInfo.processInfo.systemUptime
-            let result = try? NativeCLI.mounts()
-            var statuses: [UUID: [String: String]] = [:]
-            var generations: [UUID: String] = [:]
-            for mount in result ?? [] {
-                guard let generation = nativeMountGeneration(mount.root) else { continue }
-                generations[mount.mountID] = generation
-                guard let paths = watched[mount.mountID], !paths.isEmpty else { continue }
-                do {
-                    var badges: [String: String] = [:]
-                    for batch in try NativeCLI.statusBatches(paths.sorted(), mountID: mount.mountID) {
-                        guard let reply = try NativeCLI.call(["request": "status", "mountID": mount.mountID.uuidString, "paths": batch]) as? [String: Any] else { throw NativeCLIError.uncertain }
-                        let known = (reply["badges"] as? [String: String] ?? [:]).filter {
-                            batch.contains($0.key) && ["online", "ready", "downloading", "pending", "conflict", "error"].contains($0.value)
-                        }
-                        badges.merge(known) { _, new in new }
-                    }
-                    if nativeMountGeneration(mount.root) == generation { statuses[mount.mountID] = badges }
-                } catch { /* A missing snapshot must not advertise old success. */ }
+    private func refreshMounts() { watch.refresh() }
+
+    private func watchEvent(_ event: [String: Any]) {
+        guard let kind = event["event"] as? String else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if kind == "disconnected" {
+            mounts = []; generations = [:]; statuses = [:]; badgeSamples = [:]; sampled = -.infinity
+        } else if kind == "mounts", let array = event["mounts"] as? [[String: Any]], array.count <= 256 {
+            guard let data = try? JSONSerialization.data(withJSONObject: array),
+                  let next = try? JSONDecoder().decode([NativeMount].self, from: data),
+                  Set(next.map(\.mountID)).count == next.count else { return }
+            let parent = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("CloudMount").path
+            guard next.allSatisfy({ URL(fileURLWithPath: $0.root).deletingLastPathComponent().path == parent &&
+                URL(fileURLWithPath: $0.root).standardizedFileURL.path == $0.root && $0.state == "mounted" }) else { return }
+            let nextGenerations = Dictionary(uniqueKeysWithValues: array.compactMap { row -> (UUID, String)? in
+                guard let id = row["mountID"] as? String, let uuid = UUID(uuidString: id),
+                      let generation = row["generation"] as? String, generation.utf8.count <= 80 else { return nil }
+                return (uuid, generation)
+            })
+            for id in generations.keys where generations[id] != nextGenerations[id] {
+                statuses.removeValue(forKey: id); badgeSamples.removeValue(forKey: id)
             }
-            DispatchQueue.main.async {
-                self.mounts = result ?? []
-                self.statuses = statuses
-                self.generations = generations
-                self.sampled = result == nil ? -.infinity : started
-                self.refreshing = false
-                self.updateBadges()
+            mounts = next; generations = nextGenerations; sampled = now
+        } else if let raw = event["mountID"] as? String, let id = UUID(uuidString: raw),
+                  let paths = event["paths"] as? [String], paths.count <= 256 {
+            if kind == "unavailable" {
+                for path in paths { statuses[id]?.removeValue(forKey: path); badgeSamples[id]?.removeValue(forKey: path) }
+            } else if let generation = event["generation"] as? String,
+                      generations[id] == generation || (kind == "snapshot" && mounts.contains(where: { $0.mountID == id })) {
+                if generations[id] != generation {
+                    statuses[id] = [:]; badgeSamples[id] = [:]; generations[id] = generation
+                }
+                if kind == "snapshot" {
+                    for path in paths { statuses[id]?.removeValue(forKey: path) }
+                }
+                for path in event["removed"] as? [String] ?? [] { statuses[id]?.removeValue(forKey: path) }
+                for (path, state) in event["badges"] as? [String: String] ?? [:] { statuses[id, default: [:]][path] = state }
+                for path in paths { badgeSamples[id, default: [:]][path] = now }
             }
         }
+        // Transport events mutate only cached values. The bounded scan timer
+        // paints changes, avoiding one full view walk per service delta.
     }
 
     private func selection(_ controller: NSViewController, requireFresh: Bool = true, openingMenu: Bool = true) -> NativeSelection? {
-        guard !requireFresh || nativeSnapshotIsFresh(sampled, maximumAge: 6) else { return nil }
+        guard !requireFresh || nativeSnapshotIsFresh(sampled, maximumAge: 35) else { return nil }
         if openingMenu && nativeField(controller, "menuTargetsEmptyArea") as? Bool != false { return nil }
         let nodes: [Any]
         if let outline = nativeDescendants(controller.view, as: NSOutlineView.self).first {
@@ -465,7 +504,7 @@ public func cloudMountSheruInstall() {
     let info = Bundle.main.infoDictionary ?? [:]
     guard Bundle.main.bundleIdentifier == "tech.typesafe.sheru",
           info["CFBundleShortVersionString"] as? String == "0.1.17",
-          info["CloudMountNativeBridgeVersion"] as? String == "0.2.5",
+          info["CloudMountNativeBridgeVersion"] as? String == "0.2.6",
           info["CloudMountOriginalExecutableSHA256"] as? String == "59f8cba6239f1aa59dac3892d922516d30ceefdfa6e7df7d06a79f61cf6666db",
           let cls = NSClassFromString("Sheru.FileBrowserViewController"),
           objc_getAssociatedObject(cls, &installedKey) == nil,
@@ -483,4 +522,5 @@ public func cloudMountSheruInstall() {
     method_setImplementation(method, imp_implementationWithBlock(hook))
     objc_setAssociatedObject(cls, &installedKey, true, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     CloudMountNativeBridge.shared.start()
+    NativeLoadedMarker.publish()
 }

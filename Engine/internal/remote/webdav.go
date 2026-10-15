@@ -38,6 +38,8 @@ type webDAV struct {
 	destinationConditional atomic.Int32
 	destinationProbeGate   chan struct{}
 	uploadLocks            sync.Map
+	syncCollections        sync.Map // exact collection -> *davSyncCapability
+	admission              davAdmission
 }
 
 func newWebDAV(config Config) (Backend, error) {
@@ -156,10 +158,16 @@ func (b *webDAV) request(ctx context.Context, method string, target *url.URL, bo
 }
 
 func retryDelay(header string, attempt int) time.Duration {
+	return min(30*time.Second, davServerRetryDelay(header, attempt))
+}
+
+// Preserve the legacy bounded helper while admission honors the server's full
+// Retry-After. Caller cancellation/deadlines bound long cooldowns.
+func davServerRetryDelay(header string, attempt int) time.Duration {
 	delay := 100 * time.Millisecond << attempt
 	if seconds, err := strconv.ParseInt(header, 10, 64); err == nil && seconds >= 0 {
-		if seconds > 30 {
-			seconds = 30
+		if seconds > int64((time.Duration(1<<63-1))/time.Second) {
+			seconds = int64((time.Duration(1<<63 - 1)) / time.Second)
 		}
 		if requested := time.Duration(seconds) * time.Second; requested > delay {
 			delay = requested
@@ -168,9 +176,6 @@ func retryDelay(header string, attempt int) time.Duration {
 		if requested := time.Until(date); requested > delay {
 			delay = requested
 		}
-	}
-	if delay > 30*time.Second {
-		delay = 30 * time.Second
 	}
 	return delay
 }
@@ -191,10 +196,17 @@ func (b *webDAV) do(request *http.Request, retryRead bool) (*http.Response, erro
 		client = &scoped
 	}
 	for attempt := 0; ; attempt++ {
-		response, err := client.Do(request)
+		release, err := b.admission.acquire(request.Context())
 		if err != nil {
 			return nil, remoteError(request.Method, err)
 		}
+		response, err := client.Do(request)
+		if err != nil {
+			release(false)
+			return nil, remoteError(request.Method, err)
+		}
+		b.admission.observe(response.StatusCode, response.Header.Get("Retry-After"), attempt)
+		response.Body = &davAdmittedBody{ReadCloser: response.Body, release: release, healthy: response.StatusCode >= 200 && response.StatusCode < 300, remaining: response.ContentLength}
 		// Collections commonly redirect /dir to /dir/. Follow only that exact
 		// canonicalization on reads, with the same origin and no query/userinfo.
 		if retryRead && !redirected && isRedirect(response.StatusCode) {
@@ -218,9 +230,14 @@ func (b *webDAV) do(request *http.Request, retryRead bool) (*http.Response, erro
 			}
 		}
 		if !retryRead || attempt >= 3 || (response.StatusCode != 429 && response.StatusCode != 503) {
+			if response.StatusCode == 429 || response.StatusCode == 503 {
+				delay := davServerRetryDelay(response.Header.Get("Retry-After"), attempt)
+				_ = consumeResponse(response)
+				return nil, &ThrottleError{StatusCode: response.StatusCode, RetryAfter: delay}
+			}
 			return response, nil
 		}
-		delay := retryDelay(response.Header.Get("Retry-After"), attempt)
+		delay := davServerRetryDelay(response.Header.Get("Retry-After"), attempt)
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
 		_ = response.Body.Close()
 		timer := time.NewTimer(delay)
@@ -849,4 +866,9 @@ func (b *webDAV) Delete(ctx context.Context, name string, expected *Version) err
 	return err
 }
 func (b *webDAV) Conditional() bool { return b.conditional.Load() == 2 }
-func (b *webDAV) Close() error      { b.closed.Store(true); b.transport.CloseIdleConnections(); return nil }
+func (b *webDAV) Close() error {
+	b.closed.Store(true)
+	b.admission.close()
+	b.transport.CloseIdleConnections()
+	return nil
+}

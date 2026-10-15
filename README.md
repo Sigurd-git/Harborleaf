@@ -1,6 +1,6 @@
 # CloudMount 0.2
 
-原生 macOS 远端磁盘应用，只提供 **WebDAV、FTP / FTPS、SFTP**。0.2 新增完整离线文件层、后台同步队列和 Finder Sync 扩展，沿用 `~/CloudMount/<连接>` 路径。当前源码版本为 **0.2.5（build 11）**；Sheru 原生列表和图标视图新增逐文件同步徽标，侧栏统一为一个 CloudMount 入口。见 [0.2.5 验证记录](docs/sheru-badges-0.2.5.md)；同步性能沿用 [0.2.2 验证记录](docs/optimization-0.2.2.md)。
+原生 macOS 远端磁盘应用，只提供 **WebDAV、FTP / FTPS、SFTP**。0.2 新增完整离线文件层、后台同步队列和 Finder Sync 扩展，沿用 `~/CloudMount/<连接>` 路径。当前源码版本为 **0.2.6（build 12）**：增加自适应小文件同步、WebDAV 增量目录刷新、有界大文件预读、Sheru 常驻状态订阅和兼容性检查。Sheru 保持原生视图、单一 CloudMount 入口和永久删除。见 [0.2.6 验证记录](docs/optimization-0.2.6.md)。
 
 界面使用 SwiftUI，文件访问使用 macOS 系统 NFS。Go 服务将目录、稳定文件 ID、内容范围、增量修改日志、固定规则和同步操作保存在 SQLite WAL 和本地内容库中，提交本地数据后才确认保存成功。FTP / SFTP 使用固定 rclone 1.75.2 后端；WebDAV 使用支持 ETag 和条件请求的适配层。无需 macFUSE。
 
@@ -10,9 +10,9 @@
 
 在应用中选择“选择文件或文件夹并使其离线可用”，或在 Finder、已安装本机兼容桥接的 Sheru 原生视图中右键选择“使离线可用”。文件夹递归枚举和下载，所需目录和内容全部准备完成后才显示“已离线可用”。固定规则跨重启保留，联网后继续下载新增内容。大文件按需分段读取并流式落盘；首版允许**完整下载的已有文件**离线编辑。
 
-SFTP、FTP 和缺少强 ETag 的 WebDAV 使用弱版本路径：对于大于 16 MiB、且不超过预读预算（最多 64 MiB）的文件，从开头读取时使用同一连续流，首个 1 MiB 持久保存并核验后即可返回前台，随后按 16 MiB 提交进度。SFTP 在服务器明确支持时协商较大数据包，每文件在途数据不超过 4 MiB；未知服务器保留兼容参数。超出预读范围或非顺序访问仍可能需要完整验证读取。固定操作直接采用连续流。
+SFTP、FTP 和缺少强 ETag 的 WebDAV 在大文件连续读取时保持同一远端句柄。首个 1 MiB 持久保存并核验后即可返回前台，之后按有界窗口流式落盘，适用于超过 64 MiB 的文件；首次从非零位置读取只获取该位置附近的窗口，不下载跳过的前缀。只有从头到尾完成一致性核验后才标记为完整文件，已提交分段可在断网和服务重启后读取。SFTP 在服务器明确支持时协商较大数据包，每文件在途数据不超过 4 MiB；未知服务器保留兼容参数。
 
-已初始化的连接可以断网启动。已缓存目录继续显示，完整文件可以离线打开、编辑、新建、重命名和删除，恢复联网后自动同步。未知目录和缺少的数据返回“需要联网”，不会显示为空目录。暂停同步阻止新任务派发，本地编辑仍可保存；已派发任务完成或进入结果核验。
+已初始化的连接可以断网启动。已缓存目录继续显示，完整文件可以离线打开、编辑、新建、重命名和删除，恢复联网后自动同步。未知目录和缺少的数据返回“需要联网”，不会显示为空目录。暂停同步阻止新任务派发，本地编辑仍可保存；已派发任务完成或进入结果核验。小文件写回按服务负载自动调整并发，WebDAV 的 429／503 与 Retry-After 对全部请求共享退避，前台读取和保存优先。支持 RFC 6578 的 WebDAV 目录持久保存同步令牌，只合并变更；不支持时退回完整列举，令牌失效时重新建立基线。
 
 “仅在线”取消项目自身的固定规则，保留独立固定的子项。“释放本地空间”保留目录记录，保护固定文件、待同步修改、冲突副本和正在使用的文件。每连接默认缓存目标 20 GiB，最低空闲空间 2 GiB；固定内容可以超过缓存目标，空间不足会暂停新增下载并显示原因。
 
@@ -81,18 +81,18 @@ cd ..
 uv run python scripts/validate-offline.py --kind all --files 32 --cold-files 32
 uv run python scripts/validate-offline.py --kind webdav --files 4096 --cold-files 4096
 swift run cloudmount-ssh-check --offline-engine --many-small-files
-uv run python scripts/validate-offline-faults.py --run
+uv run python scripts/validate-offline-faults.py --run --binary "$PWD/dist/CloudMount.app/Contents/Resources/cloudmount-service"
 ```
 
-测试使用独立回环服务器、测试账户、密钥和 `.test-work/` 目录。0.2.2 分别测量 20／80 ms TCP 往返延迟与服务器逐操作延迟，核对在线、断网重启和恢复同步后的内容及目录。当前结果、性能门槛和限制见 [0.2.2 实测](docs/optimization-0.2.2.md)；此前版本见 [0.2.1 实测](docs/optimization-0.2.1.md)。
+测试使用独立回环服务器、测试账户、密钥和 `.test-work/` 目录。0.2.2 分别测量 20／80 ms TCP 往返延迟与服务器逐操作延迟，核对在线、断网重启和恢复同步后的内容及目录。当前结果、性能门槛和限制见 [0.2.6 实测](docs/optimization-0.2.6.md)；此前版本见 [0.2.2 实测](docs/optimization-0.2.2.md)。
 
-调查见 [源应用调查](docs/investigation.md)，服务接口见 [离线服务契约](docs/offline-service-contract.md)，第三方材料见 [许可证清单](docs/third-party-licenses.md)。最终性能、故障与界面证据见 [0.2 验证记录](docs/validation-0.2.md)。
+调查见 [源应用调查](docs/investigation.md)，服务接口见 [离线服务契约](docs/offline-service-contract.md)，第三方材料见 [许可证清单](docs/third-party-licenses.md)。本版性能、故障与实际安装结果见 [0.2.6 验证记录](docs/optimization-0.2.6.md) 和 [脱敏验收数据](docs/validation-optimization-0.2.6.json)；初版记录保留在 [0.2 验证记录](docs/validation-0.2.md)。
 
 
 ## 删除与文件管理器
 
 所有连接采用永久删除，不新建 CloudMount 回收记录。Finder 右键选择“永久删除…”后确认。离线删除会持久排队，联网后同步；远端变动仍触发冲突保护。旧版本的回收内容保留，存在旧记录时才显示“旧版回收记录”恢复面板；读取失败时显示错误及刷新入口，正常且无记录时隐藏。
 
-Sheru 0.1.17 的本机兼容桥接在原生列表和图标视图的文件图标旁显示仅在线、已离线可用、下载中、同步中或等待同步、冲突及错误。只查询可见文件的本机状态，未知状态显示灰色问号；不修改文件图标或扩展属性。右键提供“使离线可用”“仅在线”“释放本地空间”“永久删除”，普通本地文件保持原菜单。侧栏只显示一个 CloudMount，进入后选择连接；不再额外枚举每个连接。见 [Sheru 安装与验证](integrations/sheru/README.md)。
+Sheru 0.1.17 的本机兼容桥接在原生列表和图标视图的文件图标旁显示仅在线、已离线可用、下载中、同步中或等待同步、冲突及错误。通过单个常驻本机进程订阅可见文件的状态变化，后台和不可见窗口降低扫描频率；未知状态显示灰色问号；不修改文件图标或扩展属性。右键提供“使离线可用”“仅在线”“释放本地空间”“永久删除”，普通本地文件保持原菜单。侧栏只显示一个 CloudMount，进入后选择连接；不再额外枚举每个连接。见 [Sheru 安装与验证](integrations/sheru/README.md)。
 
-按用户决定已回到 Sheru 原生模式，Marta 本机应用已移到废纸篓，配置及插件保留在 CloudMount 的备份目录。0.2.5 安装包不再附带 Marta 插件；原有集成源码和 0.2.4 记录留作历史资料。
+按用户决定已回到 Sheru 原生模式，Marta 本机应用已移到废纸篓，配置及插件保留在 CloudMount 的备份目录。本版安装包不再附带 Marta 插件；原有集成源码和 0.2.4 记录留作历史资料。

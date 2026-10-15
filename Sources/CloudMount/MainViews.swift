@@ -368,7 +368,7 @@ private struct ConnectionDetail: View {
                 } else {
                     detailRow("账户", profile.username.isEmpty ? "未设置" : profile.username)
                 }
-                detailRow("性能模式", "\(profile.performance.title) · \((snapshot?.engineVersion ?? profile.engineVersion ?? 1) >= 2 ? profile.performance.offlineTransfers : profile.performance.transfers) 路传输 · \(profile.performance.readStreams) 路读取")
+                detailRow("性能模式", "\(profile.performance.title) · \((snapshot?.engineVersion ?? profile.engineVersion ?? 1) >= 2 ? profile.performance.offlineTransferDescription : "\(profile.performance.transfers) 路传输") · \(profile.performance.readStreams) 路读取")
                 detailRow("缓存设置", "\(profile.cacheGiB) GiB 目标 · 最低空闲 2 GiB · 目录缓存 \(profile.directoryCacheSeconds) 秒")
                 detailRow("缓存位置", (snapshot?.engineVersion ?? 1) >= 2 ? model.paths.offline(profile.id).path : model.paths.cache(profile.id).path)
                 if let path = snapshot?.mountPath, !path.isEmpty { detailRow("挂载位置", path) }

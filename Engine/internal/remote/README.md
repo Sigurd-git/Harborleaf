@@ -227,3 +227,27 @@ or pause requests invalidate an older resume result. Status preserves the clear
 identity-blocked reason even when later unrelated errors occur.
 
 Tests and current results: [.validation/ssh-identity.md](.validation/ssh-identity.md).
+
+
+## WebDAV adaptive request admission and incremental directories (0.2.6)
+
+One backend-wide gate initially admits eight HTTP streams and grows under real
+load to at most 32. A stream holds its slot through the response body, including
+HTTP/2 multiplexing. HTTP 429/503 halves the limit and publishes one shared
+Retry-After cooldown. Safe reads can retry within their bounded policy; mutations
+are never automatically replayed by the HTTP layer. Store dispatch reads the
+throttle epoch even when an intermediate read retry recovers. Request counters
+measure actual attempts, not logical file operations, without paths or secrets.
+
+`DirectorySyncer.SyncDirectory` returns a complete initial child list or an RFC
+6578 changed/deleted delta and replacement token. REPORT is scoped to one exact
+collection and performs capability discovery without an extra OPTIONS probe.
+An explicit unsupported-report response falls back to List for that collection;
+a permission error stays an error, and an invalid sync token requires a new full
+baseline. Parsing validates token syntax, collection boundaries, percent-encoded
+Unicode paths, duplicates, status/property completeness, upload temporaries and
+bounded XML depth/entry/body size before returning any delta. Store commits the
+namespace and token together and refuses token advancement across protected
+local changes. The complete refresh path is separately tested against the
+ordinary List fallback; arbitrary WebDAV servers are not assumed to support
+RFC 6578.

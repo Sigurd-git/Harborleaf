@@ -202,7 +202,17 @@ func (s *Store) dispatch() {
 func (s *Store) dispatchWithAdmission(yieldForForeground bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	slots := s.opts.Transfers - len(s.active)
+	if reporter, ok := s.backend.(remote.AdmissionReporter); ok {
+		feedback := reporter.AdmissionFeedback()
+		if feedback.ThrottleEpoch != s.syncTuning.throttleEpoch {
+			s.syncTuning.throttleEpoch = feedback.ThrottleEpoch
+			s.syncBackoffLocked(max(time.Second, feedback.RetryAfter))
+		}
+		if feedback.RetryAfter > 0 {
+			return
+		}
+	}
+	slots := s.syncLimit(time.Now()) - len(s.active)
 	if slots <= 0 || s.ctx.Err() != nil || s.blocked.Load() {
 		return
 	}
@@ -360,12 +370,17 @@ func (s *Store) execute(o *Operation) {
 		}
 	}
 	if o.Kind == "upload" {
+		started := time.Now()
 		if e = s.prepareSnapshot(o); e != nil {
+			s.recordSyncStage("snapshot", started)
 			s.retry(o, e, false)
 			return
 		}
+		s.recordSyncStage("snapshot", started)
 	}
+	preflightStarted := time.Now()
 	if e = s.checkBaseline(ctx, b, o.Path, o.Base); e != nil {
+		s.recordSyncStage("preflight", preflightStarted)
 		if errors.Is(e, remote.ErrConflict) {
 			s.conflict(ctx, b, o, e)
 		} else {
@@ -373,9 +388,11 @@ func (s *Store) execute(o *Operation) {
 		}
 		return
 	}
+	s.recordSyncStage("preflight", preflightStarted)
 	s.hit("before-remote-mutation")
 	switch o.Kind {
 	case "upload":
+		uploadStarted := time.Now()
 		f, err := os.Open(s.snapshotFile(o.ID))
 		if err != nil {
 			s.retry(o, err, false)
@@ -390,6 +407,7 @@ func (s *Store) execute(o *Operation) {
 			v, err = b.Put(ctx, o.Path, reader, o.Size, &o.Base)
 		}
 		f.Close()
+		s.recordSyncStage("remoteUploadAndCommit", uploadStarted)
 		s.hit("after-remote-mutation")
 		if err != nil {
 			if errors.Is(err, remote.ErrConflict) {
@@ -400,7 +418,12 @@ func (s *Store) execute(o *Operation) {
 			return
 		}
 		v.Hash = o.Hash
+		commitStarted := time.Now()
 		e = s.finishUpload(o, v)
+		s.recordSyncStage("localCommit", commitStarted)
+		if e == nil && o.Size <= 1<<20 {
+			s.syncSucceeded(time.Since(uploadStarted))
+		}
 	case "mkdir":
 		e = b.Mkdir(ctx, o.Path)
 		s.hit("after-remote-mutation")
@@ -662,6 +685,12 @@ func (s *Store) retry(o *Operation, e error, verify bool) {
 	if e == nil {
 		return
 	}
+	var throttled interface{ RetryDelay() time.Duration }
+	if errors.As(e, &throttled) {
+		s.syncBackoff(throttled.RetryDelay())
+	} else if errors.Is(e, remote.ErrOffline) {
+		s.syncBackoff(time.Second)
+	}
 	// Missing local snapshot bytes do not imply the server is unreachable.
 	if !errors.Is(e, ErrNeedsNetwork) {
 		s.remoteFailure(e)
@@ -673,6 +702,9 @@ func (s *Store) retry(o *Operation, e error, verify bool) {
 		state = "verify"
 	}
 	delay := min(30, time.Duration(1<<min(o.Tries, 5))) * time.Second
+	if throttled != nil {
+		delay = max(delay, throttled.RetryDelay())
+	}
 	_, err := s.db.Exec(`UPDATE ops SET state=?,error=?,available=? WHERE id=?`, state, e.Error(), time.Now().Add(delay).UnixNano(), o.ID)
 	if err != nil {
 		s.lastError = err.Error()

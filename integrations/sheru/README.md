@@ -14,7 +14,15 @@ The exact official SHA256 is required by `patch-native.py`. It copies the source
 
 Version 0.2.5 adds a small AppKit overlay beside each visible file icon in native list and icon views. It uses the host's existing node and icon geometry, maps both connector and local mount paths, and reads only the allow-listed local CLI status snapshot. A cloud means online-only, a green check means offline-ready, a blue down arrow means downloading, blue circular arrows mean syncing or queued, an orange triangle means conflict, and red means error. The tooltip and accessibility label include the file name and state. A missing or stale snapshot never reuses an old success state. The overlay does not intercept clicks or modify file icons/xattrs.
 
-The main-thread scan runs every 0.5 seconds and is capped at 256 visible items per view. The worker polls every 2 seconds, batches only those paths to fit the 64 KiB/256-path wire limits, and checks kernel mount generations. Grid nodes are read through a random-access collection existential so a large directory is not copied to `[Any]` on each tick. CLI processes have an 8-second hard deadline; normal menu actions use 30 seconds. Regular unlinked files prevent inherited-pipe EOF hangs.
+Version 0.2.6 replaces the two-second, process-per-query polling with one owned `cloudmountctl --watch` process, reused across subscriptions and mounts. The worker replaces only changed interests, batches the actual encoded JSON within 64 KiB/256 paths, and cancels the previous HTTP stream when a subscription is replaced. The authenticated service sends an initial reset, changed paths/removals, and a 15-second heartbeat. Neither the watch nor its mount discovery enumerates mounted file contents or contacts a remote server. A 15-second local session/kernel discovery remains for mount appearance and recovery. Interrupted streams invalidate cached success and reconnect with a 3–15 second backoff; the bridge restarts only its own hung or exited helper.
+
+The foreground scan runs every 0.5 seconds, inactive visible windows every 3 seconds, and a fully nonvisible app checks every 15 seconds and cancels file subscriptions. Occluded, minimized, and hidden views are skipped. Scans inspect at most 32 windows, 256 visible items per view, and 4,096 descendants per traversal; they compare one kernel mount-generation table before using cached badges. A path without a validated frame for 35 seconds gets unknown state. Grid nodes remain random-access rather than copying a large directory to `[Any]`. Status events update only cached paths, while the bounded scan paints them; unchanged state/labels are not rewritten. The four existing menu actions and permanent-delete confirmation/idempotency policy are unchanged. Single action CLI calls retain their hard deadline and private unlinked-file transport.
+
+`SheruCompatibility.inspect()` checks the exact supported app/build, official payload and runner digests, bridge digest, strict code signatures, hardened runtime and original entitlements. An installed bridge alone does not prove it is loaded. After installing its hook, the runtime writes a private atomic marker under `~/Library/Application Support/CloudMount/Sheru-runtime/<pid>.json`; inspection verifies its PID, process start time, executable path/digest and bridge version/digest. A dead/reused PID, changed executable/library, malformed marker, symlink or public marker fails closed. The public result distinguishes `loaded`, `installedNotRunning`, `missing` and `unsupported`.
+
+`SheruCompatibility.restoreOfficialBackup()` requires normal Sheru exit, validates the official 0.1.17 backup with SHA256 `59f8cba6239f1aa59dac3892d922516d30ceefdfa6e7df7d06a79f61cf6666db`, copies and revalidates a sibling staging bundle, rechecks the current target and running processes, then atomically exchanges the bundles. The previous application is preserved beside the restored app. An unknown current app or invalid backup is refused; no processes, SSH sessions, preferences or connector settings are modified. Restoration is an explicit UI action; building the bridge never invokes it.
+
+Default backup discovery checks `Sheru-backups/Sheru.app` under CloudMount's application-support directory, then timestamp subdirectories from newest to oldest. Discovery is bounded and rejects symlinks inside the backup path; the root-owned macOS `/var` alias is handled explicitly so standard temporary-directory URLs remain usable. Every selected candidate still passes the complete official-bundle verifier. An explicit backup path is checked alone and never falls back. Inspection and restoration use the same selection policy, and an unavailable or invalid backup is explained in the compatibility detail.
 
 Actual 0.2.5 native GUI checks cover the singleton sidebar, per-file online/ready/downloading/queued/conflict states, sorting, special file names, list/icon views and direct local mounted paths on an owned loopback fixture. A real divergent local/remote edit produced a persistent conflict and preserved both versions; a rate-limited download matched the remote SHA256. Ordinary local folders have no CloudMount overlays. Prior pin/unpin/evict and permanent-delete tests remain recorded separately. See [0.2.5 acceptance and installation](../../docs/sheru-badges-0.2.5.md); the runner simulation alone is not GUI evidence.
 
@@ -32,7 +40,18 @@ The manifest allow-lists and `extension.js` invokes the final app-bundled execut
 
 The runner test verifies that the `host.exec` request's `bin` exactly matches the manifest's absolute `execTools` entry and includes the expected JSON stdin. GUI execution of that absolute CLI path was separately verified in the prior mount-list and recoverable-trash pass; the new delete route is exercised separately through the packaged runner and real installed CLI.
 
-Each call starts one CLI process with no arguments. It receives one JSON object on stdin, terminated by newline and EOF, and returns one JSON object on stdout. Success is `{ "ok": true, "result": ... }` with exit status 0; failure is `{ "ok": false, "error": { "code": "...", "message": "..." } }` with nonzero exit status. The extension displays only the stable error code.
+The unchanged single-request mode starts one CLI process with no arguments. It receives one JSON object on stdin, terminated by newline and EOF, and returns one JSON object on stdout. Success is `{ "ok": true, "result": ... }` with exit status 0; failure is `{ "ok": false, "error": { "code": "...", "message": "..." } }` with nonzero exit status. The extension displays only the stable error code.
+
+The native bridge's separate `--watch` mode accepts newline JSON commands without waiting for EOF:
+
+```json
+{"request":"watch","subscription":"s1","mountID":"<uuid>","paths":["relative/path",""]}
+{"request":"unwatch","subscription":"s1"}
+{"request":"refresh"}
+{"request":"close"}
+```
+
+Each line is bounded to 65,536 bytes before a newline arrives. Subscription IDs are 1–80 ASCII letters/digits/underscore/hyphen; paths use the existing validation. A subscription holds at most 256 unique relative paths, with at most 64 subscriptions/4,096 paths per CLI. The stdout envelope has `version:1` and `event:mounts|snapshot|delta|heartbeat|unavailable|error`. Status events carry `subscription`, `mountID`, kernel `generation`, `revision`, changed `badges`, `removed`, and explicit allow-listed `status` flags. A snapshot replaces that subscription's cache; heartbeat retains it; unavailable invalidates it. No credentials, session tokens, server diagnostics or transfer filenames are forwarded. EOF/close cancels owned HTTP streams. The internal authenticated `POST /v1/watch` protocol is version 2, verifies service PID/volume ID and kernel generation, and always starts a reopened stream with `reset:true`.
 
 Requests:
 
@@ -65,3 +84,13 @@ uv run python integrations/sheru/test_runner.py
 ```
 
 The test launches the packaged Sheru runner and simulates its `host.exec` bridge using temporary local fixtures. It checks a singleton fs-provider and zero/one/multiple connections, duplicate-name UUID paths, unavailable mounts, `fs.delete` requests, UUIDs, no trash action, relative legacy locations, and rejected mount roots. It does not launch CloudMount, mutate real mounted files, or verify the service's delete semantics. See `docs/permanent-delete-0.2.1.md` for the separate real service, installed CLI, and UI checks; this simulation alone does not prove them.
+
+Persistent-watch and compatibility contracts use independent mock streams/CLI processes and temporary app directories:
+
+```sh
+swift test --filter 'IntegrationWatchTests|SheruCompatibilityTests'
+swiftc -swift-version 5 -framework AppKit integrations/sheru/native-bridge.swift integrations/sheru/native-badges.swift integrations/sheru/native-watch.swift integrations/sheru/native-runtime.swift integrations/sheru/native-watch-tests.swift -o /tmp/cloudmount-native-watch-tests
+/tmp/cloudmount-native-watch-tests
+```
+
+Set `CLOUDMOUNT_SHERU_TEST_STAGE` only to a separately built staging app to enable the optional signed-bundle validation test. Also set `CLOUDMOUNT_SHERU_TEST_BACKUP` to the official backup to verify both real bundles and exercise the production verifier and atomic restore using temporary copies. These tests do not launch an app or change either source bundle or the installed application. Actual 0.2.6 GUI, loaded-marker and single-child-process acceptance is recorded separately in [the 0.2.6 verification record](../../docs/optimization-0.2.6.md); prior 0.2.5 screenshots do not establish the new stream's runtime behavior.

@@ -29,8 +29,8 @@ BOUNDARIES = (
 )
 KINDS = ("webdav", "ftp", "sftp")
 EARLY = BOUNDARIES[:2]
-DEFAULT_OUTPUT = ROOT / "docs" / "validation-offline-faults.json"
-UV = shutil.which("uv") or str(Path.home() / ".local" / "bin" / "uv")
+DEFAULT_OUTPUT = ROOT / ".test-work" / "offline-faults" / "latest.json"
+UV = "/Users/sigurd/.local/bin/uv"
 
 
 def digest(data: bytes) -> str:
@@ -450,8 +450,13 @@ def main() -> None:
     parser.add_argument("--run", action="store_true", help="Start isolated actual service acceptance")
     parser.add_argument("--kind", choices=(*KINDS, "all"), default="all")
     parser.add_argument("--boundary", choices=BOUNDARIES)
+    parser.add_argument("--fail-fast", action="store_true",
+                        help="Stop after the first failed protocol/boundary case (default: record all cases)")
     parser.add_argument("--timeout", type=float, default=45)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--binary", type=Path,
+                        default=ROOT / "Engine" / "bin" / "cloudmount-service",
+                        help="Exact service executable to validate (fingerprinted for the full run)")
     parser.add_argument("--read-mounted", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--file-name", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -459,29 +464,38 @@ def main() -> None:
         mount = args.read_mounted.resolve()
         require(mount.is_relative_to(ROOT / ".test-work" / "offline-faults") and mount.is_mount(),
                 "read helper accepts only this harness's mounted test directory")
+        require(args.file_name is not None and args.file_name not in ("", ".", "..")
+                and Path(args.file_name).name == args.file_name,
+                "read helper requires one basename inside the mounted test directory")
         data = (mount / args.file_name).read_bytes()
         print(json.dumps({"names": [item.name for item in sorted(mount.glob("*"))],
                           "bytes": len(data), "sha256": digest(data)}))
         return
+    output = args.output.resolve()
+    work_root = (ROOT / ".test-work").resolve()
+    require(output.is_relative_to(work_root), "report output must stay under .test-work")
+    binary = args.binary.resolve()
+    require(binary.is_file() and binary.stat().st_mode & 0o111,
+            "service binary must exist and be executable")
+    binary_hash = digest(binary.read_bytes())
     report = {"state": "prepared", "passed": None,
               "timestamp": datetime.now(timezone.utc).isoformat(), "cases": [],
               "shutdown_deadline_seconds": 20,
-              "boundaries": list(BOUNDARIES), "protocols": list(KINDS)}
+              "boundaries": list(BOUNDARIES), "protocols": list(KINDS),
+              "service_path": str(binary), "service_sha256": binary_hash}
     if not args.run:
-        save_report(report, args.output)
+        save_report(report, output)
         print("Prepared; no fixtures/services started. Add --run after coordinating performance tests.")
         return
     require(platform.system() == "Darwin", "Darwin is required for actual mount acceptance")
     require(args.timeout > 0, "timeout must be positive")
     require(Path(UV).is_file(), "uv is required")
-    executable = ROOT / "Engine" / "bin" / "cloudmount-service"
-    report["service_sha256"] = digest(executable.read_bytes())
-    report["service_path"] = str(executable)
+    executable = binary
     session = ROOT / ".test-work" / "offline-faults" / uuid.uuid4().hex
     session.mkdir(parents=True, mode=0o700)
     report["session"] = str(session)
     report["state"] = "running"
-    save_report(report, args.output)
+    save_report(report, output)
     kinds = KINDS if args.kind == "all" else (args.kind,)
     boundaries = (args.boundary,) if args.boundary else BOUNDARIES
     for kind in kinds:
@@ -492,9 +506,15 @@ def main() -> None:
                     "service binary changed during acceptance; rerun with one fixed executable")
             print(f"{kind}: {boundary}", flush=True)
             case = run_case(kind, boundary, executable, session, args.timeout)
+            case["service_sha256_after"] = digest(executable.read_bytes())
+            if case["service_sha256_after"] != binary_hash:
+                case["passed"] = False
+                case["error"] = "service binary changed during this case; run used a nonconstant fingerprint"
             report["cases"].append(case)
-            save_report(report, args.output)
+            save_report(report, output)
             print(f"  {'PASS' if case['passed'] else 'FAIL'}: {case.get('error', case['work'])}", flush=True)
+            if args.fail_fast and not case["passed"]:
+                break
     report["passed"] = all(case["passed"] for case in report["cases"])
     report["upload_recovery_passed"] = all(case["upload_recovery_passed"] for case in report["cases"])
     slow = [{"boundary": case["boundary"], "work": case["work"],
@@ -515,7 +535,7 @@ def main() -> None:
     }] if slow else []
     report["state"] = "passed" if report["passed"] else "failed"
     report["completed_at"] = datetime.now(timezone.utc).isoformat()
-    save_report(report, args.output)
+    save_report(report, output)
     if not report["passed"]:
         raise SystemExit(1)
 

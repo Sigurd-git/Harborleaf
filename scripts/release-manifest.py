@@ -25,14 +25,13 @@ def source_inputs() -> dict:
     paths = [ROOT / "Package.swift", ROOT / "Engine/go.mod", ROOT / "Engine/go.sum",
              ROOT / "Vendor/rclone/manifest.json", ROOT / "scripts/make-icon.swift",
              Path(__file__).resolve(), ROOT / "pyproject.toml", ROOT / "uv.lock"]
-    for directory, suffix in (("Sources", "*.swift"), ("Engine/internal", "*.go"),
+    for directory, suffix in (("Sources", "*.swift"), ("Tests", "*.swift"),
+                              ("Tests/OfflineFaultTooling", "*.py"), ("Engine/internal", "*.go"),
                               ("Engine/cmd", "*.go"), ("entitlements", "*.entitlements")):
         paths.extend(sorted((ROOT / directory).rglob(suffix)))
     paths.extend(sorted((ROOT / "scripts").glob("*.sh")))
     paths.extend(sorted((ROOT / "scripts").glob("*.py")))
     paths.extend(path for path in sorted((ROOT / "integrations/sheru").glob("*"))
-                 if path.is_file())
-    paths.extend(path for path in sorted((ROOT / "integrations/marta").glob("*"))
                  if path.is_file())
     # Include the exact pinned dependency fork, including non-Go build inputs.
     paths.extend(path for path in sorted((ROOT / "Engine/third_party").rglob("*"))

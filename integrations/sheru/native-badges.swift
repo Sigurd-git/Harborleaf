@@ -25,6 +25,7 @@ final class NativeBadgeView: NSView {
     }
 
     private var symbolImage: NSImage?
+    private var lastLabel = ""
     func update(state: String, name: String) {
         let appearance = Self.appearance(state)
         if self.state != state || symbolImage == nil {
@@ -35,6 +36,8 @@ final class NativeBadgeView: NSView {
             needsDisplay = true
         }
         let label = "\(name)：\(appearance.label)"
+        guard label != lastLabel else { return }
+        lastLabel = label
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
         setAccessibilityLabel(label)
@@ -85,7 +88,7 @@ enum NativeBadges {
 
     static func refresh(mounts: [NativeMount], statuses: [UUID: [String: String]]) -> [UUID: Set<String>] {
         var interests: [UUID: Set<String>] = [:]
-        for window in NSApplication.shared.windows where window.isVisible && !window.isMiniaturized {
+        for window in NSApplication.shared.windows.prefix(32) where window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible) {
             guard let content = window.contentView else { continue }
             for outline in nativeDescendants(content, as: NSOutlineView.self) {
                 guard let controller = outline.delegate as? NSViewController,

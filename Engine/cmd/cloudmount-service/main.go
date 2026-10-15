@@ -186,6 +186,7 @@ func run() error {
 		}
 		write(w, 200, status)
 	}))
+	mux.HandleFunc("POST /v1/watch", guard(statusWatchHandler(s)))
 	mux.HandleFunc("GET /v1/trash", guard(func(w http.ResponseWriter, r *http.Request) {
 		items, err := s.ListTrash()
 		if err != nil {
@@ -195,7 +196,8 @@ func run() error {
 		write(w, 200, map[string]any{"items": items})
 	}))
 	mux.HandleFunc("POST /v1/action", guard(actionHandler(s, cancel, write)))
-	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second}
+	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second,
+		BaseContext: func(net.Listener) context.Context { return ctx }}
 	errorsC := make(chan error, 2)
 	go func() { errorsC <- nfsserver.Serve(nfsConnections, s, s, config.ReadOnly, config.ExportName) }()
 	go func() { errorsC <- server.Serve(controlListener) }()
