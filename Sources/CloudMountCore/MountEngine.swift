@@ -95,8 +95,8 @@ enum NFSExportName {
         if let saved = previous?.exportName { return saved }
         // Upgrade an old journal from its original mount name, not a later
         // profile rename. New connections use the current friendly name.
-        guard previous != nil else { return make(profile.name) }
-        let component = URL(fileURLWithPath: mountPath).lastPathComponent
+        guard previous != nil else { return profile.mountFolderName }
+        let component = URL(fileURLWithPath: mountPath, isDirectory: true).lastPathComponent
         let suffix = "-" + profile.id.uuidString.prefix(6)
         return make(component.hasSuffix(suffix) ? String(component.dropLast(suffix.count)) : component)
     }
@@ -169,6 +169,8 @@ public actor MountEngine {
     }
 
     public func connect(_ profile: ConnectionProfile, secret: ConnectionSecret) async throws {
+        try profile.validate()
+        try ProfileStore(paths: paths).validateMounts(try ProfileStore(paths: paths).load().filter { $0.id != profile.id } + [profile])
         guard disconnects[profile.id] == nil, busy.insert(profile.id).inserted else { throw CloudMountError.pending("该连接正在处理。") }
         defer { busy.remove(profile.id); startMonitor() }
         try await waitForObservation(profile.id)
@@ -212,14 +214,14 @@ public actor MountEngine {
             // Keep the old journal for an uninitialized-service fallback and keep
             // its mount path even when the display name was subsequently changed.
             guard legacySession.id == profile.id, LegacyMountEngine.compatibleBinary(legacySession.binaryPath, with: binaryURL),
-                  Self.validMountPath(legacySession.mountPath, paths: paths) else { throw CloudMountError.engine("旧会话身份或路径无效，拒绝迁移。") }
+                  paths.validSessionMountPath(legacySession.mountPath, id: profile.id) else { throw CloudMountError.engine("旧会话身份或路径无效，拒绝迁移。") }
             try protectedAtomicWrite(Data(contentsOf: paths.session(profile.id)), to: paths.legacySession(profile.id))
         }
         try await legacy.releaseForMigration(profile.id)
         legacyIDs = Set(await legacy.activeIDs())
         let fallbackRecord = try readLegacyBackup(profile.id)
         do {
-            try await connectOffline(profile, secret: secret)
+            try await connectOffline(profile, secret: secret, legacyMountPath: legacySession?.mountPath)
         } catch {
             let failure = error
             // Only a fully stopped, never-initialized service can yield ownership.
@@ -407,7 +409,7 @@ public actor MountEngine {
         catch { fail(runtime, error); throw error }
     }
 
-    private func connectOffline(_ profile: ConnectionProfile, secret: ConnectionSecret) async throws {
+    private func connectOffline(_ profile: ConnectionProfile, secret: ConnectionSecret, legacyMountPath: String? = nil) async throws {
         try profile.validate()
         guard let binary = offlineBinaryURL else { throw CloudMountError.unavailable("缺少离线服务程序。") }
         if let current = offline[profile.id], current.record.owned { throw CloudMountError.pending("该连接已有活跃的离线服务。") }
@@ -422,8 +424,12 @@ public actor MountEngine {
         let backup = try readLegacyBackup(profile.id)
         let identityInputs = try await Self.offlineIdentityInputs(profile)
         let identity = identityInputs.fingerprint
-        let mountPath = previous?.mountPath ?? backup?.mountPath ?? paths.mount(profile).path
-        guard Self.validMountPath(mountPath, paths: paths), previous != nil || !LegacyMountEngine.anyMount(mountPath) else {
+        // A backup retains migration/fallback data, but after a normal eject it
+        // must not override the user's next mount location.
+        let mountPath = previous?.mountPath ?? legacyMountPath ?? paths.mount(profile).path
+        try MountPathSafety.validateSyntax(mountPath)
+        guard (previous == nil && legacyMountPath == nil || paths.validSessionMountPath(mountPath, id: profile.id)),
+              previous != nil || !LegacyMountEngine.anyMount(mountPath) else {
             throw CloudMountError.pending("挂载位置已被使用，拒绝启动离线服务。")
         }
         let nfsPort = try previous?.nfsPort ?? LegacyMountEngine.port()
@@ -440,7 +446,7 @@ public actor MountEngine {
             try paths.prepare()
             try FileManager.default.createDirectory(at: paths.offline(profile.id), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             if !LegacyMountEngine.anyMount(mountPath) {
-                try FileManager.default.createDirectory(atPath: mountPath, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                try paths.prepareMountDirectory(mountPath, id: profile.id)
             }
             // Journal before spawn, then write the owned child's PID/birth immediately.
             try save(runtime)
@@ -504,6 +510,7 @@ public actor MountEngine {
             guard let status else { throw CloudMountError.engine("离线服务未完成初始目录基线；迁移尚未完成，原缓存已保留。") }
             // Initialized stores remain mountable without a network preflight.
             if !LegacyMountEngine.mounted(mountPath, exportName: record.exportName) {
+                try paths.prepareMountDirectory(mountPath, id: profile.id)
                 let result = try await ProcessRunner.run(executable: URL(fileURLWithPath: "/sbin/mount"), arguments: [
                     "-t", "nfs", "-o", "port=\(record.nfsPort),mountport=\(record.nfsPort),tcp,nolocks,noatime,nobrowse,vers=3", NFSExportName.source(record.exportName), mountPath])
                 guard result.status == 0, LegacyMountEngine.mounted(mountPath, exportName: record.exportName) else { throw CloudMountError.engine("离线 NFS 挂载失败：\(result.error) \(result.output)") }
@@ -621,15 +628,17 @@ public actor MountEngine {
         let url = paths.legacySession(id)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         let record = try JSONDecoder().decode(EngineSession.self, from: Data(contentsOf: url))
+        try MountPathSafety.validateSyntax(record.mountPath)
+        try MountPathSafety.validateLocation(URL(fileURLWithPath: record.mountPath, isDirectory: true), paths: paths)
         guard record.id == id, record.engineVersion == nil || record.engineVersion == 1,
-              Self.validMountPath(record.mountPath, paths: paths), LegacyMountEngine.compatibleBinary(record.binaryPath, with: binaryURL) else {
+              LegacyMountEngine.compatibleBinary(record.binaryPath, with: binaryURL) else {
             throw CloudMountError.engine("旧迁移备份校验失败，已保留原文件。")
         }
         return record
     }
     private func validate(_ record: OfflineEngineSession, id: UUID) throws {
         guard let binary = offlineBinaryURL, record.engineVersion == 2, record.id == id,
-              record.binaryPath == binary.resolvingSymlinksInPath().path, Self.validMountPath(record.mountPath, paths: paths),
+              record.binaryPath == binary.resolvingSymlinksInPath().path, paths.validSessionMountPath(record.mountPath, id: id),
               record.storePath == paths.offline(id).path, record.nfsPort > 0, record.controlPort > 0,
               record.nfsPort != record.controlPort, record.identity.count == 64,
               record.exportName.map(NFSExportName.isValid) ?? true else {
@@ -640,14 +649,10 @@ public actor MountEngine {
     }
     private func validateLegacy(_ record: EngineSession, id: UUID) throws {
         guard record.id == id, record.engineVersion == nil || record.engineVersion == 1,
-              Self.validMountPath(record.mountPath, paths: paths), LegacyMountEngine.compatibleBinary(record.binaryPath, with: binaryURL),
+              paths.validSessionMountPath(record.mountPath, id: id), LegacyMountEngine.compatibleBinary(record.binaryPath, with: binaryURL),
               record.nfsPort > 0, record.rcPort > 0, record.nfsPort != record.rcPort, record.rcToken.count >= 32 else {
             throw CloudMountError.engine("旧会话路径或身份校验失败，拒绝接管。")
         }
-    }
-    private static func validMountPath(_ path: String, paths: AppPaths) -> Bool {
-        path.hasPrefix("/") && URL(fileURLWithPath: path, isDirectory: true).deletingLastPathComponent().path == paths.mounts.path &&
-        !path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." })
     }
     private static func privateLog(_ url: URL) throws -> FileHandle {
         let descriptor = open(url.path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))

@@ -4,6 +4,21 @@ import XCTest
 @testable import CloudMountCore
 
 final class MountEngineLifecycleTests: XCTestCase {
+    func testCustomMountJournalRecoversAndDisconnectsWithoutMovingStore() async throws {
+        let fixture = try await LifecycleFixture.make(customMount: true)
+        defer { fixture.close() }
+        let engine = fixture.engine()
+        await engine.recover([fixture.profile])
+        let recovered = await engine.snapshot(fixture.profile.id)
+        XCTAssertEqual(recovered.mountPath, fixture.profile.localMountPath)
+        XCTAssertTrue(fixture.record.owned)
+        try await engine.disconnect(fixture.profile.id)
+        XCTAssertFalse(fixture.record.owned)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.paths.session(fixture.profile.id).path))
+        XCTAssertEqual(try Data(contentsOf: fixture.preservedStore), fixture.storeBytes)
+        XCTAssertEqual(fixture.server.actions, ["flush", "shutdown"])
+    }
+
     func testDisconnectWaitsForHTTPObservationAndCoalescesCallers() async throws {
         let fixture = try await LifecycleFixture.make()
         defer { fixture.close() }
@@ -175,19 +190,26 @@ private final class LifecycleFixture {
     let child: Process
     let record: OfflineEngineSession
     let server: LifecycleHTTPServer
+    let cleanupRoot: URL
     let storeBytes = Data("offline data must survive teardown".utf8)
     var preservedStore: URL { paths.offline(profile.id).appendingPathComponent("preserved") }
 
     private init(profile: ConnectionProfile, paths: AppPaths, child: Process,
-                 record: OfflineEngineSession, server: LifecycleHTTPServer) {
+                 record: OfflineEngineSession, server: LifecycleHTTPServer, cleanupRoot: URL) {
         self.profile = profile; self.paths = paths; self.child = child
-        self.record = record; self.server = server
+        self.record = record; self.server = server; self.cleanupRoot = cleanupRoot
     }
 
-    static func make() async throws -> LifecycleFixture {
-        let profile = ConnectionProfile(name: "Lifecycle fixture", endpoint: "https://example.invalid")
+    static func make(customMount: Bool = false) async throws -> LifecycleFixture {
+        var profile = ConnectionProfile(name: "Lifecycle fixture", endpoint: "https://example.invalid")
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("CloudMountLifecycle-" + UUID().uuidString)
-        let paths = AppPaths(root: root, mounts: root.appendingPathComponent("mounts"))
+        let paths = AppPaths(root: customMount ? root.appendingPathComponent("support") : root, mounts: root.appendingPathComponent("mounts"))
+        if customMount {
+            profile.mountName = "Custom volume"
+            profile.localMountPath = root.appendingPathComponent("custom-local").path
+            try ProfileStore(paths: paths).save([profile])
+            profile.localMountPath = paths.mount(profile).path
+        }
         let child = Process()
         child.executableURL = URL(fileURLWithPath: "/bin/sleep")
         child.arguments = ["60"]
@@ -204,7 +226,7 @@ private final class LifecycleFixture {
                 readOnly: false, initialized: true, phase: .mounted)
             XCTAssertTrue(record.owned, "fixture must pass real PID, executable and process birth ownership checks")
             try protectedAtomicWrite(JSONEncoder().encode(record), to: paths.session(profile.id))
-            let fixture = LifecycleFixture(profile: profile, paths: paths, child: child, record: record, server: server)
+            let fixture = LifecycleFixture(profile: profile, paths: paths, child: child, record: record, server: server, cleanupRoot: root)
             try protectedAtomicWrite(fixture.storeBytes, to: fixture.preservedStore)
             return fixture
         } catch {
@@ -221,7 +243,7 @@ private final class LifecycleFixture {
     func close() {
         server.stop()
         if child.isRunning { child.terminate(); child.waitUntilExit() }
-        try? FileManager.default.removeItem(at: paths.root)
+        try? FileManager.default.removeItem(at: cleanupRoot)
     }
 }
 

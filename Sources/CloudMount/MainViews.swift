@@ -247,6 +247,10 @@ private struct ConnectionDetail: View {
         return snapshot
     }
     private var isLive: Bool { model.hasConnection(profile.id) }
+    private var localMountDirectory: String {
+        if isLive, let path = snapshot?.mountPath, !path.isEmpty { return path }
+        return model.paths.mount(profile).path
+    }
     private var offlineQueueUnverified: Bool {
         guard FileManager.default.fileExists(atPath: model.paths.offline(profile.id).appendingPathComponent("state.sqlite").path) else { return false }
         // An authenticated v2 status still reports its queue when remote I/O fails.
@@ -371,7 +375,8 @@ private struct ConnectionDetail: View {
                 detailRow("性能模式", "\(profile.performance.title) · \((snapshot?.engineVersion ?? profile.engineVersion ?? 1) >= 2 ? profile.performance.offlineTransferDescription : "\(profile.performance.transfers) 路传输") · \(profile.performance.readStreams) 路读取")
                 detailRow("缓存设置", "\(profile.cacheGiB) GiB 目标 · 最低空闲 2 GiB · 目录缓存 \(profile.directoryCacheSeconds) 秒")
                 detailRow("缓存位置", (snapshot?.engineVersion ?? 1) >= 2 ? model.paths.offline(profile.id).path : model.paths.cache(profile.id).path)
-                if let path = snapshot?.mountPath, !path.isEmpty { detailRow("挂载位置", path) }
+                detailRow("挂载名称", profile.mountFolderName)
+                detailRow("本地挂载目录", localMountDirectory)
                 if profile.kind == .sftp && !profile.usesOpenSSH {
                     detailRow("SSH 模式", "内置 SSH")
                     detailRow("主机信任", !profile.hostKeys.isEmpty ? "已固定主机密钥" : (profile.knownHostsPath.isEmpty ? "未设置" : profile.knownHostsPath))

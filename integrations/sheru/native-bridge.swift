@@ -18,6 +18,7 @@ struct NativeSelection: Equatable {
     let mount: NativeMount
     let paths: [String]
     var generation = ""
+    var directoriesOnly = false
 
     static func relativePath(_ path: String) -> String? {
         guard !path.hasPrefix("/"), !path.utf8.contains(0), path.utf8.count <= 4096 else { return nil }
@@ -130,15 +131,15 @@ enum NativeCLI {
         let input = try JSONSerialization.data(withJSONObject: request)
         guard input.count <= 65_536 else { throw NativeCLIError.rejected("选择项目过多，请分批操作。") }
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: launchPath)
+        process.executableURL = URL(fileURLWithPath: launchPath, isDirectory: false)
         process.arguments = []
         // Regular, unlinked files avoid inherited-pipe EOF hangs and keep the
         // deadline independent of a child's pipe behaviour.
-        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: temporary) }
         func privateHandle(_ name: String) throws -> FileHandle {
-            let path = temporary.appendingPathComponent(name).path
+            let path = temporary.appendingPathComponent(name, isDirectory: false).path
             let descriptor = Darwin.open(path, O_CREAT | O_EXCL | O_RDWR | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
             guard descriptor >= 0 else { throw NativeCLIError.rejected("无法建立本机命令通道。") }
             guard unlink(path) == 0 else { close(descriptor); throw NativeCLIError.uncertain }
@@ -184,10 +185,7 @@ enum NativeCLI {
     static func mounts() throws -> [NativeMount] {
         let data = try JSONSerialization.data(withJSONObject: call(["request": "list"]))
         let mounts = try JSONDecoder().decode([NativeMount].self, from: data)
-        let parent = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("CloudMount").path
-        guard mounts.allSatisfy({ URL(fileURLWithPath: $0.root).deletingLastPathComponent().path == parent &&
-                  URL(fileURLWithPath: $0.root).standardizedFileURL.path == $0.root }),
-              Set(mounts.map(\.mountID)).count == mounts.count else { throw NativeCLIError.uncertain }
+        guard nativeValidMounts(mounts) else { throw NativeCLIError.uncertain }
         return mounts
     }
 }
@@ -270,9 +268,16 @@ private final class CloudMountNativeBridge: NSObject, NSMenuItemValidation {
     private lazy var watch = NativeWatch { [weak self] event in self?.watchEvent(event) }
     private var tick = 0
     private var busy = false
+    private var deleteKeys: Any?
 
     func start() {
         watch.start()
+        deleteKeys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, NativeDeleteShortcut.matches(keyCode: event.keyCode, modifiers: event.modifierFlags, isRepeat: event.isARepeat),
+                  let controller = NativeDeleteShortcut.controller(in: event.window ?? NSApp.keyWindow),
+                  self.deleteSelection(controller) else { return event }
+            return nil
+        }
         let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
             guard let self else { return }
             let visible = NSApplication.shared.windows.contains {
@@ -320,9 +325,7 @@ private final class CloudMountNativeBridge: NSObject, NSMenuItemValidation {
             guard let data = try? JSONSerialization.data(withJSONObject: array),
                   let next = try? JSONDecoder().decode([NativeMount].self, from: data),
                   Set(next.map(\.mountID)).count == next.count else { return }
-            let parent = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("CloudMount").path
-            guard next.allSatisfy({ URL(fileURLWithPath: $0.root).deletingLastPathComponent().path == parent &&
-                URL(fileURLWithPath: $0.root).standardizedFileURL.path == $0.root && $0.state == "mounted" }) else { return }
+            guard nativeValidMounts(next) else { return }
             let nextGenerations = Dictionary(uniqueKeysWithValues: array.compactMap { row -> (UUID, String)? in
                 guard let id = row["mountID"] as? String, let uuid = UUID(uuidString: id),
                       let generation = row["generation"] as? String, generation.utf8.count <= 80 else { return nil }
@@ -332,6 +335,7 @@ private final class CloudMountNativeBridge: NSObject, NSMenuItemValidation {
                 statuses.removeValue(forKey: id); badgeSamples.removeValue(forKey: id)
             }
             mounts = next; generations = nextGenerations; sampled = now
+            NativeFavorites.reconcile(next)
         } else if let raw = event["mountID"] as? String, let id = UUID(uuidString: raw),
                   let paths = event["paths"] as? [String], paths.count <= 256 {
             if kind == "unavailable" {
@@ -385,6 +389,7 @@ private final class CloudMountNativeBridge: NSObject, NSMenuItemValidation {
         }
         guard var selected = NativeSelection.make(targets), let generation = nativeMountGeneration(selected.mount.root) else { return nil }
         selected.generation = generation
+        selected.directoriesOnly = NativeFavorites.accepts(nodes)
         return selected
     }
 
@@ -394,8 +399,19 @@ private final class CloudMountNativeBridge: NSObject, NSMenuItemValidation {
         }
         // The original delegate already reconciled the right-click selection.
         guard let selected = selection(controller) else { return }
-        for item in menu.items where ["moveToTrash:", "deletePermanently:"].contains(item.action.map(NSStringFromSelector) ?? "") {
+        for item in menu.items where ["moveToTrash:", "deletePermanently:", "addToFavorites:", "removeFromFavorites:"].contains(item.action.map(NSStringFromSelector) ?? "") {
             menu.removeItem(item)
+        }
+        let isFavorite = NativeFavorites.contains(selected)
+        if isFavorite || selected.directoriesOnly {
+            let favoriteAction = isFavorite ? "favoriteRemove" : "favoriteAdd"
+            let favorite = NSMenuItem(title: isFavorite ? "从个人收藏移除" : "添加到个人收藏",
+                                      action: #selector(invoke(_:)), keyEquivalent: "")
+            favorite.identifier = NSUserInterfaceItemIdentifier("cloudmount.native.favorite")
+            favorite.target = self
+            favorite.representedObject = NativeMenuContext(controller: controller, selection: selected, action: favoriteAction)
+            favorite.isEnabled = !busy
+            menu.insertItem(favorite, at: min(2, menu.items.count))
         }
         let separator = NSMenuItem.separator()
         separator.identifier = NSUserInterfaceItemIdentifier("cloudmount.native.separator")
@@ -424,6 +440,10 @@ private final class CloudMountNativeBridge: NSObject, NSMenuItemValidation {
             showError("选择或连接已变化，请重新右键选择项目。")
             return
         }
+        if context.action == "favoriteAdd" || context.action == "favoriteRemove" {
+            NativeFavorites.change(context.selection, remove: context.action == "favoriteRemove")
+            return
+        }
         if context.action == "delete" {
             guard !context.selection.mount.readOnly, !context.selection.paths.contains("") else { return }
             let alert = NSAlert()
@@ -432,7 +452,7 @@ private final class CloudMountNativeBridge: NSObject, NSMenuItemValidation {
             alert.informativeText = "文件和文件夹将从远端永久删除，不放入废纸篓，无法撤销。离线时先记录删除，联网后同步；远端变化仍会触发冲突检查。"
             let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 440, height: 130))
             text.isEditable = false
-            text.string = "连接：\(URL(fileURLWithPath: context.selection.mount.root).lastPathComponent)\n" + context.selection.deletionPaths.joined(separator: "\n")
+            text.string = "连接：\(URL(fileURLWithPath: context.selection.mount.root, isDirectory: true).lastPathComponent)\n" + context.selection.deletionPaths.joined(separator: "\n")
             let scroll = NSScrollView(frame: text.frame)
             scroll.hasVerticalScroller = true; scroll.documentView = text
             alert.accessoryView = scroll
@@ -482,11 +502,49 @@ private final class CloudMountNativeBridge: NSObject, NSMenuItemValidation {
                     let unknown = unknownDeletion.map { "\n另有 1 项删除结果未确认，操作编号：\($0)。请先核实，不要重复删除。" } ?? ""
                     self.showError("已确认接受 \(completed) 项；剩余项目已停止。\n" + failure + unknown)
                 }
-                // Sheru's existing callback reloads its provider listing; no
-                // filesystem guessing or synthetic UI events are needed.
-                if let callback = nativeField(controller, "onRefresh") as? (() -> Void) { callback() }
+                // Pin/unpin/evict only change sync status: the watch repaints
+                // badges without rebuilding the tree. Namespace changes need
+                // a listing refresh, with expansion restored by stable paths.
+                if context.action == "delete", completed > 0,
+                   let callback = nativeField(controller, "onRefresh") as? (() -> Void) {
+                    let outlineRefresh = NativeOutlineRefresh(controller: controller, selection: context.selection, mounts: self.mounts)
+                    callback()
+                    outlineRefresh?.begin()
+                }
             }
         }
+    }
+
+    /// Return false only for unrelated files so Sheru keeps its native local
+    /// Trash behavior. All recognized CloudMount paths keep permanent deletion.
+    func deleteSelection(_ controller: NSViewController) -> Bool {
+        guard let selected = selection(controller, openingMenu: false) else { return false }
+        // Sheru's menu key equivalent can reach its browser action while a
+        // field editor owns the key. Keep Command-Backspace in text editing.
+        if let editor = NativeDeleteShortcut.textEditor(in: controller),
+           let event = NSApp.currentEvent, event.type == .keyDown,
+           NativeDeleteShortcut.matches(keyCode: event.keyCode, modifiers: event.modifierFlags, isRepeat: false) {
+            editor.deleteToBeginningOfLine(nil)
+            return true
+        }
+        guard !NativeDeleteShortcut.isEditing(in: controller),
+              NativeDeleteShortcut.controller(in: controller.view.window) != nil else { return true }
+        guard !busy else { return true }
+        guard !selected.mount.readOnly, !selected.paths.contains("") else {
+            showError("只读连接或连接根目录不能删除。")
+            return true
+        }
+        let item = NSMenuItem()
+        item.representedObject = NativeMenuContext(controller: controller, selection: selected, action: "delete")
+        invoke(item)
+        return true
+    }
+
+    func favoriteSelection(_ controller: NSViewController, remove: Bool) -> Bool {
+        guard let selected = selection(controller, openingMenu: false) else { return false }
+        guard remove || selected.directoriesOnly else { return true }
+        NativeFavorites.change(selected, remove: remove)
+        return true
     }
 
     private func showError(_ message: String) {
@@ -504,7 +562,7 @@ public func cloudMountSheruInstall() {
     let info = Bundle.main.infoDictionary ?? [:]
     guard Bundle.main.bundleIdentifier == "tech.typesafe.sheru",
           info["CFBundleShortVersionString"] as? String == "0.1.17",
-          info["CloudMountNativeBridgeVersion"] as? String == "0.2.6",
+          info["CloudMountNativeBridgeVersion"] as? String == "0.2.7",
           info["CloudMountOriginalExecutableSHA256"] as? String == "59f8cba6239f1aa59dac3892d922516d30ceefdfa6e7df7d06a79f61cf6666db",
           let cls = NSClassFromString("Sheru.FileBrowserViewController"),
           objc_getAssociatedObject(cls, &installedKey) == nil,
@@ -520,6 +578,23 @@ public func cloudMountSheruInstall() {
         }
     }
     method_setImplementation(method, imp_implementationWithBlock(hook))
+    for name in ["moveToTrash:", "deletePermanently:", "addToFavorites:", "removeFromFavorites:"] {
+        let selector = NSSelectorFromString(name)
+        guard let action = class_getInstanceMethod(cls, selector), method_getNumberOfArguments(action) == 3,
+              let encoding = method_getTypeEncoding(action), String(cString: encoding).hasPrefix("v") else { continue }
+        typealias Action = @convention(c) (AnyObject, Selector, AnyObject?) -> Void
+        let originalAction = unsafeBitCast(method_getImplementation(action), to: Action.self)
+        let block: @convention(block) (AnyObject, AnyObject?) -> Void = { object, sender in
+            if let controller = object as? NSViewController {
+                let handled = name == "addToFavorites:" || name == "removeFromFavorites:"
+                    ? CloudMountNativeBridge.shared.favoriteSelection(controller, remove: name == "removeFromFavorites:")
+                    : CloudMountNativeBridge.shared.deleteSelection(controller)
+                if handled { return }
+            }
+            originalAction(object, selector, sender)
+        }
+        method_setImplementation(action, imp_implementationWithBlock(block))
+    }
     objc_setAssociatedObject(cls, &installedKey, true, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     CloudMountNativeBridge.shared.start()
     NativeLoadedMarker.publish()

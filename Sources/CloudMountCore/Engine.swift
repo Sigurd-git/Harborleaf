@@ -78,6 +78,7 @@ public actor LegacyMountEngine {
 
     public func connect(_ profile: ConnectionProfile, secret: ConnectionSecret) async throws {
         try profile.validate()
+        try ProfileStore(paths: paths).validateMounts(try ProfileStore(paths: paths).load().filter { $0.id != profile.id } + [profile])
         guard disconnects[profile.id] == nil, busy.insert(profile.id).inserted else { throw CloudMountError.pending("该连接正在处理，请稍后重试。") }
         defer { busy.remove(profile.id); startMonitor() }
         if let existing = sessions[profile.id], Self.owned(existing.record) {
@@ -106,13 +107,14 @@ public actor LegacyMountEngine {
                 resumedMount = previous
             } else { try await unmount(previous) }
         }
-        guard resumedMount != nil || !Self.anyMount(paths.mount(profile).path) else {
+        let mountPath = previous?.mountPath ?? paths.mount(profile).path
+        guard resumedMount != nil || !Self.anyMount(mountPath) else {
             throw CloudMountError.pending("挂载位置已被其他卷使用，请更改连接名称后重试。")
         }
         let token = try Self.token()
         let nfsPort = try resumedMount?.nfsPort ?? Self.port()
         var record = EngineSession(id: profile.id, nfsPort: nfsPort, rcPort: try Self.port(), rcToken: token, rcUser: try Self.token(),
-                                   mountPath: resumedMount?.mountPath ?? paths.mount(profile).path, binaryPath: binaryURL.resolvingSymlinksInPath().path,
+                                   mountPath: mountPath, binaryPath: binaryURL.resolvingSymlinksInPath().path,
                                    fingerprint: fingerprint, remote: profile.remote, readOnly: profile.readOnly)
         record.everMounted = resumedMount != nil
         while record.rcPort == record.nfsPort { record.rcPort = try Self.port() }
@@ -122,7 +124,7 @@ public actor LegacyMountEngine {
                 try self.paths.prepare()
                 try FileManager.default.createDirectory(at: self.paths.cache(profile.id), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
                 if resumedMount == nil {
-                    try FileManager.default.createDirectory(atPath: record.mountPath, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                    try self.paths.prepareMountDirectory(record.mountPath, id: profile.id)
                 }
             }.value
             try save(runtime)
@@ -185,6 +187,7 @@ public actor LegacyMountEngine {
             }
             guard readinessError.isEmpty else { throw CloudMountError.engine("服务启动超时：\(readinessError)；服务和缓存已保留。") }
             if resumedMount == nil || !Self.mounted(record) {
+                try paths.prepareMountDirectory(record.mountPath, id: profile.id)
                 let mount = try await ProcessRunner.run(executable: URL(fileURLWithPath: "/sbin/mount"), arguments: [
                     "-t", "nfs", "-o", "port=\(record.nfsPort),mountport=\(record.nfsPort),tcp,nolocks,noatime,nobrowse,vers=3", "127.0.0.1:/", record.mountPath
                 ])
@@ -457,8 +460,7 @@ public actor LegacyMountEngine {
         return "rclone 服务已退出或 PID 身份改变；缓存及日志已保留。"
     }
     private func validate(_ record: EngineSession) throws {
-        guard URL(fileURLWithPath: record.mountPath, isDirectory: true).deletingLastPathComponent().path == paths.mounts.path,
-              !record.mountPath.split(separator: "/").contains(where: { $0 == ".." || $0 == "." }),
+        guard paths.validSessionMountPath(record.mountPath, id: record.id),
               Self.compatibleBinary(record.binaryPath, with: binaryURL),
               record.engineVersion == nil || record.engineVersion == 1,
               record.nfsPort > 0, record.rcPort > 0, record.nfsPort != record.rcPort, record.rcToken.count >= 32 else { throw CloudMountError.engine("会话路径或端口校验失败，拒绝接管。") }
@@ -483,6 +485,7 @@ public actor LegacyMountEngine {
     static func fingerprint(_ profile: ConnectionProfile) throws -> String {
         var identity = profile; identity.name = ""; identity.autoConnect = false; identity.performance = .balanced; identity.cacheGiB = 20; identity.directoryCacheSeconds = 30
         identity.engineVersion = nil
+        identity.mountName = nil; identity.localMountPath = nil
         let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
         return SHA256.hash(data: try encoder.encode(identity)).map { String(format: "%02x", $0) }.joined()
     }
@@ -538,7 +541,23 @@ public actor LegacyMountEngine {
     }
     static func mounted(_ record: EngineSession) -> Bool { mounted(record.mountPath) }
     static func mounted(_ path: String, exportName: String? = nil) -> Bool {
-        mountEntries().contains { $0.0 == path && NFSExportName.matches(source: $0.1, filesystem: $0.2, exportName: exportName) }
+        // Authorization stays exact; the broader safety comparison below
+        // must never authorize adoption of a different kernel mount.
+        mountEntries().contains { matchesMountedPath(path, kernelPath: $0.0, source: $0.1, filesystem: $0.2, exportName: exportName) }
     }
-    static func anyMount(_ path: String) -> Bool { mountEntries().contains { $0.0 == path } }
+    static func matchesMountedPath(_ path: String, kernelPath: String, source: String, filesystem: String, exportName: String?) -> Bool {
+        path == kernelPath && NFSExportName.matches(source: source, filesystem: filesystem, exportName: exportName)
+    }
+    static func mountLocations() -> [(path: String, filesystem: String)] {
+        mountEntries().map { (path: $0.0, filesystem: $0.2) }
+    }
+    static func anyMount(_ path: String) -> Bool { mountEntries().contains { MountPathSafety.samePath($0.0, path) } }
+    static func hasNFSMountAncestor(_ path: String) -> Bool {
+        return mountEntries().contains {
+            $0.2 == "nfs" && !MountPathSafety.samePath(path, $0.0) && MountPathSafety.isSameOrDescendant(path, of: $0.0)
+        }
+    }
+    static func hasMountConflict(_ path: String) -> Bool {
+        mountEntries().contains { MountPathSafety.isSameOrDescendant($0.0, of: path) }
+    }
 }

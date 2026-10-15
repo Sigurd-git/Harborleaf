@@ -1,0 +1,137 @@
+{
+  "schema_version": 1,
+  "version": "0.2.7",
+  "build": {
+    "source_sha256": "8f5eac0ad8c9e745a0f8e3fb4272c4a4c2c66a96f957fe636d82ab3ca99f0de7",
+    "executables": {
+      "MacOS/CloudMount": {
+        "sha256": "a85233323d8faa8b7c393ca1e8396be8ed230fa2aeb1cd2766ce311092b17093",
+        "bytes": 4747808,
+        "architecture": "arm64"
+      },
+      "MacOS/cloudmountctl": {
+        "sha256": "7c3fa62570f396cdb3ca4754dca0d8bcfc1fa7b2eaabcb17b25a26eb7055f7d9",
+        "bytes": 2288912,
+        "architecture": "arm64"
+      },
+      "Resources/cloudmount-service": {
+        "sha256": "229857227a6d1f0bb7abad9c7700ef6c0b14d46592f97c8867e3a898840d9fd5",
+        "bytes": 22792256,
+        "architecture": "arm64"
+      },
+      "Resources/rclone": {
+        "sha256": "2ac3e5b556dbca3f6a81f7c489e3a264391beff1bf507b5cd4b2b58db18fff78",
+        "bytes": 88250160,
+        "architecture": "arm64"
+      },
+      "PlugIns/CloudMountFinder.appex/Contents/MacOS/CloudMountFinder": {
+        "sha256": "79850a8a49f91d47e1a60e94721471b24e4ba6840c9d29561a5bd49c13978be3",
+        "bytes": 222752,
+        "architecture": "arm64"
+      }
+    },
+    "installed_executables_match_manifest": true,
+    "installed_apps_deep_strict_signature_verified": true,
+    "signature": "local ad hoc; not notarized"
+  },
+  "validated_utc": "2026-10-15T16:38:39.582744+00:00",
+  "platform": {
+    "architecture": "arm64",
+    "macos": "27.0.1"
+  },
+  "scope": [
+    "Sheru native folder favorites",
+    "Cmd+Backspace permanent deletion",
+    "expanded directories retained after deletion",
+    "custom mount name and full local directory"
+  ],
+  "tests": {
+    "swift": {
+      "executed": 118,
+      "failures": 0,
+      "skipped": 0,
+      "real_loopback_webdav_nfs": true,
+      "service_binary": "exact installed 0.2.7 executable"
+    },
+    "native_menu_policy": 45,
+    "native_watch": 9,
+    "native_actions": 54,
+    "connector_runner_groups": 4
+  },
+  "actual_ui": {
+    "sheru_mode": "native",
+    "cloudmount_sidebar_entries": 1,
+    "folder_favorite_survives_restart_and_opens_mounted_folder": true,
+    "native_remove_from_sidebar_does_not_resurrect": true,
+    "rename_cmd_backspace_edits_text_without_deletion": true,
+    "terminal_cmd_backspace_does_not_delete_files": true,
+    "approved_fixture_deletion": {
+      "explicit_delete_approval_received": true,
+      "deleted_fixture_absent": true,
+      "retained_child": true,
+      "retained_sibling": true,
+      "trash_absent": true,
+      "queue_empty": true,
+      "parent_expanded_UI": true,
+      "grandparent_expanded_UI": true,
+      "unrelated_directory_collapsed_UI": true
+    },
+    "custom_mount": {
+      "created_in_installed_app": true,
+      "root_outside_default_parent": true,
+      "chinese_and_spaces": true,
+      "mount_name_independent_of_basename": true,
+      "finder_name_badges_and_five_context_actions": true,
+      "sheru_favorite_at_custom_root": true,
+      "same_uuid_after_location_change": true,
+      "new_default_name_has_no_uuid_suffix": true,
+      "favorite_remapped_without_duplicate": true,
+      "pinned_store_reused": true,
+      "read_matches_after_server_stopped": true,
+      "final_delete_confirmation_cancelled_file_retained": true
+    },
+    "installed_production_badges_observed": true
+  },
+  "preservation": {
+    "production_configuration_exact_original_bytes": true,
+    "uuid_and_mount_path_unchanged": true,
+    "offline_store_retained": true,
+    "only_original_connection_remains": true,
+    "online": true,
+    "initialized": true,
+    "queued": 0,
+    "uploading": 0,
+    "errors": 0,
+    "conflicts": 0,
+    "ready_entries": 986,
+    "external_ssh_master_and_tunnel_pid_and_birth_unchanged": true,
+    "production_file_mutations_performed": false,
+    "own_test_credential_removed": true,
+    "own_fixture_stores_archived_locally": true
+  },
+  "sheru_bridge": {
+    "version": "0.2.7",
+    "official_app_version": "0.1.17",
+    "original_executable_sha256": "59f8cba6239f1aa59dac3892d922516d30ceefdfa6e7df7d06a79f61cf6666db",
+    "patched_executable_sha256": "beb01790b89721d755f958b262d93465351855ba399c6034c8a504fd1774129d",
+    "installed_bridge_sha256": "a88c075f3f47792766467dd58b59652a3657ddfa100f4b48b9251473b2c4043d",
+    "original_entitlements_unchanged": true,
+    "official_nested_runner_unchanged": true,
+    "hardened_runtime_retained": true,
+    "modified_sheru_app_distributed": false
+  },
+  "limits": [
+    "Native Favorites supports folders, not individual files.",
+    "Official Sheru updates can replace this exact-build local bridge.",
+    "Go source is unchanged from 0.2.6; no new protocol throughput claims.",
+    "Dead NFS inspection-plan and mount comparison tests passed; no production server was intentionally disconnected."
+  ],
+  "installation": {
+    "cloudmount_installed": true,
+    "sheru_bridge_installed": true,
+    "connector_installed": true,
+    "finder_extension_registered_and_ui_observed": true,
+    "normal_unmount_and_quit_before_atomic_replacement": true,
+    "previous_apps_and_official_sheru_backup_retained": true
+  }
+}

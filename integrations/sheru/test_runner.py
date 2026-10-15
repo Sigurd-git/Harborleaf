@@ -204,6 +204,37 @@ def main():
             assert list_root["ok"] is True and root[0]["path"] == f"{MOUNT_ID}/", list_root
             assert "已挂载" in root[0]["name"], root
 
+            custom_root = str(Path(home) / "arbitrary" / "Custom Mount")
+            custom_record = mount_record(custom_root)
+            custom_listing, custom_requests = runner.call("fs.list", {"path": "", "showHidden": False}, [custom_record])
+            assert custom_listing.get("ok") is True, custom_listing
+            assert custom_listing["result"]["entries"][0]["path"] == f"{MOUNT_ID}/", custom_listing
+            assert custom_requests == [{"request": "list"}], custom_requests
+
+            malformed_roots = [
+                "relative/mount",
+                "/",
+                custom_root + "/../escape",
+                custom_root + "/line\nbreak",
+                custom_root + "/carriage\rreturn",
+                custom_root + "/nul\x00byte",
+            ]
+            for malformed_root in malformed_roots:
+                invalid_record = mount_record(malformed_root)
+                invalid_listing, invalid_requests = runner.call(
+                    "fs.list", {"path": "", "showHidden": False}, [invalid_record]
+                )
+                assert invalid_listing.get("ok") is False and "invalid mounted root" in str(invalid_listing.get("error")), (malformed_root, invalid_listing)
+                assert invalid_requests == [{"request": "list"}], (malformed_root, invalid_requests)
+
+            nested_id = "40f4ca3c-9ec0-4fd1-9eb6-7c3c7cd40107"
+            nested_records = [custom_record, mount_record(custom_root + "/child") | {"mountID": nested_id}]
+            nested_listing, nested_requests = runner.call(
+                "fs.list", {"path": "", "showHidden": False}, nested_records
+            )
+            assert nested_listing.get("ok") is False and "ambiguous mounted roots" in str(nested_listing.get("error")), nested_listing
+            assert nested_requests == [{"request": "list"}], nested_requests
+
             root_commands, root_command_requests = runner.call("commands.list", {"path": ""}, None)
             assert root_commands.get("ok") is True and root_commands["result"] == {"commands": []}, root_commands
             assert root_command_requests == [], root_command_requests
@@ -284,6 +315,7 @@ def main():
 
             print("PASS: singleton fs-provider manifest; child enumeration is unsupported without CLI calls; aggregate fs.list covers zero, one, and three connections, distinct same-name paths, and removed mounts.")
             print("PASS: aggregate-root protection, read-only writes, traversal/symlink rejection, mounted-file read/create, historical trash projection/restore, permanent delete, and pin/unpin/evict/sync routing.")
+            print("PASS: parseMounts accepts a custom absolute root outside ~/CloudMount and rejects malformed, traversing, and nested roots.")
         finally:
             runner.stop()
 

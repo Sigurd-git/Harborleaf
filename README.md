@@ -1,12 +1,14 @@
 # CloudMount 0.2
 
-原生 macOS 远端磁盘应用，只提供 **WebDAV、FTP / FTPS、SFTP**。0.2 新增完整离线文件层、后台同步队列和 Finder Sync 扩展，沿用 `~/CloudMount/<连接>` 路径。当前源码版本为 **0.2.6（build 12）**：增加自适应小文件同步、WebDAV 增量目录刷新、有界大文件预读、Sheru 常驻状态订阅和兼容性检查。Sheru 保持原生视图、单一 CloudMount 入口和永久删除。见 [0.2.6 验证记录](docs/optimization-0.2.6.md)。
+原生 macOS 远端磁盘应用，只提供 **WebDAV、FTP / FTPS、SFTP**。当前源码版本为 **0.2.7（build 13）**：支持自定义挂载名称和本地位置，补齐 Sheru 原生文件夹收藏、Cmd+Backspace 永久删除及删除后的目录展开状态。保留离线读写、自适应小文件同步、WebDAV 增量目录刷新、有界大文件预读和常驻状态订阅。见 [0.2.7 使用与验收记录](docs/usability-0.2.7.md)。
 
 界面使用 SwiftUI，文件访问使用 macOS 系统 NFS。Go 服务将目录、稳定文件 ID、内容范围、增量修改日志、固定规则和同步操作保存在 SQLite WAL 和本地内容库中，提交本地数据后才确认保存成功。FTP / SFTP 使用固定 rclone 1.75.2 后端；WebDAV 使用支持 ETag 和条件请求的适配层。无需 macFUSE。
 
 ## 使用与离线操作
 
 新建连接后填写协议、地址和认证信息。WebDAV 地址包含服务根目录，例如 `https://example.com/dav/`；FTP / SFTP 的目录使用独立输入栏。SFTP 默认使用本机 OpenSSH。首次连接需要联网取得目录基线。
+
+“本地挂载”可单独设置挂载名称和完整本地目录。新连接默认使用 `~/CloudMount/挂载名称`，不追加随机后缀；名称重复或路径重叠会明确提示。自定义位置必须是专用空目录，或只缺最后一级且父目录已存在。旧连接保留原路径；要修改现有连接，先正常推出，再编辑挂载设置，下次挂载生效。连接 UUID、缓存及待同步任务保留。
 
 在应用中选择“选择文件或文件夹并使其离线可用”，或在 Finder、已安装本机兼容桥接的 Sheru 原生视图中右键选择“使离线可用”。文件夹递归枚举和下载，所需目录和内容全部准备完成后才显示“已离线可用”。固定规则跨重启保留，联网后继续下载新增内容。大文件按需分段读取并流式落盘；首版允许**完整下载的已有文件**离线编辑。
 
@@ -86,7 +88,7 @@ uv run python scripts/validate-offline-faults.py --run --binary "$PWD/dist/Cloud
 
 测试使用独立回环服务器、测试账户、密钥和 `.test-work/` 目录。0.2.2 分别测量 20／80 ms TCP 往返延迟与服务器逐操作延迟，核对在线、断网重启和恢复同步后的内容及目录。当前结果、性能门槛和限制见 [0.2.6 实测](docs/optimization-0.2.6.md)；此前版本见 [0.2.2 实测](docs/optimization-0.2.2.md)。
 
-调查见 [源应用调查](docs/investigation.md)，服务接口见 [离线服务契约](docs/offline-service-contract.md)，第三方材料见 [许可证清单](docs/third-party-licenses.md)。本版性能、故障与实际安装结果见 [0.2.6 验证记录](docs/optimization-0.2.6.md) 和 [脱敏验收数据](docs/validation-optimization-0.2.6.json)；初版记录保留在 [0.2 验证记录](docs/validation-0.2.md)。
+调查见 [源应用调查](docs/investigation.md)，服务接口见 [离线服务契约](docs/offline-service-contract.md)，第三方材料见 [许可证清单](docs/third-party-licenses.md)。本版使用与安装结果见 [0.2.7 验证记录](docs/usability-0.2.7.md) 和 [脱敏验收数据](docs/validation-usability-0.2.7.json)；服务性能与故障证据保留在 [0.2.6 验证记录](docs/optimization-0.2.6.md)。
 
 
 ## 删除与文件管理器
@@ -94,5 +96,7 @@ uv run python scripts/validate-offline-faults.py --run --binary "$PWD/dist/Cloud
 所有连接采用永久删除，不新建 CloudMount 回收记录。Finder 右键选择“永久删除…”后确认。离线删除会持久排队，联网后同步；远端变动仍触发冲突保护。旧版本的回收内容保留，存在旧记录时才显示“旧版回收记录”恢复面板；读取失败时显示错误及刷新入口，正常且无记录时隐藏。
 
 Sheru 0.1.17 的本机兼容桥接在原生列表和图标视图的文件图标旁显示仅在线、已离线可用、下载中、同步中或等待同步、冲突及错误。通过单个常驻本机进程订阅可见文件的状态变化，后台和不可见窗口降低扫描频率；未知状态显示灰色问号；不修改文件图标或扩展属性。右键提供“使离线可用”“仅在线”“释放本地空间”“永久删除”，普通本地文件保持原菜单。侧栏只显示一个 CloudMount，进入后选择连接；不再额外枚举每个连接。见 [Sheru 安装与验证](integrations/sheru/README.md)。
+
+CloudMount 文件夹的右键菜单提供“添加到个人收藏”及“从个人收藏移除”，使用 Sheru 原生 Favorites，重启后保留。收藏记录跟随连接 UUID，在明确更改本地挂载位置后更新路径。Favorites 沿用 Sheru 的文件夹用途；普通文件仍从所在文件夹访问。在文件列表或图标视图中按 Cmd+Backspace 会弹出 CloudMount 永久删除确认；取消不会删除。删除后按稳定路径恢复原有父目录展开状态；仅在线、离线固定和释放缓存只更新徽标，不重建文件树。
 
 按用户决定已回到 Sheru 原生模式，Marta 本机应用已移到废纸篓，配置及插件保留在 CloudMount 的备份目录。本版安装包不再附带 Marta 插件；原有集成源码和 0.2.4 记录留作历史资料。

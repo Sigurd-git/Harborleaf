@@ -294,6 +294,9 @@ final class AppModel: ObservableObject {
             if let engine, await engine.hasSession(profile.id) {
                 throw CloudMountError.pending("连接仍有引擎会话，请安全推出后再编辑。")
             }
+            guard !FileManager.default.fileExists(atPath: paths.session(profile.id).path) else {
+                throw CloudMountError.pending("连接仍有保存的会话，请正常推出并结束会话后再修改挂载设置。")
+            }
             // Re-find by UUID after the actor hop; never keep an index across await.
             let current = profiles.first { $0.id == profile.id }
             guard current == original else { throw CloudMountError.invalid("连接已发生变化，请关闭编辑器并重新打开。") }
@@ -307,6 +310,7 @@ final class AppModel: ObservableObject {
             var updated = profiles.filter { $0.id != profile.id }
             if let position = profiles.firstIndex(where: { $0.id == profile.id }) { updated.insert(profile, at: position) }
             else { updated.append(profile) }
+            try ProfileStore(paths: paths).validateMounts(updated)
             do {
                 if !profile.usesOpenSSH { try secrets.save(secret, for: profile.id) }
                 try ProfileStore(paths: paths).save(updated)

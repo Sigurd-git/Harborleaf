@@ -145,7 +145,7 @@ public actor FileIntegration {
         catch let error as FileIntegrationError { throw error }
         catch { throw FileIntegrationError.unavailable }
         if let item = items.first(where: { UUID(uuidString: $0.id) == operationID }) {
-            try FilePathSafety.check(item.originalPath, root: URL(fileURLWithPath: record.mountPath), allowMissing: true)
+            try FilePathSafety.check(item.originalPath, root: URL(fileURLWithPath: record.mountPath, isDirectory: true), allowMissing: true)
         }
         do { try await record.control.action(.init(action: "restore", operationID: operationID.uuidString)) }
         catch let error as FileIntegrationError { throw error }
@@ -159,7 +159,7 @@ public actor FileIntegration {
         if action == "delete", path.isEmpty { throw FileIntegrationError.invalidPath }
         let record = try session(id)
         if action == "delete", record.readOnly { throw FileIntegrationError.readOnly }
-        let root = URL(fileURLWithPath: record.mountPath)
+        let root = URL(fileURLWithPath: record.mountPath, isDirectory: true)
         // Control-plane deletion bypasses the NFS client's own unlink, so its
         // cached directory can still point to the deleted file handle. Refresh
         // only this parent, keeping the fast cache policy for ordinary I/O.
@@ -339,12 +339,8 @@ struct FileSessionReader {
             guard data.count <= 65_536 else { throw FileIntegrationError.invalidSession }
             record = try JSONDecoder().decode(OfflineEngineSession.self, from: data)
         } catch { throw FileIntegrationError.invalidSession }
-        let mount = URL(fileURLWithPath: record.mountPath, isDirectory: true)
         guard record.engineVersion == 2, record.id == id, record.pid > 0,
-              record.mountPath.hasPrefix("/"),
-              !record.mountPath.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }),
-              mount.deletingLastPathComponent().standardizedFileURL.path == paths.mounts.standardizedFileURL.path,
-              mount.resolvingSymlinksInPath().deletingLastPathComponent().path == paths.mounts.resolvingSymlinksInPath().path,
+              paths.validSessionMountPath(record.mountPath, id: id),
               record.storePath == paths.offline(id).path, record.nfsPort > 0, record.controlPort > 0,
               record.nfsPort != record.controlPort, !record.processBirth.isEmpty,
               record.identity.count == 64, record.exportName.map(NFSExportName.isValid) ?? true else { throw FileIntegrationError.invalidSession }

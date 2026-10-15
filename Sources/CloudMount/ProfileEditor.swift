@@ -26,6 +26,13 @@ struct ProfileEditor: View {
     }
     private var disabled: Bool { saving || scanning || model.quitting }
 
+    private var mountName: Binding<String> {
+        Binding(get: { profile.mountName ?? "" }, set: { profile.mountName = $0 })
+    }
+    private var localMountPath: Binding<String> {
+        Binding(get: { profile.localMountPath ?? "" }, set: { profile.localMountPath = $0 })
+    }
+
     private var usesOpenSSH: Binding<Bool> {
         Binding(get: { profile.usesOpenSSH }, set: { enabled in
             guard !draft.identityLocked, !disabled else { return }
@@ -79,7 +86,7 @@ struct ProfileEditor: View {
                         TextField("服务器地址", text: $profile.endpoint, prompt: Text(profile.kind.placeholder))
                             .disabled(draft.identityLocked || disabled)
                     }
-                    TextField("远端目录", text: $profile.remotePath, prompt: Text(profile.kind == .sftp ? "留空使用登录账户主目录" : "留空使用服务器根目录"))
+                    TextField("远端目录（服务器内）", text: $profile.remotePath, prompt: Text(profile.kind == .sftp ? "留空使用登录账户主目录" : "留空使用服务器根目录"))
                         .disabled(draft.identityLocked || disabled)
                     if draft.identityLocked {
                         Label("此连接已有缓存，远端身份已锁定。更换协议、SSH 模式、地址、目录、账户、主机信任或 OpenSSH 参数请新建连接，原缓存会保留。", systemImage: "lock.shield")
@@ -122,6 +129,31 @@ struct ProfileEditor: View {
                         }
                         Text("扫描会展示 SHA256 指纹。请通过服务器管理员或其他可信渠道核对后，再选择“信任此主机”。")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Section("本地挂载") {
+                    TextField("挂载名称", text: mountName, prompt: Text("留空跟随连接名称"))
+                    HStack {
+                        TextField("本地挂载目录", text: localMountPath, prompt: Text("留空使用 ~/CloudMount/挂载名称"))
+                        Button("选择挂载目录") {
+                            let panel = NSOpenPanel()
+                            panel.canChooseDirectories = true; panel.canChooseFiles = false
+                            panel.canCreateDirectories = true; panel.allowsMultipleSelection = false
+                            panel.prompt = "选择挂载目录"
+                            panel.message = "请选择专用空目录。这里是本机目录，不是服务器上的远端目录。"
+                            if panel.runModal() == .OK, let url = panel.url { localMountPath.wrappedValue = url.path }
+                        }.disabled(disabled)
+                        if !(profile.localMountPath ?? "").isEmpty {
+                            Button("恢复默认") { profile.localMountPath = "" }.disabled(disabled)
+                        }
+                    }
+                    Text("本地位置：\(model.paths.mount(profile).path)")
+                        .font(.caption.monospaced()).textSelection(.enabled)
+                    Text("挂载名称用于卷名和默认目录名，可独立于连接名称设置。自定义目录须为空，或仅最后一级尚不存在且父目录已存在；不允许符号链接。更改现有连接前须正常推出，修改在下次挂载时生效，原缓存和待同步任务保留。")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    if (profile.engineVersion ?? 1) < 2 {
+                        Text("旧引擎使用所选本地目录名；卷的导出名称在迁移到离线引擎后使用挂载名称。")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 Section("挂载与性能") {

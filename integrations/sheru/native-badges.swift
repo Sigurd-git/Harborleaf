@@ -81,7 +81,7 @@ enum NativeBadges {
         guard let root = nativeField(controller, "root"), let target = target(root, mounts: mounts),
               target.path.isEmpty, window.title.caseInsensitiveCompare(target.mountID.uuidString) == .orderedSame,
               let mount = mounts.first(where: { $0.mountID == target.mountID }) else { return }
-        let name = URL(fileURLWithPath: mount.root).lastPathComponent
+        let name = URL(fileURLWithPath: mount.root, isDirectory: true).lastPathComponent
         let suffix = "-" + mount.mountID.uuidString.prefix(6)
         window.title = name.lowercased().hasSuffix(suffix.lowercased()) ? String(name.dropLast(suffix.count)) : name
     }

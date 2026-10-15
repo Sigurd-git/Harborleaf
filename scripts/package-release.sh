@@ -5,7 +5,7 @@ app="$PWD/dist/CloudMount.app"
 [[ -d "$app" ]] || { echo 'Run scripts/build-app.sh first' >&2; exit 2; }
 /usr/bin/codesign --verify --deep --strict "$app"
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
-[[ "$version" == '0.2.6' ]] || { echo 'Build CloudMount 0.2.6 before packaging' >&2; exit 2; }
+[[ "$version" == '0.2.7' ]] || { echo 'Build CloudMount 0.2.7 before packaging' >&2; exit 2; }
 arch=$(/usr/bin/lipo -archs "$app/Contents/MacOS/CloudMount")
 [[ "$arch" == 'arm64' || "$arch" == 'x86_64' ]] || { echo 'Expected one supported architecture' >&2; exit 2; }
 for executable in MacOS/cloudmountctl Resources/cloudmount-service Resources/rclone PlugIns/CloudMountFinder.appex/Contents/MacOS/CloudMountFinder; do
@@ -20,7 +20,7 @@ trap 'rm -rf "$stage"' EXIT
 /usr/bin/ditto "$app" "$stage/CloudMount.app"
 ln -s /Applications "$stage/Applications"
 mkdir -p "$stage/Documentation/docs" "$stage/Documentation/Engine/internal/remote" "$stage/Documentation/Engine/third_party/rclone"
-for document in README.md docs/optimization-0.2.6.md docs/sheru-badges-0.2.5.md docs/migration-0.2.md docs/third-party-licenses.md docs/sheru-native-0.2.3.md docs/permanent-delete-0.2.1.md docs/finder-optimization-0.2.1.md docs/optimization-0.2.2.md docs/validation-0.2.md; do
+for document in README.md docs/usability-0.2.7.md docs/optimization-0.2.6.md docs/sheru-badges-0.2.5.md docs/migration-0.2.md docs/third-party-licenses.md docs/sheru-native-0.2.3.md docs/permanent-delete-0.2.1.md docs/finder-optimization-0.2.1.md docs/optimization-0.2.2.md docs/validation-0.2.md; do
   [[ -f "$document" ]] || { echo "Missing release document: $document" >&2; exit 2; }
   cp "$document" "$stage/Documentation/$document"
 done
@@ -28,19 +28,19 @@ cp Engine/internal/remote/README.md "$stage/Documentation/Engine/internal/remote
 cp docs/investigation.md docs/offline-service-contract.md "$stage/Documentation/docs/"
 # Ship the current sanitized acceptance record, not historical raw fixtures,
 # machine paths or reports for retired integrations.
-for evidence in docs/validation-optimization-0.2.6.json; do
+for evidence in docs/validation-usability-0.2.7.json docs/validation-optimization-0.2.6.json; do
   [[ -f "$evidence" ]] || { echo "Missing final acceptance record: $evidence" >&2; exit 2; }
   cp "$evidence" "$stage/Documentation/$evidence"
 done
 cp Engine/third_party/rclone/PATCHES.md "$stage/Documentation/Engine/third_party/rclone/"
 cat > "$stage/安装与迁移.md" <<'INSTRUCTIONS'
-# CloudMount 0.2.6 本机安装
+# CloudMount 0.2.7 本机安装
 
-本版本加入自适应同步、WebDAV 增量目录刷新、大文件分段预读，以及 Sheru 常驻状态订阅和可检查的兼容状态。保留原生视图、离线右键操作、单一侧栏入口和永久删除策略。
+本版本加入自定义挂载名称和本地目录、Sheru 原生文件夹收藏、Cmd+Backspace 永久删除，以及删除后保留父目录展开状态。保留原生视图、离线右键操作、单一侧栏入口和永久删除策略。
 
 先在旧应用中安全推出连接，等待写回完成并正常退出，再将 CloudMount.app 拖到 Applications。
 
-[迁移步骤](Documentation/docs/migration-0.2.md) · [本版性能、故障与界面实测](Documentation/docs/optimization-0.2.6.md) · [Sheru 原生桥接说明](Documentation/docs/sheru-badges-0.2.5.md)
+[迁移步骤](Documentation/docs/migration-0.2.md) · [本版使用与界面实测](Documentation/docs/usability-0.2.7.md) · [服务性能与故障实测](Documentation/docs/optimization-0.2.6.md)
 
 本包 Sheru/ 仅含 CloudMount 连接器和本机兼容桥接源码，不含修改后的 Sheru 应用。桥接只接受核验过的官方 arm64 0.1.17，完整备份、签名范围及回退方式见文档。仅安装连接器不能启用逐文件徽标。Marta 插件不再随本版本分发。
 
@@ -48,7 +48,7 @@ cat > "$stage/安装与迁移.md" <<'INSTRUCTIONS'
 INSTRUCTIONS
 if [[ -d Vendor/licenses ]]; then /usr/bin/ditto Vendor/licenses "$stage/Documentation/Vendor/licenses"; fi
 mkdir -p "$stage/Sheru"
-cp integrations/sheru/manifest.json integrations/sheru/extension.js integrations/sheru/install.sh integrations/sheru/README.md integrations/sheru/patch-native.py integrations/sheru/native-bridge.swift integrations/sheru/native-badges.swift integrations/sheru/native-watch.swift integrations/sheru/native-runtime.swift integrations/sheru/native-bootstrap.m integrations/sheru/native-bridge-tests.swift integrations/sheru/native-watch-tests.swift integrations/sheru/test_runner.py "$stage/Sheru/"
+cp integrations/sheru/manifest.json integrations/sheru/extension.js integrations/sheru/install.sh integrations/sheru/README.md integrations/sheru/patch-native.py integrations/sheru/native-bridge.swift integrations/sheru/native-badges.swift integrations/sheru/native-watch.swift integrations/sheru/native-runtime.swift integrations/sheru/native-actions.swift integrations/sheru/native-bootstrap.m integrations/sheru/native-bridge-tests.swift integrations/sheru/native-watch-tests.swift integrations/sheru/native-actions-tests.swift integrations/sheru/test_runner.py "$stage/Sheru/"
 mkdir -p "$stage/Documentation/integrations/sheru"
 cp integrations/sheru/README.md "$stage/Documentation/integrations/sheru/"
 cp dist/build-manifest.json "$stage/Documentation/build-manifest.json"

@@ -67,12 +67,11 @@ async function cli(ctx, request) {
 
 function parseMounts(result) {
   if (!Array.isArray(result)) fail("list result must be an IntegrationMount array");
-  return result.map((mount) => {
+  const mounts = result.map((mount) => {
     const mountID = asMountID(mount.mountID);
-    if (typeof mount.root !== "string" || !path.isAbsolute(mount.root)) fail(`invalid mounted root for ${mountID}`);
-    const homeMountRoot = path.resolve(process.env.HOME ?? "", "CloudMount");
+    if (typeof mount.root !== "string" || !path.isAbsolute(mount.root) || /[\0\r\n]/.test(mount.root)) fail(`invalid mounted root for ${mountID}`);
     const resolvedMountPath = path.resolve(mount.root);
-    if (!resolvedMountPath.startsWith(homeMountRoot + path.sep)) fail(`mount path is outside ~/CloudMount for ${mountID}`);
+    if (resolvedMountPath === path.parse(resolvedMountPath).root || resolvedMountPath !== mount.root) fail(`invalid mounted root for ${mountID}`);
     return {
       mountID,
       name: path.basename(resolvedMountPath).replace(new RegExp(`-${mountID.slice(0, 6)}$`, "i"), "") || mountID,
@@ -81,6 +80,12 @@ function parseMounts(result) {
       state: typeof mount.state === "string" ? mount.state : "unknown"
     };
   });
+  if (mounts.length > 256 || new Set(mounts.map((mount) => mount.mountID.toLowerCase())).size !== mounts.length ||
+      new Set(mounts.map((mount) => mount.mountPath)).size !== mounts.length ||
+      mounts.some((mount) => mounts.some((other) => mount !== other && mount.mountPath.startsWith(other.mountPath + path.sep)))) {
+    fail("ambiguous mounted roots");
+  }
+  return mounts;
 }
 
 async function mounted(ctx) {

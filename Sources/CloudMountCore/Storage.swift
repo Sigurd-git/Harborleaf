@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import Darwin
 
 public struct AppPaths: Sendable {
     public let root: URL
@@ -8,15 +9,85 @@ public struct AppPaths: Sendable {
         self.root = root ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/CloudMount", isDirectory: true)
         self.mounts = mounts ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("CloudMount", isDirectory: true)
     }
-    public var profiles: URL { root.appendingPathComponent("connections.json") }
+    public var profiles: URL { root.appendingPathComponent("connections.json", isDirectory: false) }
     public func cache(_ id: UUID) -> URL { root.appendingPathComponent("Cache/" + id.uuidString, isDirectory: true) }
-    public func log(_ id: UUID) -> URL { root.appendingPathComponent("Logs/" + id.uuidString + ".log") }
-    public func session(_ id: UUID) -> URL { root.appendingPathComponent("Sessions/" + id.uuidString + ".json") }
+    public func log(_ id: UUID) -> URL { root.appendingPathComponent("Logs/" + id.uuidString + ".log", isDirectory: false) }
+    public func session(_ id: UUID) -> URL { root.appendingPathComponent("Sessions/" + id.uuidString + ".json", isDirectory: false) }
     public func offline(_ id: UUID) -> URL { root.appendingPathComponent("Offline/" + id.uuidString, isDirectory: true) }
-    public func legacySession(_ id: UUID) -> URL { root.appendingPathComponent("Sessions/" + id.uuidString + ".legacy.json") }
-    public func mount(_ profile: ConnectionProfile) -> URL { mounts.appendingPathComponent(profile.mountFolderName, isDirectory: true) }
+    public func legacySession(_ id: UUID) -> URL { root.appendingPathComponent("Sessions/" + id.uuidString + ".legacy.json", isDirectory: false) }
+    public func mount(_ profile: ConnectionProfile) -> URL {
+        if let path = profile.localMountPath, !path.isEmpty { return MountPathSafety.localURL(expandedPath(path)) }
+        return mounts.appendingPathComponent(profile.mountFolderName, isDirectory: true)
+    }
+
+    /// Old direct-child journals remain valid after a display-name change. A
+    /// custom root must additionally match the saved profile with this UUID.
+    func validSessionMountPath(_ path: String, id: UUID) -> Bool {
+        do {
+            try MountPathSafety.validateSyntax(path)
+            let url = URL(fileURLWithPath: path, isDirectory: true)
+            try MountPathSafety.validateLocation(url, paths: self)
+            try MountPathSafety.checkAncestors(url, includeLeaf: !LegacyMountEngine.anyMount(path))
+            if MountPathSafety.localURL(url.deletingLastPathComponent().path).path == MountPathSafety.localURL(mounts.path).path { return true }
+            guard let profile = try ProfileStore(paths: self).load().first(where: { $0.id == id }),
+                  let custom = profile.localMountPath, !custom.isEmpty else { return false }
+            try MountPathSafety.validateSyntax(expandedPath(custom))
+            return MountPathSafety.localURL(mount(profile).path).path == MountPathSafety.localURL(path).path
+        } catch { return false }
+    }
+
+    /// Check before launching a service, and again immediately before mount.
+    /// Mounted NFS roots are never enumerated (a dead server can block stat).
+    func prepareMountDirectory(_ path: String, id: UUID) throws {
+        try MountPathSafety.validateSyntax(path)
+        let url = URL(fileURLWithPath: path, isDirectory: true)
+        try MountPathSafety.validateLocation(url, paths: self)
+        try checkMountReservations(path, excluding: id)
+        guard !LegacyMountEngine.hasMountConflict(path) else { throw CloudMountError.pending("挂载位置已被其他卷使用，请选择其他本地挂载目录。") }
+        try MountPathSafety.checkAncestors(url, includeLeaf: true)
+        let parent = url.deletingLastPathComponent()
+        var metadata = stat()
+        guard lstat(parent.path, &metadata) == 0, metadata.st_mode & S_IFMT == S_IFDIR else {
+            throw CloudMountError.invalid("本地挂载目录的父目录不存在，请先创建父目录。")
+        }
+        if lstat(path, &metadata) == 0 {
+            guard metadata.st_mode & S_IFMT == S_IFDIR,
+                  try FileManager.default.contentsOfDirectory(atPath: path).isEmpty else {
+                throw CloudMountError.invalid("本地挂载位置必须是空目录，不能覆盖文件或非空目录。")
+            }
+        } else {
+            guard errno == ENOENT else { throw CloudMountError.invalid("无法检查本地挂载目录。") }
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        }
+    }
+
+    func checkMountReservations(_ path: String, excluding id: UUID) throws {
+        let directory = root.appendingPathComponent("Sessions", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: directory.path) else { return }
+        struct Reservation: Decodable { let id: UUID; let mountPath: String }
+        for file in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).sorted(by: { $0.path < $1.path }) {
+            guard file.pathExtension == "json", let otherID = UUID(uuidString: file.deletingPathExtension().lastPathComponent), otherID != id else { continue }
+            let record = try JSONDecoder().decode(Reservation.self, from: Data(contentsOf: file))
+            guard record.id == otherID else { throw CloudMountError.pending("其他连接的会话 ID 无法校验，请先处理原记录。") }
+            try MountPathSafety.validateSyntax(record.mountPath)
+            guard !MountPathSafety.isSameOrDescendant(path, of: record.mountPath),
+                  !MountPathSafety.isSameOrDescendant(record.mountPath, of: path) else {
+                throw CloudMountError.pending("本地挂载位置仍由其他连接的会话保留，请先安全推出该连接，或选择其他目录。")
+            }
+        }
+    }
+
+    func sessionMountPath(_ id: UUID) throws -> String? {
+        guard FileManager.default.fileExists(atPath: session(id).path) else { return nil }
+        struct Location: Decodable { let id: UUID; let mountPath: String }
+        let record = try JSONDecoder().decode(Location.self, from: Data(contentsOf: session(id)))
+        guard record.id == id, validSessionMountPath(record.mountPath, id: id) else {
+            throw CloudMountError.pending("连接会话的挂载位置无法校验，请先处理原记录。")
+        }
+        return record.mountPath
+    }
     public func prepare() throws {
-        for url in [root, mounts, root.appendingPathComponent("Cache"), root.appendingPathComponent("Offline"), root.appendingPathComponent("Logs"), root.appendingPathComponent("Sessions")] {
+        for url in [root, mounts, root.appendingPathComponent("Cache", isDirectory: true), root.appendingPathComponent("Offline", isDirectory: true), root.appendingPathComponent("Logs", isDirectory: true), root.appendingPathComponent("Sessions", isDirectory: true)] {
             try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
         }
@@ -28,14 +99,149 @@ public struct ProfileStore {
     public init(paths: AppPaths = AppPaths()) { self.paths = paths }
     public func load() throws -> [ConnectionProfile] {
         guard FileManager.default.fileExists(atPath: paths.profiles.path) else { return [] }
-        let profiles = try JSONDecoder().decode([ConnectionProfile].self, from: Data(contentsOf: paths.profiles))
+        var profiles = try JSONDecoder().decode([ConnectionProfile].self, from: Data(contentsOf: paths.profiles))
         guard Set(profiles.map(\.id)).count == profiles.count else { throw CloudMountError.invalid("连接文件包含重复 ID，已停止载入。") }
+        // Both keys absent identifies the old schema. Freeze its former path
+        // in memory; no disk write or mount movement occurs during load.
+        struct LegacyLocation: Decodable { let id: UUID; let mountPath: String }
+        for index in profiles.indices where profiles[index].mountName == nil && profiles[index].localMountPath == nil {
+            profiles[index].localMountPath = paths.mounts.appendingPathComponent(profiles[index].legacyMountFolderName, isDirectory: true).path
+            if let data = try? Data(contentsOf: paths.session(profiles[index].id)),
+               let record = try? JSONDecoder().decode(LegacyLocation.self, from: data), record.id == profiles[index].id,
+               (try? MountPathSafety.validateSyntax(record.mountPath)) != nil,
+               MountPathSafety.localURL(URL(fileURLWithPath: record.mountPath, isDirectory: true).deletingLastPathComponent().path).path == MountPathSafety.localURL(paths.mounts.path).path {
+                profiles[index].localMountPath = record.mountPath
+            }
+            profiles[index].mountName = NFSExportName.make(profiles[index].name)
+        }
         return profiles
     }
     public func save(_ profiles: [ConnectionProfile]) throws {
+        let previous = try load()
+        for profile in profiles {
+            if let old = previous.first(where: { $0.id == profile.id }),
+               old.mountFolderName != profile.mountFolderName || old.localMountPath != profile.localMountPath,
+               FileManager.default.fileExists(atPath: paths.session(profile.id).path) {
+                throw CloudMountError.pending("请先正常推出连接并结束会话，再修改挂载名称或本地挂载目录。")
+            }
+        }
+        try validateMounts(profiles)
         try paths.prepare()
         let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try protectedAtomicWrite(encoder.encode(profiles), to: paths.profiles)
+    }
+
+    public func validateMounts(_ profiles: [ConnectionProfile]) throws {
+        guard Set(profiles.map(\.id)).count == profiles.count else { throw CloudMountError.invalid("连接文件包含重复 ID。") }
+        var destinations: [(ConnectionProfile, String)] = []
+        for profile in profiles {
+            if let name = profile.mountName, !name.isEmpty, !NFSExportName.isValid(name) { throw CloudMountError.invalid("挂载名称无效。") }
+            if let custom = profile.localMountPath, !custom.isEmpty { try MountPathSafety.validateSyntax(expandedPath(custom)) }
+            let url = try paths.sessionMountPath(profile.id).map { URL(fileURLWithPath: $0, isDirectory: true) } ?? paths.mount(profile)
+            try MountPathSafety.validateLocation(url, paths: paths)
+            try paths.checkMountReservations(url.path, excluding: profile.id)
+            let path = MountPathSafety.comparisonKey(url.path)
+            for (other, otherPath) in destinations {
+                guard path != otherPath, !path.hasPrefix(otherPath + "/"), !otherPath.hasPrefix(path + "/") else {
+                    throw CloudMountError.invalid("“\(profile.name)”与“\(other.name)”的本地挂载位置冲突，请指定不同的挂载名称或目录。")
+                }
+            }
+            destinations.append((profile, path))
+        }
+        for profile in profiles {
+            let url = try paths.sessionMountPath(profile.id).map { URL(fileURLWithPath: $0, isDirectory: true) } ?? paths.mount(profile)
+            try MountPathSafety.checkAncestors(url, includeLeaf: !LegacyMountEngine.anyMount(url.path))
+        }
+    }
+}
+
+enum MountPathSafety {
+    /// Conservative safety comparisons only. Never resolves links or probes a
+    /// filesystem; session ownership still requires the exact kernel path.
+    static func comparisonKey(_ path: String) -> String {
+        var components: [Substring] = []
+        for component in path.split(separator: "/") {
+            if component == "." { continue }
+            if component == ".." { if !components.isEmpty { components.removeLast() } }
+            else { components.append(component) }
+        }
+        let normalized = ("/" + components.joined(separator: "/")).precomposedStringWithCanonicalMapping.lowercased()
+        for alias in ["/var", "/tmp", "/etc"] where normalized == alias || normalized.hasPrefix(alias + "/") {
+            return "/private" + normalized
+        }
+        return normalized
+    }
+
+    static func samePath(_ first: String, _ second: String) -> Bool {
+        comparisonKey(first) == comparisonKey(second)
+    }
+
+    static func isSameOrDescendant(_ path: String, of root: String) -> Bool {
+        let child = comparisonKey(path), parent = comparisonKey(root)
+        return child == parent || (parent == "/" ? child.hasPrefix("/") : child.hasPrefix(parent + "/"))
+    }
+
+    /// Pure inspection plan from one MNT_NOWAIT snapshot. Exclude a mounted
+    /// leaf even when the caller requested it, before any URL append or lstat.
+    static func ancestorInspectionPaths(_ path: String, includeLeaf: Bool,
+                                        mounts: [(path: String, filesystem: String)]) throws -> [String] {
+        try validateSyntax(path)
+        guard !mounts.contains(where: { $0.filesystem == "nfs" && !samePath(path, $0.path) && isSameOrDescendant(path, of: $0.path) }) else {
+            throw CloudMountError.invalid("本地挂载目录不能位于已有的 NFS 卷内。")
+        }
+        let canonical = localURL(path).path
+        var components = canonical.split(separator: "/")
+        if !includeLeaf || mounts.contains(where: { samePath(path, $0.path) }) { components.removeLast() }
+        var current = "", result: [String] = []
+        for component in components {
+            current += "/" + component
+            result.append(current)
+        }
+        return result
+    }
+
+    /// macOS presents these root-owned system aliases as /var, /tmp and /etc
+    /// even after Foundation's resolvingSymlinksInPath. Preserve all other
+    /// spelling so a user-created symlink is rejected rather than followed.
+    static func localURL(_ path: String) -> URL {
+        let lowercase = path.lowercased()
+        for alias in ["/var", "/tmp", "/etc"] where lowercase == alias || lowercase.hasPrefix(alias + "/") {
+            return URL(fileURLWithPath: "/private" + alias + path.dropFirst(alias.count), isDirectory: true)
+        }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }
+
+    static func validateSyntax(_ path: String) throws {
+        guard path.hasPrefix("/"), path.split(separator: "/").count >= 2, path.utf8.count < Int(MAXPATHLEN),
+              !path.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
+              !path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }) else {
+            throw CloudMountError.invalid("本地挂载目录必须是完整绝对路径或 ~/ 路径，不能包含 .、.. 或控制字符。")
+        }
+    }
+
+    static func validateLocation(_ url: URL, paths: AppPaths) throws {
+        try validateSyntax(url.path)
+        let canonical = localURL(url.path), target = canonical.path
+        let home = localURL(FileManager.default.homeDirectoryForCurrentUser.path).path
+        let mountRoot = localURL(paths.mounts.path).path, dataRoot = localURL(paths.root.path).path
+        let defaultChild = canonical.deletingLastPathComponent().path == mountRoot
+        guard target != mountRoot, target != home, !home.hasPrefix(target + "/"),
+              target != dataRoot, (defaultChild || !target.hasPrefix(dataRoot + "/")), !dataRoot.hasPrefix(target + "/") else {
+            throw CloudMountError.invalid("请选择独立的本地挂载子目录，不能使用主目录、挂载根目录或 CloudMount 数据目录。")
+        }
+    }
+
+    static func checkAncestors(_ url: URL, includeLeaf: Bool) throws {
+        let paths = try ancestorInspectionPaths(url.path, includeLeaf: includeLeaf, mounts: LegacyMountEngine.mountLocations())
+        for path in paths {
+            var metadata = stat()
+            if lstat(path, &metadata) == 0 {
+                guard metadata.st_mode & S_IFMT == S_IFDIR else { throw CloudMountError.invalid("本地挂载目录及其父目录不能是符号链接或文件。") }
+            } else {
+                guard errno == ENOENT else { throw CloudMountError.invalid("无法检查本地挂载目录的父目录。") }
+                break
+            }
+        }
     }
 }
 

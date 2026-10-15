@@ -159,6 +159,8 @@ public struct LocalIntegrationWatchProvider: IntegrationWatchProviding {
     }
 
     private func verified(_ id: UUID) throws -> (OfflineEngineSession, IntegrationWatchMount) {
+        // FileSessionReader authorizes default or profile-approved custom roots;
+        // PID ownership, NFS source and kernel generation remain mandatory here.
         let record = try FileSessionReader(paths: paths).read(id)
         var info = proc_bsdinfo()
         guard record.owned, record.everMounted,

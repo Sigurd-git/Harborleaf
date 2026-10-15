@@ -42,13 +42,18 @@ public struct ConnectionProfile: Codable, Identifiable, Equatable, Sendable {
     // Optional so old profiles keep both their decoding and cache identity unchanged.
     public var openSSH: OpenSSHOptions?
     public var engineVersion: Int?
+    /// Display/export name, independent of connection identity. Nil/empty follows name.
+    public var mountName: String?
+    /// Full local mount directory; never a remote directory. Nil/empty uses AppPaths.mounts.
+    public var localMountPath: String?
 
     public init(id: UUID = UUID(), name: String = "", kind: RemoteProtocol = .webdav,
                 endpoint: String = "", username: String = "", remotePath: String = "",
                 privateKeyPath: String = "", knownHostsPath: String = "", hostKeys: String = "",
                 ftpTLS: Bool = false, readOnly: Bool = false, autoConnect: Bool = false,
                 performance: PerformanceMode = .balanced, cacheGiB: Int = 20, directoryCacheSeconds: Int = 30,
-                openSSH: OpenSSHOptions? = nil, engineVersion: Int? = 2) {
+                openSSH: OpenSSHOptions? = nil, engineVersion: Int? = 2,
+                mountName: String? = "", localMountPath: String? = "") {
         self.id = id; self.name = name; self.kind = kind; self.endpoint = endpoint
         self.username = username; self.remotePath = remotePath; self.privateKeyPath = privateKeyPath
         self.knownHostsPath = knownHostsPath; self.hostKeys = hostKeys; self.ftpTLS = ftpTLS
@@ -56,6 +61,7 @@ public struct ConnectionProfile: Codable, Identifiable, Equatable, Sendable {
         self.cacheGiB = cacheGiB; self.directoryCacheSeconds = directoryCacheSeconds
         self.openSSH = openSSH
         self.engineVersion = engineVersion
+        self.mountName = mountName; self.localMountPath = localMountPath
     }
 
     public var remoteName: String { "cm_" + id.uuidString.replacingOccurrences(of: "-", with: "").lowercased() }
@@ -67,11 +73,19 @@ public struct ConnectionProfile: Codable, Identifiable, Equatable, Sendable {
         remotePath.isEmpty ? (kind == .sftp ? "登录账户主目录" : "服务器根目录") : remotePath
     }
     public var mountFolderName: String {
+        if let mountName, !mountName.isEmpty { return mountName }
+        return NFSExportName.make(name)
+    }
+    var legacyMountFolderName: String {
         let safe = name.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) || " _-".unicodeScalars.contains($0) ? String($0) : "_" }.joined()
         return String(safe.prefix(64)) + "-" + id.uuidString.prefix(6)
     }
     public func validate(requireHostTrust: Bool = true) throws {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw CloudMountError.invalid("请输入连接名称。") }
+        if let mountName, !mountName.isEmpty, !NFSExportName.isValid(mountName) {
+            throw CloudMountError.invalid("挂载名称只能包含文字、数字、空格、下划线和短横线，不能以空格开头或结尾，且不能超过 255 字节。")
+        }
+        if let localMountPath, !localMountPath.isEmpty { try MountPathSafety.validateSyntax(expandedPath(localMountPath)) }
         guard !remotePath.contains("\0"), !remotePath.contains("\n"), !remotePath.contains("\r") else {
             throw CloudMountError.invalid("远端目录不能包含换行或空字符。")
         }
