@@ -40,6 +40,7 @@ private final class TransferMover: NativeFileDragMoving {
     var copies = 0
     var moves = 0
     var failCopyAt: Int?
+    var partialBeforeFailure = false
     var afterPreflight: (() -> Void)?
     var afterCopy: (() -> Void)?
     var offMain = true
@@ -55,7 +56,13 @@ private final class TransferMover: NativeFileDragMoving {
     }
     func copy(_ source: URL, to target: NativeOpenItem) throws {
         offMain = offMain && !Thread.isMainThread; copyAttempts += 1
-        if copyAttempts == failCopyAt { throw bridgeError("injected second-copy failure") }
+        if copyAttempts == failCopyAt {
+            if partialBeforeFailure {
+                try FileManager.default.createDirectory(at: target.url, withIntermediateDirectories: false)
+                try Data("partial content".utf8).write(to: target.url.appendingPathComponent("partial.txt"))
+            }
+            throw bridgeError("injected second-copy failure")
+        }
         try real.copy(source, to: target); copies += 1
         afterCopy?()
     }
@@ -399,6 +406,21 @@ struct NativeTransferTests {
             try require(try inventory(destination.appendingPathComponent("first.bin")) == inventory(fixture.item("first.bin").url), "completed copy was rolled back or corrupted")
             let tree = try inventory(destination)
             try require(Set(tree.keys) == Set(["", "first.bin"]), "failed or unattempted items appeared in destination")
+        }
+
+        scenario("first recursive copy partial failure refreshes destination and preserves every source") {
+            let fixture = try TransferFixture()
+            try fixture.populate()
+            let before = try inventory(URL(fileURLWithPath: fixture.source.root))
+            let resolver = fixture.resolver(), mover = TransferMover()
+            mover.failCopyAt = 1; mover.partialBeforeFailure = true
+            try runTransfer(fixture.plan(["Session", "音频 sample.bin"]), resolver: resolver, mover: mover,
+                copies: 0, refresh: true, failure: "复制“Session”未完成，目标可能包含部分内容")
+            try require(mover.copyAttempts == 1, "partial copy did not stop remaining items")
+            try require(try inventory(URL(fileURLWithPath: fixture.source.root)) == before, "partial first copy changed source")
+            let destination = URL(fileURLWithPath: fixture.destination.root)
+            try require(try Data(contentsOf: destination.appendingPathComponent("Session/partial.txt")) == Data("partial content".utf8), "partial result was hidden by destructive rollback")
+            try require(!FileManager.default.fileExists(atPath: destination.appendingPathComponent("音频 sample.bin").path), "unattempted item was copied")
         }
 
         scenario("mounted plus unmanaged local mixed batch is refused without any work") {

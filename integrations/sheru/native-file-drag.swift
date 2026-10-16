@@ -231,6 +231,7 @@ final class NativeFileDragPipeline {
         worker.async {
             var completed = 0
             var failure: Error?
+            var copyingTarget: NativeOpenItem?
             do {
                 try self.identity(plan)
                 let mounts = try self.resolver.mounts()
@@ -252,18 +253,25 @@ final class NativeFileDragPipeline {
                     try self.resolver.validate(plan.destination)
                     if index < plan.sources.count { try self.resolver.validate(NativeFileDragMover.sourceForValidation(plan.sources[index], copy: plan.copy)) }
                     try self.identity(plan)
-                    if plan.copy { try self.mover.copy(plan.sourceURLs[index], to: target) }
+                    if plan.copy {
+                        copyingTarget = target
+                        try self.mover.copy(plan.sourceURLs[index], to: target)
+                        copyingTarget = nil
+                    }
                     else { try self.mover.move(plan.sources[index], to: target) }
                     completed += 1
                     try self.identity(plan)
                 }
             } catch { failure = error }
-            let count = completed, error = failure
+            let count = completed, error = failure, partial = copyingTarget
             DispatchQueue.main.async {
                 defer { self.busy = false; self.didFinish?() }
                 let current = isCurrent() && self.resolver.generations()[plan.destination.mount.root] == plan.destination.generation
-                if count > 0 && current { refresh() } else { cancel() }
-                if let error { self.report("已完成 \(count)/\(plan.count) 个项目；已停止剩余操作。\n" + error.localizedDescription) }
+                if (count > 0 || partial != nil) && current { refresh() } else { cancel() }
+                if let error {
+                    let detail = partial.map { "复制“\($0.path)”未完成，目标可能包含部分内容；请检查后再重试。\n" } ?? ""
+                    self.report("已完成 \(count)/\(plan.count) 个项目；已停止剩余操作。\n" + detail + error.localizedDescription)
+                }
             }
         }
         return true

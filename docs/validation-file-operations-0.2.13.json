@@ -5,12 +5,22 @@
   "installed": false,
   "native": {
     "grid_drag_checks": 59,
-    "transfer_scenarios": 27,
+    "transfer_scenarios": 28,
     "exclusive_creation_checks": 357,
     "outline_restoration_checks": 164,
     "suites": 14,
     "checks": 1820,
-    "result": "passed"
+    "result": "passed",
+    "final_followup": {
+      "suites": [
+        "file-drag",
+        "transfer"
+      ],
+      "file_drag_checks": 141,
+      "transfer_scenarios": 28,
+      "result": "passed",
+      "first_partial_copy_failure": "refreshes and identifies possible partial target while preserving source"
+    }
   },
   "gui": {
     "continuous_folder_creation": "passed",
