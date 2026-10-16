@@ -290,7 +290,8 @@ final class NativeOutlineRefresh {
             state = nil; gridState = NativeGridState(grid: grid, rows: rows, mounts: mounts, deleted: deleted, renamed: renamed)
             previousRows = rows
         } else { return nil }
-        guard !previousRows.isEmpty else { return nil }
+        // Empty directories still need a valid restoration token for create
+        // and drop. The first new row marks the completed refresh below.
     }
 
     static func navigationHost(_ controller: NSViewController) -> NSViewController? {

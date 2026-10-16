@@ -339,6 +339,7 @@ private final class CloudMountNativeBridge: NSObject, NSMenuItemValidation {
             NativeNavigation.shared.remember([])
             NativePathActions.shared.remember([])
             NativeFileDrag.shared.remember([])
+            NativeCreate.shared.remember([])
         } else if kind == "mounts", let array = event["mounts"] as? [[String: Any]], array.count <= 256 {
             guard let data = try? JSONSerialization.data(withJSONObject: array),
                   let next = try? JSONDecoder().decode([NativeMount].self, from: data),
@@ -359,6 +360,7 @@ private final class CloudMountNativeBridge: NSObject, NSMenuItemValidation {
             NativeNavigation.shared.remember(next, generations: nextGenerations)
             NativePathActions.shared.remember(next)
             NativeFileDrag.shared.remember(next, generations: nextGenerations)
+            NativeCreate.shared.remember(next, generations: nextGenerations)
             NativeFavorites.reconcile(next)
         } else if let raw = event["mountID"] as? String, let id = UUID(uuidString: raw),
                   let paths = event["paths"] as? [String], paths.count <= 256 {
@@ -590,7 +592,7 @@ public func cloudMountSheruInstall() {
     let info = Bundle.main.infoDictionary ?? [:]
     guard Bundle.main.bundleIdentifier == "tech.typesafe.sheru",
           info["CFBundleShortVersionString"] as? String == "0.1.17",
-          info["CloudMountNativeBridgeVersion"] as? String == "0.2.12",
+          info["CloudMountNativeBridgeVersion"] as? String == "0.2.13",
           info["CloudMountOriginalExecutableSHA256"] as? String == "59f8cba6239f1aa59dac3892d922516d30ceefdfa6e7df7d06a79f61cf6666db",
           let cls = NSClassFromString("Sheru.FileBrowserViewController"),
           objc_getAssociatedObject(cls, &installedKey) == nil,
@@ -621,6 +623,14 @@ public func cloudMountSheruInstall() {
     if let list = NSClassFromString("Sheru.FileListViewController") {
         NativeFileDrag.install(on: list) { controller in
             CloudMountNativeBridge.shared.preserveOutline(controller, notification: nil)
+        }
+    }
+    if let grid = NSClassFromString("Sheru.IconGridViewController") { NativeGridDrag.install(on: grid) }
+    for name in ["Sheru.FileBrowserViewController", "Sheru.FileListViewController", "Sheru.IconGridViewController"] {
+        if let target = NSClassFromString(name) {
+            NativeCreate.install(on: target) { controller in
+                CloudMountNativeBridge.shared.preserveOutline(controller, notification: nil)
+            }
         }
     }
     NativePathHooks.install(on: cls)

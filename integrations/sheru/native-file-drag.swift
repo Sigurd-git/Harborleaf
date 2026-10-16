@@ -16,8 +16,7 @@ final class NativeFileDragTickets {
 
     func issue(_ item: NativeOpenItem, source: AnyObject, now: TimeInterval) -> String? {
         entries = entries.filter { $0.value.source != nil && now >= $0.value.created && now - $0.value.created < lifetime }
-        guard now.isFinite, entries.count < 512, NativeFileDragPlan.safe(item), !item.path.isEmpty,
-              !item.mount.readOnly else { return nil }
+        guard now.isFinite, entries.count < 512, NativeFileDragPlan.safe(item), !item.path.isEmpty else { return nil }
         let token = UUID().uuidString
         entries[token] = Ticket(source: source, item: item, created: now)
         return token
@@ -66,44 +65,71 @@ final class NativeFileDragWriter: NSObject, NSPasteboardWriting {
     }
 }
 
+/// Local pasteboards carry only file URLs; file types and access are checked
+/// off main. A URL is never converted to a shell command or remote endpoint.
+struct NativeLocalDragItem: Equatable {
+    let url: URL
+    var valid: Bool {
+        url.isFileURL && (url.host == nil || url.host == "" || url.host == "localhost") &&
+        url.query == nil && url.fragment == nil && url.path == url.standardizedFileURL.path &&
+        url.path != "/" && !url.path.contains("\\") &&
+        url.path.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil &&
+        NativeSelection.relativePath(url.lastPathComponent) == url.lastPathComponent
+    }
+}
+
 struct NativeFileDragPlan {
     let sources: [NativeOpenItem]
     let destination: NativeOpenItem
+    var copy = false
+    var localSources: [NativeLocalDragItem] = []
+    var sourceURLs: [URL] { sources.map(\.url) + localSources.map(\.url) }
+    var count: Int { sourceURLs.count }
+    var operation: NSDragOperation { copy ? .copy : .move }
 
     static func safe(_ item: NativeOpenItem) -> Bool {
         NativePathCapture.valid([item]) && !item.path.contains("\\")
     }
     var targets: [NativeOpenItem] {
-        sources.map {
-            let name = $0.path.split(separator: "/").last.map(String.init) ?? ""
+        sourceURLs.enumerated().map { index, url in
+            let name = url.lastPathComponent
             return NativeOpenItem(mount: destination.mount, path: destination.path.isEmpty ? name : destination.path + "/" + name,
-                                  generation: destination.generation, isDirectory: $0.isDirectory)
+                generation: destination.generation, isDirectory: index < sources.count ? sources[index].isDirectory : false)
         }
     }
     var valid: Bool {
-        guard NativePathCapture.valid(sources), Self.safe(destination), destination.isDirectory,
-              !destination.mount.readOnly, sources.allSatisfy({
-                  Self.safe($0) && !$0.path.isEmpty && $0.mount == destination.mount && $0.generation == destination.generation
-              }) else { return false }
-        for source in sources {
-            // Reject root moves, same-parent no-ops, self/descendant drops and
-            // overlapping sources rather than silently moving only a subset.
-            if destination.path == source.path || destination.path.hasPrefix(source.path + "/") { return false }
-            if sources.contains(where: { $0.path != source.path && $0.path.hasPrefix(source.path + "/") }) { return false }
+        guard Self.safe(destination), destination.isDirectory, !destination.mount.readOnly,
+              count > 0, count <= 256, sources.isEmpty != localSources.isEmpty else { return false }
+        if !sources.isEmpty {
+            guard NativePathCapture.valid(sources), sources.allSatisfy({ Self.safe($0) && !$0.path.isEmpty }),
+                  copy || sources.allSatisfy({ !$0.mount.readOnly && $0.mount == destination.mount && $0.generation == destination.generation }) else { return false }
+        } else {
+            guard copy, localSources.allSatisfy(\.valid) else { return false }
+        }
+        let paths = sourceURLs.map { $0.path }
+        guard Set(paths).count == paths.count else { return false }
+        for path in paths {
+            if destination.url.path == path || destination.url.path.hasPrefix(path + "/") { return false }
+            if paths.contains(where: { $0 != path && $0.hasPrefix(path + "/") }) { return false }
         }
         let next = targets
         return next.allSatisfy(Self.safe) && Set(next.map(\.path)).count == next.count &&
-            !zip(sources, next).contains(where: { $0.path == $1.path })
+            !zip(sourceURLs, next).contains(where: { $0.path == $1.url.path })
     }
-
     static func operation(mask: NSDragOperation, option: Bool) -> NSDragOperation {
-        !option && mask.contains(.move) ? .move : []
+        if option { return mask.contains(.copy) ? .copy : [] }
+        return mask.contains(.move) ? .move : (mask.contains(.copy) ? .copy : [])
     }
 }
 
 protocol NativeFileDragMoving {
     func preflight(_ plan: NativeFileDragPlan) throws
     func move(_ source: NativeOpenItem, to target: NativeOpenItem) throws
+    func copy(_ source: URL, to target: NativeOpenItem) throws
+}
+
+extension NativeFileDragMoving {
+    func copy(_ source: URL, to target: NativeOpenItem) throws { try NativeFileDragMover().copy(source, to: target) }
 }
 
 struct NativeFileDragMover: NativeFileDragMoving {
@@ -125,8 +151,11 @@ struct NativeFileDragMover: NativeFileDragMoving {
         for source in plan.sources {
             let parent = source.path.split(separator: "/").dropLast().joined(separator: "/")
             try directory(NativeOpenItem(mount: source.mount, path: parent, generation: source.generation, isDirectory: true))
-            try NativePathResolver().validate(source)
+            try NativePathResolver().validate(Self.sourceForValidation(source, copy: plan.copy))
         }
+        // Copy walks metadata first so a symlink or special file in a directory
+        // never becomes an implicit read outside the user's dragged tree.
+        if plan.copy { for url in plan.sourceURLs { try Self.validateTree(url) } }
         for target in plan.targets { try absent(target) }
     }
     func move(_ source: NativeOpenItem, to target: NativeOpenItem) throws {
@@ -135,6 +164,48 @@ struct NativeFileDragMover: NativeFileDragMoving {
         try absent(target)
         try FileManager.default.moveItem(at: source.url, to: target.url)
     }
+    static func sourceForValidation(_ item: NativeOpenItem, copy: Bool) throws -> NativeOpenItem {
+        guard copy else { return item }
+        var metadata = stat()
+        guard lstat(item.url.path, &metadata) == 0 else { throw bridgeError("无法读取复制来源。") }
+        return NativeOpenItem(mount: item.mount, path: item.path, generation: item.generation,
+                              isDirectory: metadata.st_mode & S_IFMT == S_IFDIR)
+    }
+    static func validateTree(_ url: URL) throws {
+        guard NativeLocalDragItem(url: url).valid else { throw bridgeError("拖入的本机路径无效。") }
+        var path = ""
+        for component in url.path.split(separator: "/") {
+            path += "/" + component
+            var info = stat()
+            guard lstat(path, &info) == 0, info.st_mode & S_IFMT != S_IFLNK else { throw bridgeError("来源包含符号链接或不可访问路径，未复制。") }
+        }
+        func verify(_ candidate: URL) throws {
+            var info = stat()
+            guard lstat(candidate.path, &info) == 0,
+                  [mode_t(S_IFREG), mode_t(S_IFDIR)].contains(info.st_mode & S_IFMT) else {
+                throw bridgeError("来源包含符号链接或特殊文件，未复制。")
+            }
+        }
+        try verify(url)
+        var info = stat(); guard lstat(url.path, &info) == 0 else { throw bridgeError("无法读取来源。") }
+        if info.st_mode & S_IFMT == S_IFDIR {
+            var failure: Error?
+            guard let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: nil,
+                errorHandler: { _, error in failure = error; return false }) else { throw bridgeError("无法读取来源目录。") }
+            var count = 0
+            for case let child as URL in enumerator {
+                count += 1
+                guard count <= 1_000_000 else { throw bridgeError("目录项目过多，请分批复制。") }
+                try verify(child)
+            }
+            if let failure { throw failure }
+        }
+    }
+    func copy(_ source: URL, to target: NativeOpenItem) throws {
+        try absent(target)
+        try FileManager.default.copyItem(at: source, to: target.url)
+    }
+
 }
 
 /// A multi-file move has no filesystem transaction. Preflight every item before
@@ -163,22 +234,26 @@ final class NativeFileDragPipeline {
             do {
                 try self.identity(plan)
                 let mounts = try self.resolver.mounts()
-                guard nativeValidMounts(mounts), mounts.contains(plan.destination.mount) else { throw bridgeError("CloudMount 连接已变化。") }
-                let status = try self.resolver.status(plan.destination.mount)
-                guard status.mountID == plan.destination.mount.mountID, status.root == plan.destination.mount.root,
-                      status.initialized, !status.identityBlocked else { throw bridgeError("CloudMount 挂载身份或状态无法确认。") }
+                guard nativeValidMounts(mounts), mounts.contains(plan.destination.mount), plan.sources.allSatisfy({ mounts.contains($0.mount) }) else { throw bridgeError("CloudMount 连接已变化。") }
+                var checked = Set<UUID>()
+                for mount in [plan.destination.mount] + plan.sources.map(\.mount) where checked.insert(mount.mountID).inserted {
+                    let status = try self.resolver.status(mount)
+                    guard status.mountID == mount.mountID, status.root == mount.root,
+                          status.initialized, !status.identityBlocked else { throw bridgeError("CloudMount 挂载身份或状态无法确认。") }
+                }
                 try self.resolver.validate(plan.destination)
-                for source in plan.sources { try self.resolver.validate(source) }
+                for source in plan.sources { try self.resolver.validate(NativeFileDragMover.sourceForValidation(source, copy: plan.copy)) }
                 try self.mover.preflight(plan)
                 try self.identity(plan)
-                for (source, target) in zip(plan.sources, plan.targets) {
+                for (index, target) in plan.targets.enumerated() {
                     try self.identity(plan)
                     // Recheck paths after preflight and immediately before
                     // each move. No overwrite or remote exporter fallback.
                     try self.resolver.validate(plan.destination)
-                    try self.resolver.validate(source)
+                    if index < plan.sources.count { try self.resolver.validate(NativeFileDragMover.sourceForValidation(plan.sources[index], copy: plan.copy)) }
                     try self.identity(plan)
-                    try self.mover.move(source, to: target)
+                    if plan.copy { try self.mover.copy(plan.sourceURLs[index], to: target) }
+                    else { try self.mover.move(plan.sources[index], to: target) }
                     completed += 1
                     try self.identity(plan)
                 }
@@ -188,13 +263,15 @@ final class NativeFileDragPipeline {
                 defer { self.busy = false; self.didFinish?() }
                 let current = isCurrent() && self.resolver.generations()[plan.destination.mount.root] == plan.destination.generation
                 if count > 0 && current { refresh() } else { cancel() }
-                if let error { self.report("已移动 \(count)/\(plan.sources.count) 个项目；已停止剩余移动。\n" + error.localizedDescription) }
+                if let error { self.report("已完成 \(count)/\(plan.count) 个项目；已停止剩余操作。\n" + error.localizedDescription) }
             }
         }
         return true
     }
     private func identity(_ plan: NativeFileDragPlan) throws {
-        guard resolver.generations()[plan.destination.mount.root] == plan.destination.generation else {
+        let expected = [plan.destination] + plan.sources
+        let current = resolver.generations()
+        guard expected.allSatisfy({ current[$0.mount.root] == $0.generation }) else {
             throw bridgeError("CloudMount 已卸载或重新挂载，请重新拖动项目。")
         }
     }
@@ -210,7 +287,7 @@ final class NativeFileDrag {
     private lazy var pipeline = NativeFileDragPipeline { [weak self] in self?.report($0) }
     var prepare: ((NSViewController) -> NativeOutlineRefresh?)?
     var report: (String) -> Void = { message in
-        let alert = NSAlert(); alert.messageText = "CloudMount 移动未完成"; alert.informativeText = message
+        let alert = NSAlert(); alert.messageText = "CloudMount 文件操作未完成"; alert.informativeText = message
         alert.addButton(withTitle: "好")
         if let window = NSApp.keyWindow, window.attachedSheet == nil { alert.beginSheetModal(for: window) }
     }
@@ -240,10 +317,12 @@ final class NativeFileDrag {
         return eventGenerations.filter { current[$0.key] == $0.value }
     }
 
-    func writer(node: Any, source: NSOutlineView, original: NSPasteboardWriting?) -> NSPasteboardWriting? {
+    func writer(node: Any, source: AnyObject, original: NSPasteboardWriting?) -> NSPasteboardWriting? {
         guard nativeSnapshotIsFresh(sampled, maximumAge: 35),
               case .items(let items) = NativePathCapture.capture([node], mounts: mounts, roots: roots, generations: verifiedGenerations(nativeMountGenerations())),
               let item = items.first, let key = tickets.issue(item, source: source, now: ProcessInfo.processInfo.systemUptime) else { return original }
+        if let outline = source as? NSOutlineView { outline.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true) }
+        if let grid = source as? NSCollectionView { grid.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true) }
         return NativeFileDragWriter(original: original, token: key)
     }
 
@@ -267,32 +346,59 @@ final class NativeFileDrag {
     private func plan(_ info: NSDraggingInfo, controller: NSViewController, item: AnyObject?, index: Int,
                       option: Bool) -> NativeFileDragPlan? {
         guard !pipeline.busy, nativeSnapshotIsFresh(sampled, maximumAge: 35), index == NSOutlineViewDropOnItemIndex,
-              NativeFileDragPlan.operation(mask: info.draggingSourceOperationMask, option: option) == .move,
-              !NativeDeleteShortcut.isEditing(in: controller), let source = info.draggingSource as? NSOutlineView,
-              let tokens = Self.tokens(info.draggingPasteboard) else { return nil }
+              !NativeDeleteShortcut.isEditing(in: controller), let root = nativeField(controller, "root"),
+              let location = NativeNavigationLocation.root(root) else { return nil }
+        // Never drop into the previous browser during asynchronous navigation.
+        if let host = NativeNavigation.host(controller) {
+            guard nativeField(host, "currentLocation").flatMap(NativeNavigationLocation.init) == location else { return nil }
+        }
         let generations = verifiedGenerations(nativeMountGenerations())
-        guard let sources = tickets.resolve(tokens, source: source, mounts: mounts, generations: generations,
-                                            now: ProcessInfo.processInfo.systemUptime),
-              let target = item ?? nativeField(controller, "root") as AnyObject?,
-              case .items(let values) = NativePathCapture.capture([target], mounts: mounts, roots: roots, generations: generations),
-              let destination = values.first else { return nil }
-        let result = NativeFileDragPlan(sources: sources, destination: destination)
+        let target = item ?? root as AnyObject
+        guard case .items(let values) = NativePathCapture.capture([target], mounts: mounts, roots: roots, generations: generations),
+              let destination = values.first, destination.isDirectory else { return nil }
+        let result: NativeFileDragPlan
+        if info.draggingPasteboard.types?.contains(NativeFileDragTickets.type) == true {
+            guard let source = info.draggingSource as AnyObject?, let tokens = Self.tokens(info.draggingPasteboard),
+                  let sources = tickets.resolve(tokens, source: source, mounts: mounts, generations: generations,
+                                               now: ProcessInfo.processInfo.systemUptime) else { return nil }
+            let copy = option || sources.contains { $0.mount != destination.mount || $0.mount.readOnly }
+            guard info.draggingSourceOperationMask.contains(copy ? .copy : .move) else { return nil }
+            result = NativeFileDragPlan(sources: sources, destination: destination, copy: copy)
+        } else {
+            guard info.draggingSourceOperationMask.contains(.copy),
+                  let urls = info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+                  !urls.isEmpty, urls.count <= 256 else { return nil }
+            var sources: [NativeOpenItem] = [], locals: [NativeLocalDragItem] = []
+            for url in urls {
+                guard NativeLocalDragItem(url: url).valid else { return nil }
+                if let (mount, path) = NativeSelection.local(url: url, mounts: mounts) {
+                    guard let generation = generations[mount.root] else { return nil }
+                    // External file URLs have no trustworthy directory flag. The
+                    // worker verifies the actual type; copy needs no source mutation.
+                    sources.append(NativeOpenItem(mount: mount, path: path, generation: generation, isDirectory: false))
+                } else {
+                    guard !roots.contains(where: { url.path == $0 || url.path.hasPrefix($0 + "/") }) else { return nil }
+                    locals.append(NativeLocalDragItem(url: url))
+                }
+            }
+            // Mixed mounted/unmanaged batches are ambiguous; split the drag.
+            guard sources.isEmpty || locals.isEmpty else { return nil }
+            result = NativeFileDragPlan(sources: sources, destination: destination, copy: true, localSources: locals)
+        }
         return result.valid ? result : nil
     }
 
     /// nil means native/unrelated; an empty operation means owned and rejected.
     func validate(_ info: NSDraggingInfo, controller: NSViewController, item: AnyObject?, index: Int, option: Bool) -> NSDragOperation? {
         guard claimed(info, controller: controller, item: item) else { return nil }
-        return plan(info, controller: controller, item: item, index: index, option: option) == nil ? [] : .move
+        return plan(info, controller: controller, item: item, index: index, option: option)?.operation ?? []
     }
 
     /// nil preserves the original acceptDrop, false rejects, true acknowledges
     /// an asynchronous in-process job. No original acceptDrop runs for our job.
     func accept(_ info: NSDraggingInfo, controller: NSViewController, item: AnyObject?, index: Int, option: Bool) -> Bool? {
         guard claimed(info, controller: controller, item: item) else { return nil }
-        if option { report("暂不支持按住 Option 复制；未移动任何项目。请松开 Option 后拖动以移动。"); return false }
         guard let plan = plan(info, controller: controller, item: item, index: index, option: option),
-              let tokens = Self.tokens(info.draggingPasteboard),
               let root = nativeField(controller, "root"), let identity = NativeOutlineRoot(root, mounts: mounts),
               let callback = nativeField(controller, "onRefresh") as? (() -> Void),
               let restoration = prepare?(controller) else { return false }
@@ -308,7 +414,7 @@ final class NativeFileDrag {
             restoration.begin() // capture was before mutation; arm before callback
             callback()
         }, cancel: { restoration.stop() })
-        if accepted { tickets.consume(tokens) } else { restoration.stop() }
+        if accepted { if let tokens = Self.tokens(info.draggingPasteboard) { tickets.consume(tokens) } } else { restoration.stop() }
         return accepted
     }
 
@@ -361,7 +467,7 @@ final class NativeFileDrag {
             oldLoad(object, loaded)
             guard let controller = object as? NSViewController else { return }
             for outline in nativeDescendants(controller.view, as: NSOutlineView.self) where outline.delegate as AnyObject? === object {
-                outline.registerForDraggedTypes(Array(Set(outline.registeredDraggedTypes + [NativeFileDragTickets.type])))
+                outline.registerForDraggedTypes(Array(Set(outline.registeredDraggedTypes + [NativeFileDragTickets.type, .fileURL])))
             }
         }
         func replace(_ selector: Selector, _ method: Method, _ block: IMP) {

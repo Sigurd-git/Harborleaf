@@ -98,7 +98,7 @@ struct SheruBackupDiscoveryError: Error, LocalizedError {
 /// This helper does no UI, preference writes, launches, or process termination.
 /// Expensive hashing/copying/signature checks always run off MainActor.
 public enum SheruCompatibility {
-    public static let bridgeVersion = "0.2.12"
+    public static let bridgeVersion = "0.2.13"
     public static let officialExecutableSHA256 = "59f8cba6239f1aa59dac3892d922516d30ceefdfa6e7df7d06a79f61cf6666db"
     static let officialRunnerSHA256 = "e8db130228c1469cac8d336defc866788a42f2124518c9b5f344fa7a2f8af33e"
     // Immutable official executable payload, excluding header padding and the

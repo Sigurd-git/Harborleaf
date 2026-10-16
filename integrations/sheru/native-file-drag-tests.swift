@@ -107,8 +107,8 @@ struct NativeFileDragTests {
             try check(!invalid.valid, "invalid plan rejected before any I/O")
         }
         try check(NativeFileDragPlan.operation(mask: [.generic, .move], option: false) == .move, "native move mask admitted")
-        try check(NativeFileDragPlan.operation(mask: [.copy, .move], option: true).isEmpty, "Option never becomes move")
-        try check(NativeFileDragPlan.operation(mask: [.copy], option: false).isEmpty, "copy-only source rejected")
+        try check(NativeFileDragPlan.operation(mask: [.copy, .move], option: true) == .copy, "Option forces copy")
+        try check(NativeFileDragPlan.operation(mask: [.copy], option: false) == .copy, "copy-only source accepted as copy")
         try check(NativeFileDragPlan.operation(mask: [.generic], option: false).isEmpty, "generic-only source rejected")
 
         let tickets = NativeFileDragTickets(), source = NSObject(), foreign = NSObject()
@@ -125,7 +125,7 @@ struct NativeFileDragTests {
         try check(resolve([token], stamp: "stale") == nil && resolve([token], stamp: nil) == nil, "remount/unmount invalidates tickets")
         try check(resolve([token], mounts: []) == nil, "disconnected snapshots rejected")
         try check(tickets.issue(item("", directory: true), source: source, now: 101) == nil, "cannot issue root move")
-        try check(tickets.issue(item("x", mount: readonly), source: source, now: 101) == nil, "cannot issue readonly move")
+        try check(tickets.issue(item("x", mount: readonly), source: source, now: 101) != nil, "readonly source may issue copy ticket")
         try check(tickets.issue(item("../escape"), source: source, now: 101) == nil, "cannot issue traversal ticket")
         tickets.consume([token]); try check(resolve([token]) == nil, "accepted token consumed once")
         tickets.clear(); try check(resolve([directoryToken]) == nil, "snapshot clear invalidates every ticket")

@@ -225,6 +225,13 @@ struct NativeActionsTests {
                                                      mountGenerations: generations) else { throw bridgeError("FAIL: refresh capture") }
             return refresh
         }
+        try emptyRefreshChecks(controller: controller, mount: mount, label: "outline", clear: {
+            source.loading = true; outline.reloadData()
+        }, isEmpty: { outline.numberOfRows == 0 }, replace: {
+            source.loading = false
+            source.replace(mount: mount, deletedName: "delete.txt", reverse: false)
+            outline.reloadData()
+        }, check: check)
         outline.reloadData(); expand()
         outline.selectRowIndexes(IndexSet(integer: outline.row(forItem: source.node("survivor.txt"))), byExtendingSelection: false)
         scroll.contentView.scroll(to: NSPoint(x: 0, y: 60))
@@ -593,6 +600,56 @@ struct NativeActionsTests {
         try check(replacement.stopped && nextOutline.isItemExpanded(source.node("parent")), "replacement browser restores only inside original container and root")
     }
 
+    private static func emptyRefreshChecks(controller: NSViewController, mount: NativeMount, label: String,
+                                           clear: () -> Void, isEmpty: () -> Bool, replace: @escaping () -> Void,
+                                           check: (Bool, String) throws -> Void) throws {
+        let host = RefreshContentController()
+        host.addChild(controller)
+        defer { controller.removeFromParent() }
+        var generation = "empty-generation"
+        for change in ["replacement", "navigation", "identity"] {
+            clear()
+            generation = "empty-generation"
+            host.currentLocation = RefreshLocation.remote(nodeId: "cloudmount", path: "")
+            try check(isEmpty(), "\(label) \(change) fixture starts with zero rows")
+            guard let refresh = NativeOutlineRefresh(controller: controller, mounts: [mount],
+                    mountGenerations: { [mount.root: generation] }, navigationHost: { $0.parent }) else {
+                throw bridgeError("FAIL: empty \(label) must prepare restoration for \(change)")
+            }
+            defer { refresh.stop() }
+            refresh.begin(); refresh.step()
+            try check(!refresh.stopped, "empty \(label) prepares restoration and waits for asynchronous rows")
+            if change == "navigation" {
+                // Requested location changes before the old browser root does.
+                host.currentLocation = RefreshLocation.remote(nodeId: "cloudmount", path: mount.mountID.uuidString)
+                refresh.step()
+                try check(refresh.stopped, "empty \(label) stops immediately on navigation")
+            } else if change == "identity" {
+                generation = "replacement-generation"
+                refresh.step()
+                try check(refresh.stopped, "empty \(label) stops immediately on mount identity change")
+            }
+            // Return to the original identity/location before new rows arrive;
+            // a cancelled token must stay stopped rather than become rearmed.
+            host.currentLocation = RefreshLocation.remote(nodeId: "cloudmount", path: "")
+            generation = "empty-generation"
+            var replaced = false
+            DispatchQueue.main.async {
+                replace()
+                refresh.step()
+                replaced = true
+            }
+            let deadline = ProcessInfo.processInfo.systemUptime + 2
+            while !replaced, ProcessInfo.processInfo.systemUptime < deadline {
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.002))
+            }
+            try check(replaced && !isEmpty(), "\(label) \(change) receives asynchronous new row objects")
+            try check(refresh.stopped, change == "replacement"
+                ? "empty \(label) completes restoration after first new rows appear"
+                : "cancelled empty \(label) stays stopped after \(change) reverses and new rows arrive")
+        }
+    }
+
     private static func gridMutationChecks(mount: NativeMount, check: (Bool, String) throws -> Void) throws {
         let controller = GridRefreshController()
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 320, height: 100))
@@ -612,6 +669,9 @@ struct NativeActionsTests {
             }
             grid.reloadData(); grid.layoutSubtreeIfNeeded()
         }
+        try emptyRefreshChecks(controller: controller, mount: mount, label: "grid", clear: {
+            controller.nodes = []; grid.reloadData(); grid.layoutSubtreeIfNeeded()
+        }, isEmpty: { controller.nodes.isEmpty && grid.numberOfItems(inSection: 0) == 0 }, replace: replace, check: check)
         replace()
         grid.selectionIndexPaths = [IndexPath(item: 2, section: 0), IndexPath(item: 5, section: 0)]
         scroll.contentView.scroll(to: NSPoint(x: 0, y: 120))
