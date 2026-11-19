@@ -27,9 +27,24 @@ func identityProbeCommand(t *testing.T, contents string) (string, string) {
 }
 
 func TestSSHIdentityConfigurationChangesFailClosed(t *testing.T) {
-	base := "Host identity-fixture\n HostName 127.0.0.1\n User original\n Port 12222\n IdentityFile /tmp/original-key\n ProxyJump none\n ControlPath /tmp/original-control\n ProxyCommand none\n IdentityAgent /tmp/original-agent\n CertificateFile /tmp/original-certificate\n"
-	for _, change := range [][2]string{{"127.0.0.1", "127.0.0.2"}, {"User original", "User different"}, {"12222", "12223"}, {"original-key", "different-key"}, {"ProxyJump none", "ProxyJump other"}, {"original-control", "different-control"}, {"ProxyCommand none", "ProxyCommand /usr/bin/false"}, {"original-agent", "different-agent"}, {"original-certificate", "different-certificate"}} {
-		t.Run(change[0], func(t *testing.T) {
+	const common = "Host identity-fixture\n HostName 127.0.0.1\n User original\n Port 12222\n IdentityFile /tmp/original-key\n ControlPath /tmp/original-control\n IdentityAgent /tmp/original-agent\n CertificateFile /tmp/original-certificate\n"
+	// ProxyJump and ProxyCommand compete for the same route. Exercise each
+	// with only its own directive so the other one cannot mask the change.
+	for _, change := range []struct {
+		before, after, proxy string
+	}{
+		{"127.0.0.1", "127.0.0.2", ""},
+		{"User original", "User different", ""},
+		{"12222", "12223", ""},
+		{"original-key", "different-key", ""},
+		{"ProxyJump none", "ProxyJump other", " ProxyJump none\n"},
+		{"original-control", "different-control", ""},
+		{"ProxyCommand none", "ProxyCommand /usr/bin/false", " ProxyCommand none\n"},
+		{"original-agent", "different-agent", ""},
+		{"original-certificate", "different-certificate", ""},
+	} {
+		t.Run(change.before, func(t *testing.T) {
+			base := common + change.proxy
 			command, configuration := identityProbeCommand(t, base)
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
@@ -40,7 +55,7 @@ func TestSSHIdentityConfigurationChangesFailClosed(t *testing.T) {
 			if err := guard.check(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(configuration, []byte(strings.ReplaceAll(base, change[0], change[1])), 0600); err != nil {
+			if err := os.WriteFile(configuration, []byte(strings.Replace(base, change.before, change.after, 1)), 0600); err != nil {
 				t.Fatal(err)
 			}
 			if err := guard.check(ctx); !errors.Is(err, ErrIdentityChanged) {
