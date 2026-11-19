@@ -10,7 +10,40 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	sqlite3 "github.com/mattn/go-sqlite3"
 )
+
+type saveFailure struct {
+	at         int64
+	code, path string
+}
+
+func (s *Store) recordSaveFailure(id int64, err error) {
+	if err == nil {
+		return
+	}
+	var sqliteErr sqlite3.Error
+	errors.As(err, &sqliteErr)
+	code := ""
+	switch {
+	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT), sqliteErr.Code == sqlite3.ErrFull:
+		code = "local_space"
+	case errors.Is(err, syscall.EIO), sqliteErr.Code == sqlite3.ErrIoErr, sqliteErr.Code == sqlite3.ErrCorrupt, sqliteErr.Code == sqlite3.ErrReadonly:
+		code = "local_io"
+	default:
+		return
+	}
+	s.mu.Lock()
+	p, _ := s.pathOf(id)
+	s.mu.Unlock()
+	s.lastSaveFailure.Store(&saveFailure{time.Now().Unix(), code, p})
+}
+
+// Ordinary backoff and receipt verification are automatic. Repeated confirmed
+// policy failures need intervention even though the scheduler still retries.
+const needsAttentionSQL = `(state NOT IN ('queued','retry','verify','uploading','conflict','done','cancelled','resolved') OR
+	(state IN ('retry','verify') AND tries>=2 AND reason_code IN ('authentication','permission_denied','host_trust','unsupported')))`
 
 func (s *Store) Status() (Status, error) {
 	s.mu.Lock()
@@ -40,7 +73,7 @@ func (s *Store) Status() (Status, error) {
 	s.lastSampleBytes = status.BytesTransferred
 	// Count every task, but do not decode every durable baseline while holding
 	// the foreground I/O mutex. Only the visible transfer page needs that data.
-	rows, e := s.db.Query(`SELECT node,state,error<>'' FROM ops WHERE state NOT IN ('done','cancelled','resolved')`)
+	rows, e := s.db.Query(`SELECT node,state,error<>'',available,` + needsAttentionSQL + ` FROM ops WHERE state NOT IN ('done','cancelled','resolved')`)
 	if e != nil {
 		return status, e
 	}
@@ -50,8 +83,9 @@ func (s *Store) Status() (Status, error) {
 	for rows.Next() {
 		var node int64
 		var state string
-		var failed bool
-		if e := rows.Scan(&node, &state, &failed); e != nil {
+		var failed, attention bool
+		var available int64
+		if e := rows.Scan(&node, &state, &failed, &available, &attention); e != nil {
 			rows.Close()
 			return status, e
 		}
@@ -66,7 +100,21 @@ func (s *Store) Status() (Status, error) {
 			status.Queued++
 			if failed {
 				status.Errors++
+			}
+			switch {
+			case attention:
+				status.NeedsAttention++
 				failedNodes[node] = true
+			case state == "retry":
+				status.Retrying++
+			case state == "verify":
+				status.Verifying++
+			}
+			if (state == "retry" || state == "verify") && available > now.UnixNano() && status.Online && !status.Paused && !attention {
+				next := time.Unix(0, available).Unix()
+				if status.NextAttemptAt == 0 || next < status.NextAttemptAt {
+					status.NextAttemptAt = next
+				}
 			}
 		}
 	}
@@ -93,6 +141,14 @@ func (s *Store) Status() (Status, error) {
 			}
 		}
 		o.IsDirectory = o.Base.IsDir || o.Kind == "mkdir"
+		if o.State != "retry" && o.State != "verify" {
+			o.ReasonCode = ""
+			if o.State != "conflict" && o.State != "queued" && o.State != "uploading" {
+				o.ReasonCode = "unknown_state"
+			}
+		} else if status.Online && !status.Paused && o.Available > now.UnixNano() {
+			o.NextAttemptAt = time.Unix(0, o.Available).Unix()
+		}
 		status.Transfers = append(status.Transfers, *o)
 	}
 	if e = rows.Err(); e != nil {
@@ -100,6 +156,23 @@ func (s *Store) Status() (Status, error) {
 		return status, e
 	}
 	rows.Close()
+	for i := range status.Transfers {
+		o := &status.Transfers[i]
+		if o.State != "conflict" {
+			continue
+		}
+		target := o.Path
+		if o.Kind == "move" {
+			target = o.Dest
+		}
+		if target == "" {
+			continue
+		}
+		o.ConflictOriginal = s.conflictFile(target, false, o.Node)
+		if len(o.ID) >= 12 && o.Kind != "delete" {
+			o.ConflictCopy = s.conflictFile(conflictName(target, o.ID), true, 0)
+		}
+	}
 	s.downloads.Range(func(key, value any) bool {
 		p := value.(*downloadProgress)
 		status.Transfers = append(status.Transfers, Operation{ID: fmt.Sprintf("download-%d", key.(int64)), Path: p.path, Kind: "download", State: "downloading", Bytes: p.bytes.Load(), Size: p.total})
@@ -204,6 +277,7 @@ func (s *Store) Status() (Status, error) {
 		ready[id] = v
 		return v
 	}
+	status.MissingPins = []string{}
 	for id, n := range nodes {
 		pin := isPinned(id)
 		available := isReady(id)
@@ -211,6 +285,8 @@ func (s *Store) Status() (Status, error) {
 			status.PinTotal++
 			if available {
 				status.PinReady++
+			} else {
+				status.MissingPins = append(status.MissingPins, nodePath(id))
 			}
 		}
 		badge := "online"
@@ -234,11 +310,37 @@ func (s *Store) Status() (Status, error) {
 			status.Cached[nodePath(id)] = n.Complete
 		}
 	}
+	sort.Strings(status.MissingPins)
+	if len(status.MissingPins) > 50 {
+		status.MissingPins = status.MissingPins[:50]
+	}
+	status.MinimumFreeBytes = s.opts.MinFreeBytes
+	if _, available, err := s.Usage(); err == nil {
+		free := int64(available)
+		status.FreeBytes = &free
+		if status.OutOfSpace {
+			status.SpaceShortfallBytes = max(0, s.opts.MinFreeBytes+s.spaceRequest.Load()-free)
+		}
+	}
+	if failure := s.lastSaveFailure.Load(); failure != nil {
+		status.LastSaveFailedAt, status.LastSaveFailureCode, status.LastSaveFailurePath = failure.at, failure.code, failure.path
+	}
 	if status.Online && !status.IdentityBlocked && status.Errors == 0 && status.Conflicts == 0 && !status.OutOfSpace && status.Queued+status.Uploading == 0 {
 		status.LastError = ""
 	}
 	status.BytesUsed, e = s.statusBytesUsed()
 	return status, e
+}
+
+func (s *Store) conflictFile(p string, isCopy bool, expectedID int64) *ConflictFile {
+	if normalized, err := clean(p); err != nil || normalized != p {
+		return nil
+	}
+	n, err := s.lookup(p)
+	if err != nil || (isCopy && !n.Conflict) || (expectedID != 0 && n.ID != expectedID) {
+		return nil
+	}
+	return &ConflictFile{Path: p, Size: n.Size, ModifiedAt: time.Unix(0, n.Mtime).Unix(), IsDirectory: n.Dir, Complete: n.Complete}
 }
 
 // Allocated-space display may lag by at most two seconds. Space reservation

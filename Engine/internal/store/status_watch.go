@@ -143,7 +143,7 @@ func (s *Store) WatchedStatus(paths []string) (Status, error) {
 			}
 		}
 		var pending, conflicted, failed bool
-		if err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM ops WHERE node=? AND state NOT IN ('done','cancelled','resolved')),EXISTS(SELECT 1 FROM ops WHERE node=? AND state='conflict'),EXISTS(SELECT 1 FROM ops WHERE node=? AND state NOT IN ('done','cancelled','resolved','conflict','uploading') AND error<>'')`, n.ID, n.ID, n.ID).Scan(&pending, &conflicted, &failed); err != nil {
+		if err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM ops WHERE node=? AND state NOT IN ('done','cancelled','resolved')),EXISTS(SELECT 1 FROM ops WHERE node=? AND state='conflict'),EXISTS(SELECT 1 FROM ops WHERE node=? AND `+needsAttentionSQL+`)`, n.ID, n.ID, n.ID).Scan(&pending, &conflicted, &failed); err != nil {
 			return status, err
 		}
 		if pending {

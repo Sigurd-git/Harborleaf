@@ -948,8 +948,8 @@ func TestStoreIdentityChangeBlocksReplay(t *testing.T) {
 	if !status.IdentityBlocked || status.Online || status.Queued != 1 || h.store.VolumeID() != volume {
 		t.Fatalf("changed identity not blocked with queue retained: %+v", status)
 	}
-	if err := h.store.Pause(false); err != nil {
-		t.Fatal(err)
+	if err := h.store.Pause(false); !errors.Is(err, store.ErrIdentity) {
+		t.Fatalf("changed identity resume must report the remaining block: %v", err)
 	}
 	if err := h.store.Retry(); err != nil {
 		t.Fatal(err)

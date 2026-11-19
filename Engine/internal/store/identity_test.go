@@ -120,6 +120,30 @@ func TestRuntimeSSHIdentityResumeRequiresOriginalVerifiedTarget(t *testing.T) {
 	}
 }
 
+func TestStartupIdentityMismatchResumeReturnsErrorWithoutClearingPause(t *testing.T) {
+	s := newMetadataTestStore(t)
+	if err := s.Pause(true); err != nil {
+		t.Fatal(err)
+	}
+	opts := s.opts
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	opts.Identity = "different-target"
+	reopened, err := Open(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if err := reopened.Pause(false); !errors.Is(err, ErrIdentity) {
+		t.Fatalf("resume falsely reported success for a changed startup target: %v", err)
+	}
+	status, err := reopened.Status()
+	if err != nil || !status.IdentityBlocked || !status.Paused || status.Online {
+		t.Fatalf("failed resume changed barriers: %+v %v", status, err)
+	}
+}
+
 func TestRuntimeSSHIdentityResumeChecksDurableFingerprint(t *testing.T) {
 	s := newMetadataTestStore(t)
 	s.backend = &identityProbeBackend{fingerprint: "original"}
@@ -174,5 +198,35 @@ func TestRuntimeSSHIdentityResumeCannotEraseNewerBlockOrPause(t *testing.T) {
 				t.Fatalf("discarded resume candidate leaked: %d", candidate.closed.Load())
 			}
 		})
+	}
+}
+
+// keepBoth/keepRemote only record a decision and stay available while an
+// identity block pauses replay; keepLocal would queue an upload and stays blocked.
+func TestResolveRecordsLocalDecisionsWhileIdentityBlocked(t *testing.T) {
+	s := newMetadataTestStore(t)
+	s.runtimeIdentityBlocked = true
+	s.blocked.Store(true)
+	s.paused.Store(true)
+	local := insertDispatchOperation(t, s, "upload", "local.png", "", "conflict", "")
+	if err := s.Resolve(local, "keepLocal"); !errors.Is(err, ErrIdentity) {
+		t.Fatalf("keepLocal while blocked: %v", err)
+	}
+	for _, choice := range []string{"keepBoth", "keepRemote"} {
+		id := insertDispatchOperation(t, s, "upload", choice+".png", "", "conflict", "")
+		if err := s.Resolve(id, choice); err != nil {
+			t.Fatalf("%s while blocked: %v", choice, err)
+		}
+		var state string
+		if err := s.db.QueryRow(`SELECT state FROM ops WHERE id=?`, id).Scan(&state); err != nil || state != "resolved" {
+			t.Fatalf("%s state=%q %v", choice, state, err)
+		}
+	}
+	var state string
+	if err := s.db.QueryRow(`SELECT state FROM ops WHERE id=?`, local).Scan(&state); err != nil || state != "conflict" {
+		t.Fatalf("rejected keepLocal changed state=%q %v", state, err)
+	}
+	if !s.blocked.Load() || !s.paused.Load() {
+		t.Fatal("resolving a conflict cleared the identity block")
 	}
 }

@@ -1,4 +1,4 @@
-"""Record reproducible local build inputs without credentials or test data."""
+"""Record and verify the exact sources, build metadata and artifacts for a CloudMount build."""
 from __future__ import annotations
 
 import argparse
@@ -6,65 +6,201 @@ import hashlib
 import json
 import platform
 import plistlib
+import re
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+METADATA = ROOT / "release.json"
+EXECUTABLES = (
+    "MacOS/CloudMount",
+    "MacOS/cloudmountctl",
+    "Resources/cloudmount-service",
+    "Resources/rclone",
+    "PlugIns/CloudMountFinder.appex/Contents/MacOS/CloudMountFinder",
+)
+
+
+def run(*command: str, cwd: Path | None = None) -> str:
+    return subprocess.run(command, cwd=cwd, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True, check=True).stdout.strip()
 
 
 def digest(path: Path) -> str:
-    value = hashlib.sha256()
     with path.open("rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            value.update(chunk)
-    return value.hexdigest()
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def version_tuple(version: str) -> tuple:
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,2}", version):
+        raise ValueError(f"Invalid macOS version: {version}")
+    parts = tuple(map(int, version.split(".")))
+    return parts + (0,) * (3 - len(parts))
 
 
 def source_inputs() -> dict:
-    paths = [ROOT / "Package.swift", ROOT / "Engine/go.mod", ROOT / "Engine/go.sum",
-             ROOT / "Vendor/rclone/manifest.json", ROOT / "scripts/make-icon.swift",
-             Path(__file__).resolve(), ROOT / "pyproject.toml", ROOT / "uv.lock"]
-    for directory, suffix in (("Sources", "*.swift"), ("Tests", "*.swift"),
-                              ("Tests/OfflineFaultTooling", "*.py"), ("Engine/internal", "*.go"),
-                              ("Engine/cmd", "*.go"), ("entitlements", "*.entitlements")):
-        paths.extend(sorted((ROOT / directory).rglob(suffix)))
-    paths.extend(sorted((ROOT / "scripts").glob("*.sh")))
-    paths.extend(sorted((ROOT / "scripts").glob("*.py")))
-    paths.extend(path for path in sorted((ROOT / "integrations/sheru").glob("*"))
-                 if path.is_file())
-    # Include the exact pinned dependency fork, including non-Go build inputs.
-    paths.extend(path for path in sorted((ROOT / "Engine/third_party").rglob("*"))
-                 if path.is_file())
-    files = {str(path.relative_to(ROOT)): digest(path) for path in sorted(set(paths))}
+    status = run("git", "status", "--porcelain=v1", "--untracked-files=normal", cwd=ROOT)
+    commit = run("git", "rev-parse", "HEAD", cwd=ROOT)
+    tags = run("git", "tag", "--points-at", "HEAD", cwd=ROOT).splitlines()
+    names = subprocess.check_output(
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=ROOT
+    ).decode().split("\0")
+    paths = sorted({name for name in names if name})
+    files = {}
+    for name in paths:
+        path = ROOT / name
+        if path.is_symlink():
+            files[name] = "symlink:" + str(path.readlink())
+        elif path.is_file():
+            files[name] = digest(path)
+        elif path.exists():
+            raise ValueError(f"Cannot record non-file source {name}")
+        else:
+            files[name] = "missing"
     source_hash = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
-    return {"source_sha256": source_hash, "source_files": files}
+    return {
+        "git": {"commit": commit, "tags": tags, "clean": not status},
+        "source_sha256": source_hash,
+        "source_files": files,
+    }
 
 
-def app_manifest(app: Path) -> dict:
-    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
-    executables = {}
-    for relative in ("MacOS/CloudMount", "MacOS/cloudmountctl", "Resources/cloudmount-service", "Resources/rclone",
-                     "PlugIns/CloudMountFinder.appex/Contents/MacOS/CloudMountFinder"):
-        path = app / "Contents" / relative
-        architecture = subprocess.run(["/usr/bin/lipo", "-archs", str(path)],
-                                      stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
-        executables[relative] = {"sha256": digest(path), "bytes": path.stat().st_size,
-                                 "architecture": architecture}
-    architectures = {entry["architecture"] for entry in executables.values()}
-    if len(architectures) != 1:
-        raise ValueError("App executable architectures do not match")
-    signature = subprocess.run(["/usr/bin/codesign", "-dvv", str(app)],
+def codesign_details(app: Path) -> dict:
+    signature = subprocess.run(["/usr/bin/codesign", "--display", "--verbose=4", str(app)],
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               text=True, check=True).stdout
-    result = {"version": info["CFBundleShortVersionString"], "build": info["CFBundleVersion"],
-              "created_utc": datetime.now(timezone.utc).isoformat(), "architecture": architectures.pop(),
-              "macos": platform.mac_ver()[0], **source_inputs(),
-              "unsigned_service_sha256": digest(ROOT / "Engine/bin/cloudmount-service"),
-              "executables": executables,
-              "signature": [line for line in signature.splitlines()
-                            if line.startswith(("Identifier=", "Signature=", "Authority=", "TeamIdentifier="))]}
-    return result
+                               text=True, check=True).stdout.splitlines()
+    return {
+        "identifier": next((line.removeprefix("Identifier=") for line in signature
+                            if line.startswith("Identifier=")), ""),
+        "team": next((line.removeprefix("TeamIdentifier=") for line in signature
+                      if line.startswith("TeamIdentifier=")), ""),
+        "kind": "developer-id" if any(line.startswith("Authority=Developer ID Application:")
+                                     for line in signature) else
+                "adhoc" if "Signature=adhoc" in signature else "other",
+        "hardened_runtime": any("(runtime)" in line for line in signature),
+        "secure_timestamp": any(line.startswith("Timestamp=") for line in signature),
+    }
+
+
+def read_plist(path: Path) -> dict:
+    return plistlib.loads(path.read_bytes())
+
+
+def code_entitlements(bundle: Path) -> dict:
+    content = subprocess.check_output(
+        ["/usr/bin/codesign", "--display", "--entitlements", ":-", str(bundle)],
+        stderr=subprocess.PIPE,
+    )
+    return plistlib.loads(content)
+
+
+def app_manifest(app: Path, release: dict) -> dict:
+    info = read_plist(app / "Contents/Info.plist")
+    extension = app / "Contents/PlugIns/CloudMountFinder.appex"
+    finder = read_plist(extension / "Contents/Info.plist")
+    for key, expected in (("CFBundleShortVersionString", release["version"]),
+                          ("CFBundleVersion", release["build"]),
+                          ("LSMinimumSystemVersion", release["minimum_macos"])):
+        if info.get(key) != expected or finder.get(key) != expected:
+            raise ValueError(f"Application and Finder {key} must match release.json ({expected})")
+    group = "group.com.sigurd.cloudmount"
+    group_key = "com.apple.security.application-groups"
+    for bundle in (app, extension):
+        if group not in code_entitlements(bundle).get(group_key, []):
+            raise ValueError(f"Missing App Group entitlement in {bundle.name}")
+
+    executables = {}
+    for relative in EXECUTABLES:
+        path = app / "Contents" / relative
+        architecture = run("/usr/bin/lipo", "-archs", str(path))
+        mach_info = run("/usr/bin/xcrun", "vtool", "-show-build", str(path))
+        targets = re.findall(r"^\s*minos\s+(\S+)\s*$", mach_info, flags=re.MULTILINE)
+        if len(targets) != 1 or not re.search(r"^\s*platform\s+MACOS\s*$", mach_info, re.MULTILINE):
+            raise ValueError(f"Missing or ambiguous macOS deployment target in {relative}")
+        if version_tuple(targets[0]) > version_tuple(release["minimum_macos"]):
+            raise ValueError(f"{relative} requires macOS {targets[0]}, above {release['minimum_macos']}")
+        executables[relative] = {
+            "sha256": digest(path), "bytes": path.stat().st_size,
+            "architecture": architecture, "minimum_macos": targets[0],
+        }
+
+    architectures = {entry["architecture"] for entry in executables.values()}
+    if len(architectures) != 1 or not architectures <= {"arm64", "x86_64"}:
+        raise ValueError("App executable architectures do not match")
+    finder_symbols = run("/usr/bin/xcrun", "nm", "-m", str(app / "Contents" / EXECUTABLES[-1]))
+    if "external _NSExtensionMain" not in finder_symbols:
+        raise ValueError("Finder extension is missing the system extension entry point")
+    return {
+        **release,
+        "architecture": architectures.pop(),
+        "executables": executables,
+        "signature": codesign_details(app),
+        "licensing_sha256": digest(app / "Contents/Resources/ThirdPartyLicenses/manifest.json"),
+        "troubleshooting_sha256": digest(app / "Contents/Resources/troubleshooting.md"),
+    }
+
+
+def require_distribution(app: Path, build: dict) -> None:
+    if not build["git"]["clean"]:
+        raise ValueError("Distribution requires a clean source commit")
+    if f"v{build['version']}" not in build["git"]["tags"]:
+        raise ValueError(f"Expected release tag v{build['version']} at the build commit")
+    if build["architecture"] != build["release_architecture"]:
+        raise ValueError(f"Distribution currently requires {build['release_architecture']}")
+    contents = app / "Contents"
+    nested = [contents / item for item in EXECUTABLES[1:-1]]
+    finder = contents / "PlugIns/CloudMountFinder.appex"
+    signature = build["signature"]
+    for code in (app, finder, *nested):
+        details = codesign_details(code)
+        if (details["kind"] != "developer-id" or not details["hardened_runtime"]
+                or not details["secure_timestamp"] or details["team"] != signature["team"]):
+            raise ValueError(f"Expected the same Developer ID team, hardened runtime and timestamp in {code.name}")
+    for bundle in (app, finder):
+        profile = bundle / "Contents/embedded.provisionprofile"
+        if not profile.is_file():
+            raise ValueError(f"Missing Developer ID App Group provisioning profile: {bundle.name}")
+        decoded = plistlib.loads(
+            subprocess.check_output(["/usr/bin/security", "cms", "-D", "-i", str(profile)])
+        )
+        grants = decoded.get("Entitlements", {})
+        profile_groups = grants.get("com.apple.security.application-groups", [])
+        bundle_id = read_plist(bundle / "Contents/Info.plist")["CFBundleIdentifier"]
+        identifier = grants.get("com.apple.application-identifier") or grants.get("application-identifier")
+        if (signature["team"] not in decoded.get("TeamIdentifier", [])
+                or "group.com.sigurd.cloudmount" not in profile_groups
+                or identifier != f"{signature['team']}.{bundle_id}"):
+            raise ValueError(f"Provisioning profile does not authorize this team and App Group: {bundle.name}")
+
+
+def prepare_licenses(app: Path, go_binary: str, toolchain: str) -> None:
+    resources = app / "Contents/Resources"
+    license_path = resources / "ThirdPartyLicenses/manifest.json"
+    report = json.loads(license_path.read_text())
+    modules = {(record["path"], record["version"]): record for record in report["modules"]}
+    builds = {}
+    for executable in ("cloudmount-service", "rclone"):
+        data = json.loads(run(go_binary, "version", "-m", "-json", str(resources / executable),
+                              cwd=ROOT / "Engine"))
+        if data["GoVersion"] != toolchain or not (resources / "ThirdPartyLicenses/go-runtime" / toolchain / "LICENSE").is_file():
+            raise ValueError(f"Bundled Go license differs from {executable} build toolchain")
+        for module in data["Deps"]:
+            if (module["Path"] == "github.com/rclone/rclone" and executable == "cloudmount-service"
+                    and module.get("Replace", {}).get("Path") == "./third_party/rclone"):
+                continue
+            current = modules.get((module["Path"], module["Version"]), {})
+            embedded = (resources / "ThirdPartyLicenses/embedded-notices" /
+                        f"{module['Path']}@{module['Version']}")
+            if (current.get("module_h1") != module.get("Sum") or
+                    not (current.get("license_files") or embedded.is_dir())):
+                raise ValueError(f"Missing matching license audit for {executable}: {module['Path']} {module['Version']}")
+        # Keep module identities without raw Go metadata containing user paths.
+        builds[executable] = {"go_version": data["GoVersion"], "modules": data["Deps"]}
+    report.pop("build_metadata", None)
+    report["scope"] += ". See current_builds for the executables in this package."
+    report["current_builds"] = builds
+    write_json(license_path, report)
 
 
 def write_json(output: Path, value: dict) -> None:
@@ -79,34 +215,63 @@ def main() -> None:
     parser.add_argument("app", type=Path, nargs="?")
     parser.add_argument("output", type=Path, nargs="?")
     parser.add_argument("--capture-inputs", type=Path)
+    parser.add_argument("--prepare-licenses", type=Path)
     parser.add_argument("--inputs", type=Path)
     parser.add_argument("--verify", action="store_true")
+    parser.add_argument("--verify-copy", action="store_true", help="Verify a copy inside a finished archive")
+    parser.add_argument("--distribution", action="store_true")
+    parser.add_argument("--go-binary", default="go")
     args = parser.parse_args()
+
     if args.capture_inputs:
-        if args.app or args.output or args.verify or args.inputs:
-            parser.error("--capture-inputs must be used by itself")
         write_json(args.capture_inputs, {"captured_utc": datetime.now(timezone.utc).isoformat(),
                                         **source_inputs()})
         return
+    release = json.loads(METADATA.read_text())
+    if args.prepare_licenses:
+        prepare_licenses(args.prepare_licenses.resolve(), args.go_binary, release["go_toolchain"])
+        return
     if not args.app or not args.output:
-        parser.error("app and output are required")
-    current = app_manifest(args.app)
-    if args.verify:
+        parser.error("app and build manifest path are required")
+    current = app_manifest(args.app, release)
+    if args.verify or args.verify_copy:
         recorded = json.loads(args.output.read_text())
-        for field in ("version", "build", "architecture", "source_sha256", "source_files",
-                      "executables", "signature", "unsigned_service_sha256"):
-            if recorded.get(field) != current[field]:
-                raise SystemExit(f"Release no longer matches its build manifest ({field}); rebuild before packaging")
-        print("Verified build inputs and all packaged executable hashes")
+        if not args.verify_copy:
+            current.update(source_inputs())
+        for field, value in current.items():
+            if recorded.get(field) != value:
+                raise ValueError(f"Build manifest mismatch ({field}); rebuild before packaging")
+        if args.distribution:
+            require_distribution(args.app, recorded)
+        print("Verified the application, component hashes and deployment targets")
         return
     if not args.inputs:
         parser.error("--inputs captured before the build is required")
     inputs = json.loads(args.inputs.read_text())
-    if any(inputs.get(field) != current[field] for field in ("source_sha256", "source_files")):
-        raise SystemExit("Build inputs changed during compilation; rebuild from stable sources")
-    current["inputs_captured_utc"] = inputs["captured_utc"]
+    source = source_inputs()
+    if any(inputs.get(field) != value for field, value in source.items()):
+        raise ValueError("Build inputs changed during compilation; rebuild from stable sources")
+    go_version = run(args.go_binary, "version", cwd=ROOT / "Engine")
+    if go_version.split()[2] != release["go_toolchain"]:
+        raise ValueError(f"Expected Go toolchain {release['go_toolchain']}, got {go_version}")
+    now = datetime.now(timezone.utc)
+    current.update(source)
+    current.update(
+        created_utc=now.isoformat(),
+        inputs_captured_utc=inputs["captured_utc"],
+        toolchain={
+            "host_macos": platform.mac_ver()[0],
+            "go": go_version,
+            "swift": run("/usr/bin/swift", "--version"),
+            "xcode": run("/usr/bin/xcodebuild", "-version"),
+            "sdk_macos": run("/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-version"),
+        },
+    )
     write_json(args.output, current)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+        raise SystemExit(str(error)) from None

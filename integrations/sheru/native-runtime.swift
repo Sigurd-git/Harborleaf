@@ -7,7 +7,7 @@ import Darwin
 enum NativeLoadedMarker {
     private struct Marker: Encodable {
         let version = 1
-        let bridgeVersion = "0.2.13"
+        let bridgeVersion = "0.2.15"
         let executablePath: String
         let executableSHA256: String
         let bridgeSHA256: String

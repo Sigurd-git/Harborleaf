@@ -313,12 +313,20 @@ struct NativePathActionsTests {
         try run(configure: { resolver, _ in resolver.current = [] }, success: false, error: "连接已变化")
         try run(configure: { resolver, _ in resolver.failMounts = true }, success: false, error: "CLI failure")
         try run(configure: { resolver, _ in resolver.failStatus = true }, success: false, error: "status failure")
-        for mismatch in 0..<4 {
+        for mismatch in 0..<3 {
             try run(configure: { resolver, _ in
                 resolver.value = NativeOpenStatus(mountID: mismatch == 0 ? UUID() : mount.mountID,
                     root: mismatch == 1 ? "/tmp/wrong" : mount.root, online: true,
-                    initialized: mismatch != 2, identityBlocked: mismatch == 3, badges: [:])
+                    initialized: mismatch != 2, identityBlocked: false, badges: [:])
             }, success: false, error: "身份或状态")
+        }
+        // Copy Path and Reveal in Finder only use the local mount path, so a
+        // paused SSH identity does not block them.
+        for action in [NativePathAction.copyPath, .revealInFinder] {
+            try run(action, configure: { resolver, _ in
+                resolver.value = NativeOpenStatus(mountID: mount.mountID, root: mount.root, online: false,
+                    initialized: true, identityBlocked: true, badges: [:])
+            }, success: true)
         }
         try run(configure: { resolver, _ in resolver.failMetadataAt = 2 }, success: false, error: "unsafe metadata")
         try run(configure: { resolver, _ in resolver.afterMetadata = { resolver.identities = [mount.root: "g2"] } }, success: false, error: "重新挂载")

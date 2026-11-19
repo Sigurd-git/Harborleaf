@@ -89,17 +89,33 @@ retry:
 			goto retry
 		}
 	}
+	defer s.mu.Unlock()
+	if err := s.readLocalLocked(n, buf[:count], offset); err != nil {
+		return 0, err
+	}
+	s.recordAccess(id, time.Now())
+	if count < int64(len(buf)) {
+		return int(count), io.EOF
+	}
+	return int(count), nil
+}
+
+// Called with the namespace locked and a range whose bytes are locally known.
+// The recovery exporter uses the same journal overlay without ensureRange,
+// remote access, or access-time updates.
+func (s *Store) readLocalLocked(n *Node, buf []byte, offset int64) error {
+	id, count := n.ID, int64(len(buf))
 	// Generation zero has never contained a local content edit. Every journal
 	// insertion increments it in the same transaction; restoring a remote base
 	// resets it only while deleting that journal. Avoid one SQLite query per NFS
 	// read for these clean remote files, including partially downloaded ranges.
 	var chunks []writeChunk
+	var e error
 	if n.Generation != 0 {
 		chunks, e = s.chunks(id, n.Generation, offset, offset+count)
 	}
-	defer s.mu.Unlock()
 	if e != nil {
-		return 0, e
+		return e
 	}
 	clear(buf[:count])
 	base, e := os.Open(s.content(id))
@@ -107,10 +123,10 @@ retry:
 		_, e = base.ReadAt(buf[:count], offset)
 		base.Close()
 		if e != nil && e != io.EOF {
-			return 0, e
+			return e
 		}
 	} else if !errors.Is(e, os.ErrNotExist) {
-		return 0, e
+		return e
 	}
 	for _, c := range chunks {
 		if c.offset < 0 {
@@ -124,14 +140,7 @@ retry:
 			copy(buf[lo-offset:hi-offset], c.data[lo-c.offset:hi-c.offset])
 		}
 	}
-	// Access times only choose clean cache victims. Keep reads local and merge
-	// these advisory updates; file contents and namespace mutations still commit
-	// their FULL transaction before acknowledgement.
-	s.recordAccess(id, time.Now())
-	if count < int64(len(buf)) {
-		return int(count), io.EOF
-	}
-	return int(count), nil
+	return nil
 }
 func (s *Store) hasRange(id, lo, hi int64) (bool, error) {
 	rows, e := s.db.Query(`SELECT start,end FROM ranges WHERE node=? AND end>? AND start<? ORDER BY start`, id, lo, hi)
@@ -1058,6 +1067,7 @@ func (s *Store) reserveSpace(needed int64) error {
 		return e
 	}
 	if int64(free) < s.opts.MinFreeBytes+needed {
+		s.spaceRequest.Store(needed)
 		s.space.Store(true)
 		s.mu.Lock()
 		s.lastError = "本地空间不足，新增下载已暂停；固定和待同步内容已保留"

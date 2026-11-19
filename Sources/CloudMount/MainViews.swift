@@ -12,6 +12,17 @@ enum Theme {
         case .disconnected: return .secondary
         }
     }
+    static func color(_ snapshot: MountSnapshot?) -> Color {
+        guard let snapshot else { return .secondary }
+        if snapshot.lastSaveFailedAt != nil { return .red }
+        if snapshot.identityBlocked || snapshot.actionableTransfers > 0 || snapshot.conflicts > 0 || snapshot.outOfSpace {
+            return .orange
+        }
+        if snapshot.phase == .mounted && snapshot.engineVersion >= 2 && (!snapshot.online || snapshot.paused) {
+            return .secondary
+        }
+        return color(snapshot.phase)
+    }
     static func icon(_ kind: RemoteProtocol) -> String {
         switch kind {
         case .webdav: return "globe"
@@ -26,7 +37,10 @@ struct MainView: View {
     @State private var logProfile: ConnectionProfile?
 
     private var rootNotice: Binding<AppNotice?> {
-        Binding(get: { model.editor == nil ? model.notice : nil }, set: { model.notice = $0 })
+        Binding(get: { model.editor == nil && model.recoveryID == nil ? model.notice : nil }, set: { model.notice = $0 })
+    }
+    private var recoveryProfile: Binding<ConnectionProfile?> {
+        Binding(get: { model.profiles.first { $0.id == model.recoveryID } }, set: { model.recoveryID = $0?.id })
     }
 
     var body: some View {
@@ -66,11 +80,11 @@ struct MainView: View {
                         Spacer()
                         Text("\(model.pendingCount)").monospacedDigit()
                     }.font(.caption).foregroundStyle(.secondary)
-                    if model.errorCount > 0 {
+                    if model.attentionCount > 0 {
                         HStack {
                             Label("写回失败", systemImage: "exclamationmark.triangle")
                             Spacer()
-                            Text("\(model.errorCount)").monospacedDigit()
+                            Text("\(model.attentionCount)").monospacedDigit()
                         }.font(.caption).foregroundStyle(.red)
                     }
                     Button { model.newProfile() } label: {
@@ -129,6 +143,7 @@ struct MainView: View {
             }
         }
         .sheet(item: $model.editor) { ProfileEditor(model: model, draft: $0) }
+        .sheet(item: recoveryProfile) { RecoveryPanel(model: model, profile: $0) }
         .sheet(item: $logProfile) { LogViewer(profile: $0, paths: model.paths) }
         .alert(item: rootNotice) { notice in
             Alert(title: Text(notice.title), message: Text(notice.message), dismissButton: .default(Text("知道了")))
@@ -163,8 +178,8 @@ private struct ConnectionRow: View {
                 Text(profile.name).font(.system(.body, weight: .medium)).lineLimit(1)
                 Text(profile.displayEndpoint).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 HStack(spacing: 5) {
-                    Circle().fill(Theme.color(snapshot?.phase ?? .disconnected)).frame(width: 6, height: 6)
-                    Text(snapshot?.phase.title ?? "等待读取状态")
+                    Circle().fill(Theme.color(snapshot)).frame(width: 6, height: 6)
+                    Text(snapshot?.statusTitle ?? "等待读取状态")
                     Text("· \(profile.usesOpenSSH ? "SFTP · 本机 SSH" : profile.kind.title)")
                 }.font(.caption).foregroundStyle(.secondary)
             }
@@ -259,28 +274,21 @@ private struct ConnectionDetail: View {
               snapshot.phase != .failed else { return true }
         return false
     }
-    private var offlineDeletionBannerMessage: String? {
-        // This explains the current queue, independently of the stricter deletion guard.
-        if let snapshot, snapshot.engineVersion == 2, snapshot.initialized, snapshot.phase != .failed {
-            return snapshot.hasPendingWrites ? "待同步修改已保存在本地，请同步完成后再删除连接。" : nil
-        }
-        return offlineQueueUnverified ? "离线存储已保留，待同步状态尚未确认。请重新连接核对队列；当前不能删除此连接。" : nil
-    }
-
     var body: some View {
         GeometryReader { viewport in
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 24) {
                     header
                     if let error = model.engineError { banner(error, systemImage: "exclamationmark.triangle", color: .orange) }
-                    if let snapshot {
-                        if !snapshot.lastError.isEmpty { banner(snapshot.lastError, systemImage: "exclamationmark.triangle", color: .red) }
-                        if snapshot.outOfSpace { banner("本地磁盘空间不足。请释放空间后重试，未写回文件仍需保留。", systemImage: "externaldrive.badge.exclamationmark", color: .red) }
-                        if !snapshot.message.isEmpty { banner(snapshot.message, systemImage: "info.circle", color: .secondary) }
-                        if !snapshot.migrationMessage.isEmpty { banner(snapshot.migrationMessage, systemImage: "info.circle", color: .orange) }
-                    }
-                    if let message = offlineDeletionBannerMessage {
-                        banner(message, systemImage: "info.circle", color: .orange)
+                    if let snapshot { statusMessages(snapshot) }
+                    if let notice = model.finderNotice, notice.connectionID == profile.id {
+                        HStack {
+                            banner(notice.message, systemImage: "exclamationmark.triangle", color: .orange)
+                            if let path = notice.filePath {
+                                Button("在 Finder 中显示") { model.revealFiles([path], connectionID: profile.id) }
+                            }
+                            Button("知道了") { model.finderNotice = nil }
+                        }
                     }
                     stats
                     if measuredSnapshot == nil {
@@ -324,8 +332,8 @@ private struct ConnectionDetail: View {
                 Text(profile.name).font(.title.bold()).wrappingDescription()
                 Text(profile.displayEndpoint).foregroundStyle(.secondary).wrappingDescription()
                 HStack(spacing: 8) {
-                    Circle().fill(Theme.color(snapshot?.phase ?? .disconnected)).frame(width: 7, height: 7)
-                    Text(snapshot?.phase.title ?? "等待读取状态").font(.callout.weight(.medium))
+                    Circle().fill(Theme.color(snapshot)).frame(width: 7, height: 7)
+                    Text(snapshot?.statusTitle ?? "等待读取状态").font(.callout.weight(.medium))
                     Text("· \(profile.usesOpenSSH ? "SFTP · 本机 OpenSSH" : profile.kind.title) · \(profile.readOnly ? "只读" : "读写")")
                         .font(.callout).foregroundStyle(.secondary)
                 }
@@ -340,13 +348,83 @@ private struct ConnectionDetail: View {
         }
     }
 
+    @ViewBuilder private func statusMessages(_ snapshot: MountSnapshot) -> some View {
+        if let timestamp = snapshot.lastSaveFailedAt {
+            let time = Date(timeIntervalSince1970: Double(timestamp)).formatted(date: .omitted, time: .shortened)
+            let name = snapshot.lastSaveFailurePath.map { "「\($0)」" } ?? "文件"
+            let next = snapshot.lastSaveFailureCode == "local_space" ? "请释放本机空间，或在编辑器中另存。" : "如果文档仍打开，请先在编辑器中另存到普通本机目录。"
+            HStack {
+                banner("\(time) \(name)保存未完成。\(next)", systemImage: "exclamationmark.octagon", color: .red)
+                Button("排错说明") { model.showTroubleshooting() }
+            }
+        }
+        if snapshot.identityBlocked {
+            HStack {
+                banner("已下载文件仍可打开，暂时无法保存到原位置。", systemImage: "lock.shield", color: .orange)
+                Button("查看恢复选项") { model.recoveryID = profile.id }.buttonStyle(.borderedProminent)
+            }
+        } else if snapshot.phase == .failed {
+            banner(snapshot.message.isEmpty ? "连接未能挂载。请查看日志后重试。" : snapshot.message,
+                   systemImage: "exclamationmark.triangle", color: .orange)
+            HStack {
+                Button("查看日志", action: logs)
+                Button("排错说明") { model.showTroubleshooting() }
+            }
+        } else if snapshot.phase == .mounted, snapshot.engineVersion >= 2 {
+            if snapshot.paused {
+                banner(profile.readOnly ? "已暂停同步。此连接为只读。" : "已暂停上传，本地仍可保存已完整缓存的文件。",
+                       systemImage: "pause.circle", color: .secondary)
+            } else if (snapshot.verifying ?? 0) > 0 {
+                banner("正在确认服务器是否已收到文件。应用会自动核验。", systemImage: "clock", color: .secondary)
+            } else if !snapshot.online {
+                banner("已下载的文件可离线使用。恢复联网后自动同步。", systemImage: "wifi.slash", color: .secondary)
+            } else if (snapshot.retrying ?? 0) > 0 {
+                banner("本机修改等待自动重试。", systemImage: "clock.arrow.circlepath", color: .secondary)
+            } else if snapshot.queued > 0 {
+                banner("已保存在本机，等待同步。", systemImage: "clock", color: .secondary)
+            }
+        } else if snapshot.engineVersion < 2 && !snapshot.lastError.isEmpty {
+            banner(snapshot.lastError, systemImage: "exclamationmark.triangle", color: .orange)
+        }
+        if snapshot.conflicts > 0 && !snapshot.identityBlocked {
+            HStack {
+                banner("\(snapshot.conflicts) 个文件冲突等待选择。", systemImage: "arrow.triangle.branch", color: .orange)
+                Button("查看冲突") { model.recoveryID = profile.id }
+            }
+        }
+        if snapshot.actionableTransfers > 0 && !snapshot.identityBlocked {
+            HStack {
+                banner("\(snapshot.actionableTransfers) 项传输需要处理。请查看传输列表中的原因。",
+                       systemImage: "exclamationmark.triangle", color: .orange)
+                Button("排错说明") { model.showTroubleshooting() }
+            }
+        }
+        if snapshot.outOfSpace {
+            let shortfall = snapshot.spaceShortfallBytes.flatMap { bytes in
+                bytes > 0 ? "请再释放至少 \(DisplayFormat.bytes(bytes))。" : nil
+            } ?? ""
+            HStack {
+                banner("本地空间不足，新增下载已暂停。" + shortfall, systemImage: "internaldrive", color: .orange)
+                Button("管理缓存") { model.chooseOfflineItems(profile.id, action: .evict) }
+                    .disabled(snapshot.phase != .mounted || model.isBusy(profile.id))
+            }
+        }
+        if let result = model.recoveryResults[profile.id], !snapshot.identityBlocked {
+            banner("已核验 \(result.verifiedFiles) 个文件（\(DisplayFormat.bytes(result.verifiedBytes))），\(result.remoteUpdatedFiles) 个已更新的文件将按离线设置重新下载。",
+                   systemImage: "checkmark.circle", color: Theme.accent)
+        }
+        if !snapshot.migrationMessage.isEmpty {
+            banner(snapshot.migrationMessage, systemImage: "info.circle", color: .secondary)
+        }
+    }
+
     private var stats: some View {
         VStack(spacing: 12) {
             HStack(spacing: 12) {
-                MetricCard(title: "等待上传", value: measuredSnapshot.map { String($0.queued) } ?? "—", symbol: "clock.arrow.circlepath")
+                MetricCard(title: "待同步", value: measuredSnapshot.map { String($0.queued) } ?? "—", symbol: "clock.arrow.circlepath")
                 MetricCard(title: "正在上传", value: measuredSnapshot.map { String($0.uploading) } ?? "—", symbol: "arrow.up.circle")
-                MetricCard(title: "写回失败", value: measuredSnapshot.map { String($0.errors) } ?? "—", symbol: "exclamationmark.triangle",
-                           warning: (snapshot?.errors ?? 0) > 0)
+                MetricCard(title: "需处理的传输", value: measuredSnapshot.map { String($0.actionableTransfers + $0.conflicts) } ?? "—", symbol: "exclamationmark.triangle",
+                           warning: (snapshot.map { $0.actionableTransfers + $0.conflicts } ?? 0) > 0)
             }
             HStack(spacing: 12) {
                 MetricCard(title: "实际传输速度", value: measuredSnapshot.map { DisplayFormat.speed($0.speed) } ?? "—", symbol: "speedometer")
@@ -402,7 +480,7 @@ private struct ConnectionDetail: View {
                 Button { model.chooseUpload(profile.id) } label: { Label("批量上传", systemImage: "square.and.arrow.up") }
                     .disabled(!model.canUpload(profile.id))
                 Button { Task { await model.perform(.retry, id: profile.id) } } label: { Label("重试上传", systemImage: "arrow.clockwise") }
-                    .disabled(!isLive || model.isBusy(profile.id))
+                    .disabled(!model.canRetry(profile.id))
                 Button { Task { await model.perform(.refresh, id: profile.id) } } label: { Label("刷新目录", systemImage: "arrow.triangle.2.circlepath") }
                     .disabled(!isLive || model.isBusy(profile.id))
             }
@@ -414,24 +492,27 @@ private struct ConnectionDetail: View {
                                 Text(item.path).wrappingDescription()
                                 Spacer()
                                 Text(transferLabel(item)).font(.caption).foregroundStyle(item.state == "conflict" ? Color.orange : Color.secondary)
-                                if item.state == "conflict" {
-                                    Menu("处理冲突") {
-                                        Button("保留双方，确认已处理") { Task { await model.resolveConflict(profile.id, operationID: item.id, resolution: "keepBoth") } }
-                                        Button("用本地副本覆盖原路径") { Task { await model.resolveConflict(profile.id, operationID: item.id, resolution: "keepLocal") } }
-                                            .disabled(item.isDirectory)
-                                        Button("使用远端版本，保留本地冲突副本") { Task { await model.resolveConflict(profile.id, operationID: item.id, resolution: "keepRemote") } }
-                                    }.disabled(model.isBusy(profile.id))
-                                }
+                            }
+                            if item.state == "conflict" {
+                                ConflictDetails(model: model, profile: profile, snapshot: snapshot, item: item)
+                            } else if let complete = snapshot.cached?[item.path], !item.isDirectory {
+                                Text(complete ? "本机有完整内容" : "本机内容尚不完整")
+                                    .font(.caption).foregroundStyle(.secondary)
                             }
                             if item.total > 0 {
                                 ProgressView(value: Double(item.bytes), total: Double(max(1, item.total)))
                                 Text("\(DisplayFormat.bytes(item.bytes)) / \(DisplayFormat.bytes(item.total)) · 尝试 \(item.tries) 次")
                                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                             }
-                            if !item.error.isEmpty { Text(item.error).font(.caption).foregroundStyle(.orange).wrappingDescription() }
+                            if let code = item.reasonCode, let diagnosis = ConnectionDiagnosis(rawValue: code),
+                               item.state != "conflict" {
+                                Text(diagnosis.message).font(.caption).foregroundStyle(.secondary).wrappingDescription()
+                            }
                         }.padding(12).background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
                     }
-                    if snapshot.transferItems.count > 100 { Text("冲突和结果核验优先；显示前 100 项，共 \(snapshot.transferItems.count) 项。任务均已持久保存。").font(.caption).foregroundStyle(.secondary).wrappingDescription() }
+                    if snapshot.transferItems.count > 100 {
+                        Text("显示前 100 项，冲突和结果核验优先。").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             } else if let snapshot, !snapshot.queue.isEmpty {
                 Table(snapshot.queue) {
@@ -448,8 +529,9 @@ private struct ConnectionDetail: View {
                     Image(systemName: "tray").font(.title2).foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 6) {
                         Text(offlineQueueUnverified ? "离线队列状态尚未确认" : (snapshot == nil ? "等待读取队列" : "当前没有可显示的排队文件")).font(.callout.weight(.medium))
-                        Text(offlineQueueUnverified ? "请重新连接核对持久队列；当前显示不能证明没有待同步数据。" : ((snapshot?.engineVersion ?? 1) >= 2 ? "本地编辑会进入持久队列；断网和暂停期间仍可保存完整缓存文件。" : "队列与计数来自引擎实时状态。"))
-                            .font(.caption).foregroundStyle(.secondary).wrappingDescription()
+                        if offlineQueueUnverified {
+                            Text("请重新连接核对离线队列。").font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                     Spacer()
                 }.padding(20).frame(maxWidth: .infinity, alignment: .leading).background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
@@ -466,27 +548,43 @@ private struct ConnectionDetail: View {
     private func offline(_ snapshot: MountSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Label(snapshot.phase == .mounted ? (snapshot.online ? "服务器在线" : "离线使用") : "离线存储已保留",
-                      systemImage: snapshot.phase == .mounted ? (snapshot.online ? "network" : "wifi.slash") : "externaldrive")
-                    .font(.headline).foregroundStyle(snapshot.online ? Theme.accent : Color.orange)
-                Spacer()
-                Text(snapshot.phase == .mounted ? (snapshot.paused ? "同步已暂停，本地保存可继续" : "恢复联网后自动同步") : "重新挂载后继续同步")
-                    .font(.caption).foregroundStyle(.secondary).wrappingDescription()
+                Label("离线内容", systemImage: "externaldrive")
+                    .font(.headline)
             }
             if snapshot.pinTotal > 0 {
                 ProgressView(value: Double(snapshot.pinReady), total: Double(snapshot.pinTotal))
-                Text(snapshot.pinReady == snapshot.pinTotal ? "已离线可用：\(snapshot.pinReady) 个文件和目录" : "准备离线内容：\(snapshot.pinReady) / \(snapshot.pinTotal)")
-                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                let missing = max(0, snapshot.pinTotal - snapshot.pinReady)
+                let remaining = snapshot.identityBlocked ? "等待恢复连接" :
+                    (snapshot.outOfSpace ? "等待释放空间" :
+                        (snapshot.paused ? "等待继续同步" : (snapshot.online ? "尚待下载" : "等待联网")))
+                Text(missing == 0 ? "\(snapshot.pinReady) 个文件和目录已离线可用" :
+                    "已准备 \(snapshot.pinReady) / \(snapshot.pinTotal)，\(missing) 项\(remaining)")
+                    .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                if missing > 0, let paths = snapshot.missingPins, !paths.isEmpty {
+                    DisclosureGroup("查看尚未就绪的项目") {
+                        ForEach(paths, id: \.self) { path in
+                            Text(path.isEmpty ? "连接根目录" : path).font(.caption).wrappingDescription()
+                        }
+                        if paths.count < missing {
+                            Text("显示 \(paths.count) 项，共 \(missing) 项尚未就绪。").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
             }
             VStack(alignment: .leading, spacing: 16) {
                 offlineItemButtons
-                pauseButton(snapshot)
+                Button("查看文件状态…") { model.inspectOfflineFile(profile.id) }
+                if !snapshot.identityBlocked {
+                    Button(snapshot.paused ? "继续同步" : "暂停同步") {
+                        Task { await model.perform(snapshot.paused ? .resume : .pause, id: profile.id) }
+                    }
+                }
             }.disabled(snapshot.phase != .mounted || model.isBusy(profile.id))
             Text("在 Finder 或 Sheru 原生视图中选中文件或文件夹，右键可执行相同操作；文件旁的状态图标会显示离线和同步状态。")
                 .font(.caption).foregroundStyle(.secondary).wrappingDescription()
             if !snapshot.conditionalWrites {
                 Text("此连接使用上传前版本检查，检查与提交之间仍有竞争窗口。出现冲突时，原路径保留远端版本，本地修改保存为同目录冲突副本。")
-                    .font(.caption).foregroundStyle(.orange).wrappingDescription()
+                    .font(.caption).foregroundStyle(.secondary).wrappingDescription()
             }
         }.padding(22).frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 16))
@@ -524,17 +622,15 @@ private struct ConnectionDetail: View {
         }
     }
 
-    private func pauseButton(_ snapshot: MountSnapshot) -> some View {
-        Button(snapshot.paused ? "继续同步" : "暂停同步") {
-            Task { await model.perform(snapshot.paused ? .resume : .pause, id: profile.id) }
-        }
-    }
-
     private func transferLabel(_ item: OfflineTransfer) -> String {
         switch item.state {
-        case "conflict": return "已保留双方"
-        case "verify": return "正在核验远端结果"
-        case "retry": return "等待重试"
+        case "conflict": return "等你选择"
+        case "verify": return "正在确认服务器是否已收到文件"
+        case "retry":
+            if let next = item.nextAttemptAt {
+                return "等待自动重试 · " + Date(timeIntervalSince1970: Double(next)).formatted(date: .omitted, time: .shortened)
+            }
+            return "等待自动重试"
         case "uploading": return item.total > 0 && item.bytes >= item.total ? "正在确认服务器结果" : "正在同步"
         case "downloading": return "正在下载"
         default: return "等待同步"
@@ -551,7 +647,7 @@ private struct ConnectionDetail: View {
     }
 }
 
-private extension View {
+extension View {
     func wrappingDescription() -> some View {
         self.lineLimit(nil).multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
@@ -624,6 +720,8 @@ private struct LogViewer: View {
     @Environment(\.dismiss) private var dismiss
     @State private var contents = ""
     @State private var reading = false
+    @State private var rawContents = ""
+    @State private var showRaw = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -632,11 +730,21 @@ private struct LogViewer: View {
                 Spacer()
                 if reading { ProgressView().controlSize(.small) }
                 Button("刷新") { Task { await readLog() } }.disabled(reading)
+                Button("显示完整日志文件") {
+                    NSWorkspace.shared.activateFileViewerSelecting([paths.log(profile.id)])
+                }.disabled(rawContents.isEmpty)
                 Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+            if let diagnosis = ConnectionDiagnosis.latestStartupCode(in: rawContents) {
+                Label("最近一次记录的启动问题。\(diagnosis.message)", systemImage: "info.circle")
+                    .font(.callout).wrappingDescription()
+            }
+            if profile.usesOpenSSH {
+                Toggle("显示重复的 SSH 库提示", isOn: $showRaw).toggleStyle(.checkbox)
             }
             Text(paths.log(profile.id).path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
             ScrollView([.horizontal, .vertical]) {
-                Text(contents).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                Text(showRaw ? rawContents : contents).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .topLeading).padding(16)
             }.background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
             Text("显示日志末尾最多 64 KiB。日志内容来自本地引擎文件。")
@@ -648,7 +756,7 @@ private struct LogViewer: View {
         guard !reading else { return }
         reading = true
         let url = paths.log(profile.id)
-        contents = await Task.detached(priority: .utility) {
+        let log = await Task.detached(priority: .utility) {
             guard FileManager.default.fileExists(atPath: url.path) else { return "尚无日志。挂载后可在此查看引擎记录。" }
             do {
                 let handle = try FileHandle(forReadingFrom: url)
@@ -658,6 +766,17 @@ private struct LogViewer: View {
                 return String(decoding: try handle.readToEnd() ?? Data(), as: UTF8.self)
             } catch { return "读取日志失败：\(error.localizedDescription)" }
         }.value
+        rawContents = log
+        if profile.usesOpenSSH {
+            let warning = "No host key validation is being performed"
+            let lines = log.split(separator: "\n", omittingEmptySubsequences: false)
+            let filtered = lines.filter { !$0.contains(warning) }
+            contents = filtered.joined(separator: "\n")
+            let removed = lines.count - filtered.count
+            if removed > 0 {
+                contents = "已折叠 \(removed) 条库提示。此连接使用本机 OpenSSH 校验主机。\n\n" + contents
+            }
+        } else { contents = log }
         reading = false
     }
 }

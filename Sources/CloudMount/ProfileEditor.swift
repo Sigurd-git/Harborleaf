@@ -12,6 +12,10 @@ struct ProfileEditor: View {
     @State private var scanning = false
     @State private var scanTask: Task<Void, Never>?
     @State private var saving = false
+    @State private var testing = false
+    @State private var testTask: Task<Void, Never>?
+    @State private var testResult: String?
+    @State private var testSucceeded = false
 
     init(model: AppModel, draft: ProfileDraft) {
         self.model = model
@@ -24,7 +28,7 @@ struct ProfileEditor: View {
     private var trustIdentity: [String] {
         [profile.kind.rawValue, profile.endpoint, profile.username, profile.remotePath, profile.privateKeyPath]
     }
-    private var disabled: Bool { saving || scanning || model.quitting }
+    private var disabled: Bool { saving || scanning || testing || model.quitting }
 
     private var mountName: Binding<String> {
         Binding(get: { profile.mountName ?? "" }, set: { profile.mountName = $0 })
@@ -175,12 +179,19 @@ struct ProfileEditor: View {
                 }
             }
             .formStyle(.grouped)
-            .disabled(saving || model.quitting)
+            .disabled(saving || testing || model.quitting)
             Divider()
+            if let testResult {
+                Label(testResult, systemImage: testSucceeded ? "checkmark.circle" : "exclamationmark.triangle")
+                    .font(.callout).foregroundStyle(testSucceeded ? Theme.accent : Color.orange)
+                    .wrappingDescription().padding(.horizontal, 20).padding(.top, 12)
+            }
             HStack {
                 if saving { ProgressView().controlSize(.small); Text("正在保存…").foregroundStyle(.secondary) }
+                if testing { ProgressView().controlSize(.small) }
+                Button("测试连接", action: testConnection).disabled(disabled)
                 Spacer()
-                Button("取消") { scanTask?.cancel(); model.editor = nil }
+                Button("取消") { scanTask?.cancel(); testTask?.cancel(); model.editor = nil }
                     .keyboardShortcut(.cancelAction).disabled(saving)
                 Button("保存连接") {
                     saving = true
@@ -210,7 +221,10 @@ struct ProfileEditor: View {
         .onChange(of: profile.knownHostsPath) { _, path in
             if !path.isEmpty { profile.hostKeys = ""; verification = nil }
         }
-        .onDisappear { scanTask?.cancel() }
+        .onChange(of: profile) { _, _ in testResult = nil }
+        .onChange(of: secret.password) { _, _ in testResult = nil }
+        .onChange(of: secret.keyPassphrase) { _, _ in testResult = nil }
+        .onDisappear { scanTask?.cancel(); testTask?.cancel() }
         .sheet(item: $verification) { result in
             HostTrustConfirmation(verification: result) {
                 // The captured identity must still be the one the user is inspecting.
@@ -222,6 +236,26 @@ struct ProfileEditor: View {
         }
         .alert(item: $model.notice) { notice in
             Alert(title: Text(notice.title), message: Text(notice.message), dismissButton: .default(Text("知道了")))
+        }
+    }
+
+    private func testConnection() {
+        testResult = nil
+        testing = true
+        let candidate = profile
+        let credentials = secret
+        testTask = Task {
+            defer { testing = false }
+            do {
+                try await model.testConnection(candidate, secret: credentials)
+                guard !Task.isCancelled else { return }
+                testSucceeded = true
+                testResult = "连接成功，可以读取远端目录。"
+            } catch {
+                guard !Task.isCancelled else { return }
+                testSucceeded = false
+                testResult = error.localizedDescription
+            }
         }
     }
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/textproto"
 	"os"
 	"strings"
 	"syscall"
@@ -13,7 +14,35 @@ import (
 	sftpprotocol "github.com/pkg/sftp"
 	rclonesftp "github.com/rclone/rclone/backend/sftp"
 	"github.com/rclone/rclone/fs"
+	"golang.org/x/crypto/ssh/knownhosts"
 )
+
+var errAuthentication = errors.New("remote authentication failed")
+var errPermission = errors.New("remote access denied")
+
+// DiagnosticCode exposes only confirmed causes, never a server's free text.
+func DiagnosticCode(err error) string {
+	var hostKey *knownhosts.KeyError
+	var ftp *textproto.Error
+	var sftp *sftpprotocol.StatusError
+	switch {
+	case errors.Is(err, ErrIdentityChanged):
+		return "identity_changed"
+	case errors.Is(err, rclonesftp.ErrSSHHostKeyVerification), errors.As(err, &hostKey):
+		return "host_trust"
+	case errors.Is(err, errAuthentication), errors.Is(err, rclonesftp.ErrSSHPermissionDenied), errors.As(err, &ftp) && ftp.Code == 530:
+		return "authentication"
+	case errors.Is(err, errPermission), errors.Is(err, os.ErrPermission), errors.As(err, &sftp) && sftp.Code == 3:
+		return "permission_denied"
+	case errors.Is(err, ErrNotFound), errors.Is(err, fs.ErrorIsFile):
+		return "directory"
+	case errors.Is(err, ErrUnsupported):
+		return "unsupported"
+	case errors.Is(err, ErrOffline), errors.Is(err, context.DeadlineExceeded):
+		return "network"
+	}
+	return ""
+}
 
 // New constructs an adapter without changing process environment or rclone's
 // global configuration. Options are the lowercase, unprefixed Swift values.
@@ -123,6 +152,10 @@ func remoteError(operation string, err error) error {
 func statusError(operation string, status int) error {
 	var kind error
 	switch status {
+	case 401:
+		kind = errAuthentication
+	case 403:
+		kind = errPermission
 	case 404, 410:
 		kind = ErrNotFound
 	case 409, 412:

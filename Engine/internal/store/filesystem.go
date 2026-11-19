@@ -856,7 +856,8 @@ func (s *Store) enqueue(tx *sql.Tx, n *Node, kind, p, dest string, base remote.V
 	_, e = tx.Exec(`INSERT INTO ops(id,node,kind,path,dest,base,generation,size,mtime,state,available,depends) VALUES(?,?,?,?,?,?,?,?,?,'queued',?,?)`, uuid(), n.ID, kind, p, dest, encode(base), n.Generation, n.Size, n.Mtime, available, encode(deps))
 	return e
 }
-func (s *Store) writeAt(id int64, data []byte, offset int64) (int, error) {
+func (s *Store) writeAt(id int64, data []byte, offset int64) (count int, resultErr error) {
+	defer func() { s.recordSaveFailure(id, resultErr) }()
 	if e := s.editable(); e != nil {
 		return 0, e
 	}
@@ -916,7 +917,8 @@ func (s *Store) writeAt(id int64, data []byte, offset int64) (int, error) {
 	s.signal()
 	return len(data), nil
 }
-func (s *Store) truncate(id, size int64) error {
+func (s *Store) truncate(id, size int64) (resultErr error) {
+	defer func() { s.recordSaveFailure(id, resultErr) }()
 	if e := s.editable(); e != nil {
 		return e
 	}

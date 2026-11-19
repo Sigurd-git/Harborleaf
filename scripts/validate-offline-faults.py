@@ -10,6 +10,7 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 import platform
 from pathlib import Path
 import secrets
@@ -30,7 +31,7 @@ BOUNDARIES = (
 KINDS = ("webdav", "ftp", "sftp")
 EARLY = BOUNDARIES[:2]
 DEFAULT_OUTPUT = ROOT / ".test-work" / "offline-faults" / "latest.json"
-UV = "/Users/sigurd/.local/bin/uv"
+UV = os.environ.get("CLOUDMOUNT_UV") or shutil.which("uv") or str(Path.home() / ".local/bin/uv")
 
 
 def digest(data: bytes) -> str:
@@ -118,8 +119,9 @@ def verify_database(evidence: dict, operation_id: str, volume: str,
 
 
 class Fixture:
-    def __init__(self, kind: str, work: Path):
+    def __init__(self, kind: str, work: Path, rclone: Path):
         self.kind, self.work = kind, work
+        self.rclone = rclone
         self.process = None
         self.log = None
         self.port = 0
@@ -143,8 +145,7 @@ class Fixture:
         self.port = state["port"]
         require(0 < self.port <= 65535, "fixture did not bind a random loopback port")
         # Only the fixture's documented test password is passed to obscure.
-        rclone = ROOT / "Vendor" / "rclone" / ("arm64" if platform.machine() == "arm64" else "amd64") / "rclone"
-        password = subprocess.run([str(rclone), "obscure", "local-fixture-only"],
+        password = subprocess.run([str(self.rclone), "obscure", "local-fixture-only"],
                                   capture_output=True, text=True, check=True, timeout=10).stdout.strip()
         options = {"host": "127.0.0.1", "port": str(self.port),
                    "user": "cloudmount-test", "pass": password}
@@ -246,7 +247,7 @@ class Service:
 
 
 def run_case(kind: str, boundary: str, executable: Path, session: Path,
-             timeout: float) -> dict:
+             timeout: float, rclone: Path) -> dict:
     work = session / f"{kind}-{boundary}-{uuid.uuid4().hex[:8]}"
     work.mkdir(mode=0o700)
     for folder in ("remote", "input", "mount"):
@@ -263,7 +264,7 @@ def run_case(kind: str, boundary: str, executable: Path, session: Path,
               "volumeID": volume, "identity": identity, "expected_bytes": len(payload),
               "expected_sha256": expected_hash, "evidence": {}, "cleanup": {}}
     evidence = report["evidence"]
-    fixture = Fixture(kind, work)
+    fixture = Fixture(kind, work, rclone)
     services = []
     mounted = False
     ports = available_ports()
@@ -457,6 +458,10 @@ def main() -> None:
     parser.add_argument("--binary", type=Path,
                         default=ROOT / "Engine" / "bin" / "cloudmount-service",
                         help="Exact service executable to validate (fingerprinted for the full run)")
+    vendor_arch = "arm64" if platform.machine() == "arm64" else "amd64"
+    parser.add_argument("--rclone-binary", type=Path,
+                        default=ROOT / "Vendor/rclone" / vendor_arch / "rclone",
+                        help="Bundled rclone binary used to obscure the fixture password")
     parser.add_argument("--read-mounted", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--file-name", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -490,6 +495,7 @@ def main() -> None:
     require(platform.system() == "Darwin", "Darwin is required for actual mount acceptance")
     require(args.timeout > 0, "timeout must be positive")
     require(Path(UV).is_file(), "uv is required")
+    require(os.access(args.rclone_binary, os.X_OK), "Fixture rclone binary must be executable")
     executable = binary
     session = ROOT / ".test-work" / "offline-faults" / uuid.uuid4().hex
     session.mkdir(parents=True, mode=0o700)
@@ -505,7 +511,7 @@ def main() -> None:
             require(digest(executable.read_bytes()) == report["service_sha256"],
                     "service binary changed during acceptance; rerun with one fixed executable")
             print(f"{kind}: {boundary}", flush=True)
-            case = run_case(kind, boundary, executable, session, args.timeout)
+            case = run_case(kind, boundary, executable, session, args.timeout, args.rclone_binary.resolve())
             case["service_sha256_after"] = digest(executable.read_bytes())
             if case["service_sha256_after"] != binary_hash:
                 case["passed"] = False

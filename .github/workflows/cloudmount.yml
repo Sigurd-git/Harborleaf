@@ -1,0 +1,60 @@
+name: CloudMount checks and candidate
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      CLOUDMOUNT_OUTPUT_DIR: ${{ github.workspace }}/.test-work/cloudmount-candidate
+      CLOUDMOUNT_ARCH: arm64
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: Engine/go.mod
+          cache-dependency-path: |
+            Engine/go.sum
+            Engine/third_party/rclone/go.sum
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+      - name: Sync locked fixture dependencies
+        run: uv sync --locked
+      - name: Test Swift and Go
+        run: |
+          swift test
+          cd Engine
+          go test -mod=readonly ./...
+      - name: Build and verify install archives
+        run: |
+          bash scripts/build-app.sh
+          bash scripts/package-release.sh
+      - name: Exercise isolated upload fault recovery
+        run: |
+          resources="$CLOUDMOUNT_OUTPUT_DIR/CloudMount.app/Contents/Resources"
+          uv run --locked python scripts/validate-offline-faults.py --run --kind all \
+            --boundary after-remote-mutation --binary "$resources/cloudmount-service" \
+            --rclone-binary "$resources/rclone" \
+            --output "$CLOUDMOUNT_OUTPUT_DIR/fault-acceptance.json"
+      - name: Attach the local test candidate
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: cloudmount-candidate-arm64
+          if-no-files-found: error
+          include-hidden-files: true # The selected files are under the ignored .test-work directory.
+          path: |
+            ${{ env.CLOUDMOUNT_OUTPUT_DIR }}/*.dmg
+            ${{ env.CLOUDMOUNT_OUTPUT_DIR }}/*.zip
+            ${{ env.CLOUDMOUNT_OUTPUT_DIR }}/build-manifest.json
+            ${{ env.CLOUDMOUNT_OUTPUT_DIR }}/fault-acceptance.json
+            ${{ env.CLOUDMOUNT_OUTPUT_DIR }}/SHA256SUMS.txt

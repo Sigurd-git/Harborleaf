@@ -1,63 +1,147 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-app="$PWD/dist/CloudMount.app"
-[[ -d "$app" ]] || { echo 'Run scripts/build-app.sh first' >&2; exit 2; }
+repo="$PWD"
+mode=local
+if [[ $# -eq 1 && "$1" == --notarize ]]; then
+  mode=distribution
+elif [[ $# -ne 0 ]]; then
+  echo "Usage: $0 [--notarize]" >&2
+  exit 2
+fi
+output="${CLOUDMOUNT_OUTPUT_DIR:-$repo/dist}"
+output=$(cd "$output" && pwd -P)
+app="$output/CloudMount.app"
+manifest="$output/build-manifest.json"
+[[ -d "$app" && -f "$manifest" ]] || { echo 'Run scripts/build-app.sh first.' >&2; exit 2; }
+lock="$output/.cloudmount-release.lock"
+mkdir "$lock" || { echo "Build or packaging already in progress in $output" >&2; exit 2; }
+mount_path="$lock/mounted"
+mounted=0
+cleanup() {
+  if [[ $mounted == 1 ]]; then
+    /usr/bin/hdiutil detach "$mount_path" || {
+      echo "Could not detach $mount_path. Clean up the temporary release directory after unmounting." >&2
+      return
+    }
+  fi
+  rm -rf "$lock"
+}
+trap cleanup EXIT
+cloudmount_uv="${CLOUDMOUNT_UV:-$(command -v uv || true)}"
+cloudmount_uv="${cloudmount_uv:-$HOME/.local/bin/uv}"
+flags=()
+if [[ "$mode" == distribution ]]; then
+  flags=(--distribution)
+  : "${CLOUDMOUNT_SIGN_IDENTITY:?Set the Developer ID Application signing identity.}"
+  : "${CLOUDMOUNT_NOTARY_PROFILE:?Set the Apple notary Keychain profile name.}"
+  [[ "$CLOUDMOUNT_SIGN_IDENTITY" != "-" ]] || { echo "Developer ID signing is required." >&2; exit 2; }
+fi
 /usr/bin/codesign --verify --deep --strict "$app"
-version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")
-[[ "$version" == '0.2.13' ]] || { echo 'Build CloudMount 0.2.13 before packaging' >&2; exit 2; }
-arch=$(/usr/bin/lipo -archs "$app/Contents/MacOS/CloudMount")
-[[ "$arch" == 'arm64' || "$arch" == 'x86_64' ]] || { echo 'Expected one supported architecture' >&2; exit 2; }
-for executable in MacOS/cloudmountctl Resources/cloudmount-service Resources/rclone PlugIns/CloudMountFinder.appex/Contents/MacOS/CloudMountFinder; do
-  [[ -x "$app/Contents/$executable" ]] || { echo "Missing executable: $executable" >&2; exit 2; }
-  [[ $(/usr/bin/lipo -archs "$app/Contents/$executable") == "$arch" ]] || { echo "Architecture mismatch: $executable" >&2; exit 2; }
-done
-cloudmount_uv="${CLOUDMOUNT_UV:-$HOME/.local/bin/uv}"
-[[ -f dist/build-manifest.json ]] || { echo 'Missing build-time manifest; rebuild the app' >&2; exit 2; }
-"$cloudmount_uv" run python scripts/release-manifest.py "$app" dist/build-manifest.json --verify
-stage=$(mktemp -d "$PWD/dist/package-stage.XXXXXX")
-trap 'rm -rf "$stage"' EXIT
+"$cloudmount_uv" run --locked python scripts/release-manifest.py "$app" "$manifest" \
+  --verify ${flags[@]+"${flags[@]}"}
+version=$(/usr/bin/plutil -extract version raw release.json)
+build=$(/usr/bin/plutil -extract build raw release.json)
+minimum=$(/usr/bin/plutil -extract minimum_macos raw release.json)
+arch=$(/usr/bin/plutil -extract architecture raw "$manifest")
+sheru_app=$(/usr/bin/plutil -extract sheru.app_version raw release.json)
+sheru_bridge=$(/usr/bin/plutil -extract sheru.bridge_version raw release.json)
+base="CloudMount-$version-$arch"
+if [[ "$mode" == local ]]; then
+  base="$base-local"
+  provenance="此包用于本机试用，发行签名及公证状态见正式 Release。"
+else
+  provenance="此包使用 Developer ID 签名并通过 Apple 公证。"
+fi
+
+stage="$lock/package"
+mkdir -p "$stage/Documentation/docs"
 /usr/bin/ditto "$app" "$stage/CloudMount.app"
 ln -s /Applications "$stage/Applications"
-mkdir -p "$stage/Documentation/docs" "$stage/Documentation/Engine/internal/remote" "$stage/Documentation/Engine/third_party/rclone"
-for document in README.md docs/file-operations-0.2.13.md docs/finder-actions-0.2.12.md docs/finder-behavior-0.2.11.md docs/unmount-0.2.10.md docs/thumbnails-0.2.9.md docs/local-open-0.2.8.md docs/usability-0.2.7.md docs/optimization-0.2.6.md docs/sheru-badges-0.2.5.md docs/migration-0.2.md docs/third-party-licenses.md docs/sheru-native-0.2.3.md docs/permanent-delete-0.2.1.md docs/finder-optimization-0.2.1.md docs/optimization-0.2.2.md docs/validation-0.2.md; do
-  [[ -f "$document" ]] || { echo "Missing release document: $document" >&2; exit 2; }
-  cp "$document" "$stage/Documentation/$document"
-done
-cp Engine/internal/remote/README.md "$stage/Documentation/Engine/internal/remote/README.md"
-cp docs/investigation.md docs/offline-service-contract.md "$stage/Documentation/docs/"
-# Ship the current sanitized acceptance record, not historical raw fixtures,
-# machine paths or reports for retired integrations.
-for evidence in docs/validation-file-operations-0.2.13.json docs/validation-unmount-0.2.10.json docs/validation-thumbnails-0.2.9.json docs/validation-local-open-0.2.8.json docs/validation-usability-0.2.7.json docs/validation-optimization-0.2.6.json; do
-  [[ -f "$evidence" ]] || { echo "Missing final acceptance record: $evidence" >&2; exit 2; }
-  cp "$evidence" "$stage/Documentation/$evidence"
-done
-cp Engine/third_party/rclone/PATCHES.md "$stage/Documentation/Engine/third_party/rclone/"
-cat > "$stage/安装与迁移.md" <<'INSTRUCTIONS'
-# CloudMount 0.2.13 本机安装
+cp README.md CHANGELOG.md "$stage/Documentation/"
+cp docs/guide.md docs/troubleshooting.md "$stage/Documentation/docs/"
+cp "$manifest" "$stage/Documentation/build-manifest.json"
+cat > "$stage/安装与迁移.md" <<INSTRUCTIONS
+# CloudMount $version 安装与迁移
 
-本版本增加 Sheru 跨连接与本地拖入复制、Option 复制、图标视图拖放及新建文件与文件夹自动编号。保留快速导航后的粘贴目标保护、复制路径、在 Finder 中显示和目录展开恢复。保留 Sheru 原生视图中完整缓存的 .ai 文件生成内容缩略图，提供空格 Quick Look、所有普通文件直接打开、打开方式及文件夹拖入 Favorites。保留同步图标与 VectorCraft 原位编辑。保留自定义挂载位置、收藏、快捷删除及目录展开状态。保留原生视图、离线右键操作、单一侧栏入口和永久删除策略。
+构建 ${build}，${arch}。二进制部署目标为 macOS ${minimum}。实际测试范围见更新日志。
 
-先在旧应用中安全推出连接，等待写回完成并正常退出，再将 CloudMount.app 拖到 Applications。
+$provenance
 
-[迁移步骤](Documentation/docs/migration-0.2.md) · [本版使用与界面实测](Documentation/docs/file-operations-0.2.13.md) · [服务性能与故障实测](Documentation/docs/optimization-0.2.6.md)
+先安全推出旧连接并退出应用，保留旧版与连接的数据备份，再把 CloudMount.app 拖入「应用程序」。
 
-本包 Sheru/ 仅含 CloudMount 连接器和本机兼容桥接源码，不含修改后的 Sheru 应用。桥接只接受核验过的官方 arm64 0.1.17，完整备份、签名范围及回退方式见文档。仅安装连接器不能启用逐文件徽标。Marta 插件不再随本版本分发。
+[首次使用与迁移](Documentation/docs/guide.md) · [按提示排错](Documentation/docs/troubleshooting.md) · [更新日志](Documentation/CHANGELOG.md)
 
-本机包使用 ad hoc 签名，尚未公证；Finder 普通窗口图标的验收状态请查看附带记录。
+Finder 可独立使用。Sheru 连接器与可选桥接请参阅 [Sheru 指南](https://github.com/Sigurd-git/cloudmount/blob/main/integrations/sheru/README.md)。原生桥接 ${sheru_bridge} 对应官方 Apple Silicon Sheru ${sheru_app}。
 INSTRUCTIONS
-if [[ -d Vendor/licenses ]]; then /usr/bin/ditto Vendor/licenses "$stage/Documentation/Vendor/licenses"; fi
-mkdir -p "$stage/Sheru"
-cp integrations/sheru/manifest.json integrations/sheru/extension.js integrations/sheru/install.sh integrations/sheru/README.md integrations/sheru/patch-native.py integrations/sheru/native-bridge.swift integrations/sheru/native-badges.swift integrations/sheru/native-watch.swift integrations/sheru/native-runtime.swift integrations/sheru/native-actions.swift integrations/sheru/native-open.swift integrations/sheru/native-open-tests.swift integrations/sheru/native-thumbnails.swift integrations/sheru/native-thumbnails-tests.swift integrations/sheru/native-thumbnail-render.swift integrations/sheru/native-preview.swift integrations/sheru/native-preview-tests.swift integrations/sheru/native-navigation.swift integrations/sheru/native-navigation-tests.swift integrations/sheru/native-path-actions.swift integrations/sheru/native-path-actions-tests.swift integrations/sheru/native-file-drag.swift integrations/sheru/native-file-drag-tests.swift integrations/sheru/native-grid-drag.swift integrations/sheru/native-grid-drag-tests.swift integrations/sheru/native-create.swift integrations/sheru/native-create-tests.swift integrations/sheru/native-transfer-tests.swift integrations/sheru/native-favorites-drag-tests.swift integrations/sheru/native-open-with.swift integrations/sheru/native-favorites-drag.swift integrations/sheru/native-thumbnail-render-tests.swift integrations/sheru/native-bootstrap.m integrations/sheru/native-bridge-tests.swift integrations/sheru/native-watch-tests.swift integrations/sheru/native-actions-tests.swift integrations/sheru/test_runner.py "$stage/Sheru/"
-mkdir -p "$stage/Documentation/integrations/sheru"
-cp integrations/sheru/README.md "$stage/Documentation/integrations/sheru/"
-cp dist/build-manifest.json "$stage/Documentation/build-manifest.json"
-dmg="$PWD/dist/CloudMount-$version-$arch.dmg"
-zip="$PWD/dist/CloudMount-$version-$arch.zip"
-/usr/bin/hdiutil create -volname "CloudMount $version" -srcfolder "$stage" -format UDZO -ov "$dmg"
-rm -f "$zip"
+
+notarize() {
+  local archive="$1" report="$2"
+  if ! /usr/bin/xcrun notarytool submit "$archive" --keychain-profile "$CLOUDMOUNT_NOTARY_PROFILE" \
+    --wait --output-format json > "$report"; then
+    echo "Apple notarization could not complete for $(basename "$archive")." >&2
+    return 1
+  fi
+  local status id
+  status=$(/usr/bin/plutil -extract status raw "$report")
+  id=$(/usr/bin/plutil -extract id raw "$report")
+  printf '%s %s %s\n' "$(basename "$archive")" "$status" "$id" >> "$lock/notarization.txt"
+  if [[ "$status" != Accepted ]]; then
+    cp "$lock/notarization.txt" "$output/$base-notarization-failed.txt"
+    echo "Apple did not accept $(basename "$archive"). Check the recorded submission with notarytool log." >&2
+    return 1
+  fi
+}
+if [[ "$mode" == distribution ]]; then
+  /usr/bin/syspolicy_check notary-submission "$stage/CloudMount.app"
+  /usr/bin/ditto -c -k --keepParent "$stage/CloudMount.app" "$lock/for-notary.zip"
+  notarize "$lock/for-notary.zip" "$lock/app-notary.json"
+  /usr/bin/xcrun stapler staple "$stage/CloudMount.app"
+  /usr/bin/xcrun stapler validate "$stage/CloudMount.app"
+fi
+
+dmg="$lock/$base.dmg"
+zip="$lock/$base.zip"
+/usr/bin/hdiutil create -volname "CloudMount $version" -srcfolder "$stage" -format UDZO "$dmg"
 /usr/bin/ditto -c -k --sequesterRsrc "$stage" "$zip"
-"$cloudmount_uv" run python scripts/normalize-zip-utf8.py "$zip"
-/usr/bin/shasum -a 256 "$dmg" "$zip" > "$PWD/dist/SHA256SUMS.txt"
-echo "Packaged: $dmg"
-echo "Packaged: $zip"
+"$cloudmount_uv" run --locked python scripts/normalize-zip-utf8.py "$zip"
+if [[ "$mode" == distribution ]]; then
+  /usr/bin/codesign --sign "$CLOUDMOUNT_SIGN_IDENTITY" --timestamp "$dmg"
+  /usr/bin/codesign --verify --strict "$dmg"
+  notarize "$dmg" "$lock/dmg-notary.json"
+  /usr/bin/xcrun stapler staple "$dmg"
+  /usr/bin/xcrun stapler validate "$dmg"
+  /usr/sbin/spctl --assess --type open --context context:primary-signature "$dmg"
+fi
+
+verify_payload() {
+  local directory="$1" unpacked="$1/CloudMount.app"
+  /usr/bin/codesign --verify --deep --strict "$unpacked"
+  "$cloudmount_uv" run --locked python scripts/release-manifest.py "$unpacked" "$manifest" \
+    --verify-copy ${flags[@]+"${flags[@]}"}
+  "$cloudmount_uv" run --locked python scripts/verify-release-artifacts.py "$directory" "$manifest"
+  if [[ "$mode" == distribution ]]; then
+    /usr/bin/xcrun stapler validate "$unpacked"
+    /usr/bin/syspolicy_check distribution "$unpacked"
+  fi
+}
+mkdir "$lock/unpacked" "$mount_path"
+/usr/bin/ditto -x -k "$zip" "$lock/unpacked"
+verify_payload "$lock/unpacked"
+/usr/bin/hdiutil verify "$dmg"
+/usr/bin/hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount_path" "$dmg"
+mounted=1
+verify_payload "$mount_path"
+/usr/bin/hdiutil detach "$mount_path"
+mounted=0
+
+(
+  cd "$lock"
+  /usr/bin/shasum -a 256 "$base.dmg" "$base.zip" > SHA256SUMS.txt
+  /usr/bin/shasum -a 256 -c SHA256SUMS.txt
+)
+mv "$dmg" "$zip" "$lock/SHA256SUMS.txt" "$output/"
+if [[ "$mode" == distribution ]]; then
+  mv "$lock/notarization.txt" "$output/$base-notarization.txt"
+fi
+echo "Packaged and verified: $output/$base.{dmg,zip}"

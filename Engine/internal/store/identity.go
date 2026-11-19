@@ -15,7 +15,7 @@ func (s *Store) resumeOriginalIdentity() error {
 	s.identityResume.Lock()
 	defer s.identityResume.Unlock()
 	s.mu.Lock()
-	if !s.runtimeIdentityBlocked {
+	if !s.blocked.Load() {
 		s.mu.Unlock()
 		return nil
 	}

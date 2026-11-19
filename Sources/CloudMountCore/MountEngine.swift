@@ -304,6 +304,46 @@ public actor MountEngine {
         defer { disconnects.removeValue(forKey: id) }
         try await awaitDisconnect(task)
     }
+
+    /// A positive occupancy check aborts quit before the first volume is ejected.
+    public func preflightTermination(_ id: UUID) async throws -> Bool {
+        let path: String
+        if let runtime = offline[id] {
+            let record = runtime.record
+            guard LegacyMountEngine.mounted(record.mountPath, exportName: record.exportName) else { return false }
+            path = record.mountPath
+        } else {
+            guard !invalidJournals.contains(id) else { throw CloudMountError.engine("会话记录无法校验。") }
+            guard let record = try readLegacy(id) else { return false }
+            try validateLegacy(record, id: id)
+            guard LegacyMountEngine.mounted(record) else { return false }
+            path = record.mountPath
+        }
+        try await MountUnmount.checkOccupancy(mountPath: path)
+        return true
+    }
+
+    public func restoreAfterFailedTermination(_ profile: ConnectionProfile, secret: ConnectionSecret) async throws {
+        let id = profile.id
+        if let runtime = offline[id], runtime.record.owned {
+            guard disconnects[id] == nil, busy.insert(id).inserted else {
+                throw CloudMountError.pending("连接仍在执行操作。")
+            }
+            defer { busy.remove(id) }
+            try await waitForObservation(id)
+            let record = runtime.record
+            _ = try await record.control.status()
+            if !LegacyMountEngine.mounted(record.mountPath, exportName: record.exportName) {
+                try await attach(record)
+            }
+            _ = try await observe(runtime)
+            try save(runtime)
+        } else if try await legacy.restoreMountedSession(id) {
+            legacyIDs = Set(await legacy.activeIDs())
+        } else {
+            try await connect(profile, secret: secret)
+        }
+    }
     private func awaitDisconnect(_ task: Task<Void, Error>) async throws {
         // Disconnects share one operation. Cancellation aborts that operation,
         // including an observation wait, for all callers before teardown proceeds.
@@ -311,9 +351,11 @@ public actor MountEngine {
             try await task.value
         } onCancel: { task.cancel() }
     }
-    private func disconnectOwned(_ id: UUID, timeout: TimeInterval) async throws {
-        guard busy.insert(id).inserted else { throw CloudMountError.pending("连接仍在执行操作。") }
-        defer { busy.remove(id) }
+    private func disconnectOwned(_ id: UUID, timeout: TimeInterval, alreadyReserved: Bool = false) async throws {
+        if !alreadyReserved {
+            guard busy.insert(id).inserted else { throw CloudMountError.pending("连接仍在执行操作。") }
+        }
+        defer { if !alreadyReserved { busy.remove(id) } }
         try await waitForObservation(id, timeout: min(5, max(0, timeout)))
         guard let runtime = offline[id] else {
             if invalidJournals.contains(id) { throw CloudMountError.engine("会话记录无法校验，拒绝卸载或删除。") }
@@ -391,6 +433,94 @@ public actor MountEngine {
     public func evict(_ id: UUID, path: String) async throws { try await action(id, OfflineAction(action: "evict", path: path)) }
     public func pause(_ id: UUID) async throws { try await action(id, OfflineAction(action: "pause")) }
     public func resume(_ id: UUID) async throws { try await action(id, OfflineAction(action: "resume")) }
+
+    /// Explicit recovery for a shared directory reached through a replacement
+    /// SSH node. Verification owns the unmounted store and never replays writes.
+    @discardableResult
+    public func rebindSharedDirectory(_ profile: ConnectionProfile) async throws -> SharedDirectoryVerification {
+        try profile.validate()
+        guard disconnects[profile.id] == nil, busy.insert(profile.id).inserted else {
+            throw CloudMountError.pending("连接仍在执行操作。")
+        }
+        defer { busy.remove(profile.id); startMonitor() }
+        try await waitForObservation(profile.id)
+        guard profile.usesOpenSSH, let binary = offlineBinaryURL,
+              let runtime = offline[profile.id], runtime.record.owned else {
+            throw CloudMountError.unavailable("请先挂载使用本机 SSH 的离线连接，再验证原共享目录。")
+        }
+        let status = try await runtime.record.control.status()
+        guard status.initialized, status.identityBlocked else {
+            throw CloudMountError.invalid("只有因远端身份变化而暂停的连接需要此操作。")
+        }
+        guard status.queued == 0, status.uploading == 0, status.errors == 0, status.conflicts == 0 else {
+            throw CloudMountError.pending("存在未同步修改或冲突。请在恢复选项中处理冲突，或将未同步修改导出到本机。")
+        }
+        let mountPath = runtime.record.mountPath
+        try await disconnectOwned(profile.id, timeout: 120, alreadyReserved: true)
+        var verificationError: Error?
+        var verification: SharedDirectoryVerification?
+        do {
+            let identity = try await Self.offlineIdentityInputs(profile)
+            let remote = try await offlineRemote(profile, secret: ConnectionSecret(), sshIdentity: identity.sshIdentity)
+            let configuration = OfflineServiceConfiguration(volumeID: profile.id, identity: identity.fingerprint,
+                storePath: paths.offline(profile.id).path, mountPath: mountPath, token: try LegacyMountEngine.token(),
+                readOnly: profile.readOnly, cacheBytes: Int64(profile.cacheGiB) * 1024 * 1024 * 1024,
+                directoryTTLSeconds: profile.directoryCacheSeconds, transfers: profile.performance.offlineTransfers,
+                remote: remote)
+            let result = try await ProcessRunner.run(executable: binary, arguments: ["--rebind-shared-directory"],
+                environment: Self.childEnvironment(profile),
+                input: JSONEncoder().encode(configuration), seekableInput: true, timeout: 1800)
+            verification = try SharedDirectoryVerification.check(result)
+        } catch { verificationError = error }
+        // Even a failed check returns the unchanged offline cache to its original
+        // Finder path. Reopening a blocked store cannot dispatch old writes.
+        do {
+            detachedIDs.remove(profile.id)
+            try await connectOffline(profile, secret: ConnectionSecret(), legacyMountPath: mountPath)
+            failures.removeValue(forKey: profile.id)
+        } catch {
+            if verificationError != nil {
+                throw CloudMountError.engine("共享目录恢复未确认，缓存已保留；重新挂载也未完成，请点击挂载后核对身份状态。")
+            }
+            throw CloudMountError.engine("文件内容已核验，缓存身份已更新；重新挂载未完成：\(error.localizedDescription)。请点击挂载重试。")
+        }
+        if let verificationError { throw verificationError }
+        if offline[profile.id]?.value.identityBlocked == true {
+            throw CloudMountError.engine("文件核验后 SSH 配置再次改变，同步已继续保持暂停。请确认节点稳定后重试。")
+        }
+        guard let verification else { throw CloudMountError.engine("未取得共享目录的核验结果。") }
+        return verification
+    }
+
+    public func testConnection(_ profile: ConnectionProfile, secret: ConnectionSecret) async throws {
+        try profile.validate()
+        guard let binary = offlineBinaryURL else { throw CloudMountError.unavailable(ConnectionDiagnosis.serviceStart.message) }
+        struct ProbeConfiguration: Encodable { let version = 2; let remote: OfflineServiceConfiguration.Remote }
+        let identity = try await Self.offlineIdentityInputs(profile)
+        let remote = try await offlineRemote(profile, secret: secret, sshIdentity: identity.sshIdentity)
+        let result = try await ProcessRunner.run(executable: binary, arguments: ["--probe-connection"],
+            environment: Self.childEnvironment(profile), input: JSONEncoder().encode(ProbeConfiguration(remote: remote)),
+            seekableInput: true, timeout: 25)
+        try ConnectionDiagnosis.checkProbe(result)
+    }
+
+    public func exportChanges(_ id: UUID, to parent: URL) async throws -> OfflineExportReceipt {
+        guard parent.isFileURL, disconnects[id] == nil, busy.insert(id).inserted else {
+            throw CloudMountError.pending("此连接正在执行其他操作。")
+        }
+        defer { busy.remove(id) }
+        try await waitForObservation(id)
+        guard let runtime = offline[id], runtime.record.owned else {
+            throw CloudMountError.unavailable("请先挂载连接，再从离线存储导出。")
+        }
+        guard !LegacyMountEngine.mountLocations().contains(where: {
+            $0.filesystem == "nfs" && MountPathSafety.isSameOrDescendant(parent.path, of: $0.path)
+        }) else {
+            throw CloudMountError.invalid("请选择本机磁盘上的普通文件夹。")
+        }
+        let localParent = MountPathSafety.localURL(parent.resolvingSymlinksInPath().path)
+        return try await runtime.record.control.exportChanges(to: localParent)
+    }
     public func resolveConflict(_ id: UUID, operationID: String, resolution: String) async throws {
         try await action(id, OfflineAction(action: "resolve", operationID: operationID, resolution: resolution))
     }
@@ -450,26 +580,13 @@ public actor MountEngine {
             }
             // Journal before spawn, then write the owned child's PID/birth immediately.
             try save(runtime)
-            async let password = obscure(profile.usesOpenSSH ? "" : secret.password)
-            async let passphrase = obscure(profile.usesOpenSSH ? "" : secret.keyPassphrase)
-            let environment = try await RemoteConfiguration.environment(profile: profile, obscuredPassword: password, obscuredKeyPassphrase: passphrase)
-            let prefix = "RCLONE_CONFIG_" + profile.remoteName.uppercased() + "_"
-            var options = Dictionary(uniqueKeysWithValues: environment.map { (String($0.key.dropFirst(prefix.count)).lowercased(), $0.value) })
-            // The approved speed policy permits metadata/hash preflight on DAV
-            // servers without conditions; the snapshot exposes the CAS limitation.
-            if profile.kind == .webdav { options["allow_unconditional_writes"] = "true" }
+            let remote = try await offlineRemote(profile, secret: secret, sshIdentity: identityInputs.sshIdentity)
             let configuration = OfflineServiceConfiguration(volumeID: profile.id, identity: identity, storePath: record.storePath,
                 mountPath: mountPath, token: record.token, readOnly: profile.readOnly, cacheBytes: Int64(profile.cacheGiB) * 1024 * 1024 * 1024,
                 directoryTTLSeconds: profile.directoryCacheSeconds, transfers: profile.performance.offlineTransfers,
-                remote: .init(kind: profile.kind.rawValue, name: profile.remoteName, root: profile.remotePath, options: options,
-                    sshIdentity: identityInputs.sshIdentity), exportName: record.exportName,
+                remote: remote, exportName: record.exportName,
                 readAheadBytes: Int64(profile.performance.readAheadMiB) * 1024 * 1024)
             let inputData = try JSONEncoder().encode(configuration), logURL = paths.log(profile.id), journalURL = paths.session(profile.id)
-            var childEnvironment: [String: String] = [:]
-            if profile.usesOpenSSH {
-                childEnvironment["SSH_ASKPASS_REQUIRE"] = "never"
-                childEnvironment["PATH"] = (ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin") + ":/opt/homebrew/bin:/usr/local/bin"
-            }
             var serviceArguments = ["--nfs-port", String(record.nfsPort), "--control-port", String(record.controlPort)]
             #if DEBUG
             if let directory = ProcessInfo.processInfo.environment["CLOUDMOUNT_TEST_PROFILE_DIR"],
@@ -479,9 +596,10 @@ public actor MountEngine {
                 serviceArguments += ["--test-cpu-profile", parent.appendingPathComponent(profile.id.uuidString + "-" + UUID().uuidString + ".pprof").path]
             }
             #endif
-            let launchRecord = record, launchEnvironment = childEnvironment, launchArguments = serviceArguments
-            let launched = try await Task.detached { () -> (Process, OfflineEngineSession, Error?) in
+            let launchRecord = record, launchEnvironment = Self.childEnvironment(profile), launchArguments = serviceArguments
+            let launched = try await Task.detached { () -> (Process, OfflineEngineSession, Error?, UInt64) in
                 let log = try Self.privateLog(logURL); defer { try? log.close() }
+                let start = try log.seekToEnd()
                 let input = try ProcessRunner.privateInput(inputData); defer { try? input.close() }
                 let process = Process(); process.executableURL = binary
                 process.arguments = launchArguments
@@ -489,8 +607,8 @@ public actor MountEngine {
                 process.standardInput = input; process.standardOutput = log; process.standardError = log
                 try process.run()
                 var started = launchRecord; started.pid = process.processIdentifier; started.processBirth = LegacyMountEngine.birth(started.pid)
-                do { try protectedAtomicWrite(JSONEncoder().encode(started), to: journalURL); return (process, started, nil) }
-                catch { return (process, started, error) }
+                do { try protectedAtomicWrite(JSONEncoder().encode(started), to: journalURL); return (process, started, nil, start) }
+                catch { return (process, started, error, start) }
             }.value
             runtime.process = launched.0; runtime.record = launched.1; record = launched.1
             if let error = launched.2 { throw error }
@@ -498,7 +616,10 @@ public actor MountEngine {
             var status: OfflineStatus?
             while ProcessInfo.processInfo.systemUptime < deadline {
                 try Task.checkCancellation()
-                guard record.owned else { throw CloudMountError.engine("离线服务已退出；存储和日志已保留。") }
+                guard record.owned else {
+                    let diagnosis = ConnectionDiagnosis.readStartup(at: logURL, since: launched.3) ?? .serviceStart
+                    throw CloudMountError.engine(diagnosis.message)
+                }
                 if let observed = try? await record.control.status() {
                     runtime.record.initialized = runtime.record.initialized || observed.initialized
                     runtime.value = observed.snapshot(mountPath: mountPath, phase: .connecting)
@@ -507,13 +628,15 @@ public actor MountEngine {
                 }
                 try await Task.sleep(nanoseconds: 200_000_000)
             }
-            guard let status else { throw CloudMountError.engine("离线服务未完成初始目录基线；迁移尚未完成，原缓存已保留。") }
+            guard let status else {
+                if runtime.record.migrationPending {
+                    throw CloudMountError.engine("离线服务未完成初始目录基线。旧缓存已保留，请查看日志后重试迁移。")
+                }
+                throw CloudMountError.engine("离线服务等待初始目录超时。请测试连接并检查远端目录后重试。")
+            }
             // Initialized stores remain mountable without a network preflight.
             if !LegacyMountEngine.mounted(mountPath, exportName: record.exportName) {
-                try paths.prepareMountDirectory(mountPath, id: profile.id)
-                let result = try await ProcessRunner.run(executable: URL(fileURLWithPath: "/sbin/mount"), arguments: [
-                    "-t", "nfs", "-o", "port=\(record.nfsPort),mountport=\(record.nfsPort),tcp,nolocks,noatime,nobrowse,vers=3", NFSExportName.source(record.exportName), mountPath])
-                guard result.status == 0, LegacyMountEngine.mounted(mountPath, exportName: record.exportName) else { throw CloudMountError.engine("离线 NFS 挂载失败：\(result.error) \(result.output)") }
+                try await attach(record)
             }
             runtime.record.everMounted = true; runtime.record.phase = .mounted; runtime.record.message = ""
             if status.online && !status.identityBlocked { runtime.record.migrationPending = false }
@@ -572,6 +695,14 @@ public actor MountEngine {
             LegacyMountEngine.anyMount(record.mountPath)
         }
     }
+
+    private func attach(_ record: OfflineEngineSession) async throws {
+        try paths.prepareMountDirectory(record.mountPath, id: record.id)
+        try await MountUnmount.attach(mountPath: record.mountPath, port: record.nfsPort,
+                                      source: NFSExportName.source(record.exportName)) {
+            LegacyMountEngine.mounted(record.mountPath, exportName: record.exportName)
+        }
+    }
     private func waitForExit(_ record: OfflineEngineSession, timeout: TimeInterval) async throws {
         let deadline = ProcessInfo.processInfo.systemUptime + timeout
         while record.owned, ProcessInfo.processInfo.systemUptime < deadline { try await Task.sleep(nanoseconds: 100_000_000) }
@@ -591,6 +722,23 @@ public actor MountEngine {
         let result = try await ProcessRunner.run(executable: binaryURL, arguments: ["obscure", "-"], input: Data(secret.utf8))
         guard result.status == 0 else { throw CloudMountError.engine("凭据混淆失败，未启动离线服务。") }
         return result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func offlineRemote(_ profile: ConnectionProfile, secret: ConnectionSecret, sshIdentity: [String: String]?) async throws -> OfflineServiceConfiguration.Remote {
+        async let password = obscure(profile.usesOpenSSH ? "" : secret.password)
+        async let passphrase = obscure(profile.usesOpenSSH ? "" : secret.keyPassphrase)
+        let environment = try await RemoteConfiguration.environment(profile: profile, obscuredPassword: password, obscuredKeyPassphrase: passphrase)
+        let prefix = "RCLONE_CONFIG_" + profile.remoteName.uppercased() + "_"
+        var options = Dictionary(uniqueKeysWithValues: environment.map { (String($0.key.dropFirst(prefix.count)).lowercased(), $0.value) })
+        if profile.kind == .webdav { options["allow_unconditional_writes"] = "true" }
+        return .init(kind: profile.kind.rawValue, name: profile.remoteName, root: profile.remotePath,
+                     options: options, sshIdentity: sshIdentity)
+    }
+
+    private static func childEnvironment(_ profile: ConnectionProfile) -> [String: String] {
+        guard profile.usesOpenSSH else { return [:] }
+        let path = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+        return ["SSH_ASKPASS_REQUIRE": "never", "PATH": path + ":/opt/homebrew/bin:/usr/local/bin"]
     }
     private func beginLegacy(_ id: UUID) throws {
         guard !invalidJournals.contains(id), disconnects[id] == nil, busy.insert(id).inserted else { throw CloudMountError.pending("该连接正在执行操作或会话无法校验。") }

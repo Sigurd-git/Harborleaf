@@ -592,7 +592,7 @@ public func cloudMountSheruInstall() {
     let info = Bundle.main.infoDictionary ?? [:]
     guard Bundle.main.bundleIdentifier == "tech.typesafe.sheru",
           info["CFBundleShortVersionString"] as? String == "0.1.17",
-          info["CloudMountNativeBridgeVersion"] as? String == "0.2.13",
+          info["CloudMountNativeBridgeVersion"] as? String == "0.2.15",
           info["CloudMountOriginalExecutableSHA256"] as? String == "59f8cba6239f1aa59dac3892d922516d30ceefdfa6e7df7d06a79f61cf6666db",
           let cls = NSClassFromString("Sheru.FileBrowserViewController"),
           objc_getAssociatedObject(cls, &installedKey) == nil,

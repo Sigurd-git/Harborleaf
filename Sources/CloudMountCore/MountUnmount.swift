@@ -53,6 +53,52 @@ public enum MountUnmount {
         }
     }
 
+    static func attach(
+        mountPath: String,
+        port: UInt16,
+        source: String,
+        isMounted: () -> Bool
+    ) async throws {
+        let result = try await ProcessRunner.run(executable: URL(fileURLWithPath: "/sbin/mount"), arguments: [
+            "-t", "nfs", "-o", "port=\(port),mountport=\(port),tcp,nolocks,noatime,nobrowse,vers=3", source, mountPath
+        ])
+        guard result.status == 0, isMounted() else {
+            throw CloudMountError.engine("NFS 挂载未完成。\(safeReason(result.error.isEmpty ? result.output : result.error))")
+        }
+    }
+
+    public static func checkOccupancy(mountPath: String, runner: CommandRunner? = nil) async throws {
+        let run = runner ?? { executable, arguments, timeout in
+            try await ProcessRunner.run(executable: executable, arguments: arguments, timeout: timeout)
+        }
+        let occupants = try await diagnose(mountPath: mountPath, runner: run)
+        if let occupants, !occupants.isEmpty { throw occupancyError(occupants) }
+    }
+
+    private static func diagnose(mountPath: String, runner: CommandRunner) async throws -> [ProcessOccupant]? {
+        do {
+            let result = try await runner(lsof, ["-nP", "-Fpcf", "+f", "--", mountPath], diagnosticTimeout)
+            try Task.checkCancellation()
+            return result.status == 0 ? parseOccupants(String(result.output.prefix(64 * 1024))) : nil
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            try Task.checkCancellation()
+            return nil
+        }
+    }
+
+    private static func occupancyError(_ occupants: [ProcessOccupant]) -> CloudMountError {
+        let descriptions = occupants.prefix(maximumProcesses).map { item in
+            "\(item.command) (PID \(item.pid)\(item.hasWorkingDirectory ? "，当前目录在此卷" : ""))"
+        }.joined(separator: "、")
+        let omitted = occupants.count > maximumProcesses ? "，其余占用进程已省略" : ""
+        return .pending(truncate(
+            "挂载点仍被进程占用。\(descriptions)\(omitted)。请在终端执行 cd ~ 或关闭相关会话。保存并关闭文档后再重试。服务与缓存已保留。",
+            to: maximumMessageLength
+        ))
+    }
+
     private static func reportUnmountFailure(
         reason: String,
         mountPath: String,
@@ -60,30 +106,9 @@ public enum MountUnmount {
         runner: CommandRunner
     ) async throws {
         try Task.checkCancellation()
-        let diagnostic: [ProcessOccupant]?
-        do {
-            let result = try await runner(lsof, ["-nP", "-Fpcf", "+f", "--", mountPath], diagnosticTimeout)
-            try Task.checkCancellation()
-            guard isMounted() else { return }
-            diagnostic = result.status == 0 ? parseOccupants(String(result.output.prefix(64 * 1024))) : nil
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            try Task.checkCancellation()
-            guard isMounted() else { return }
-            diagnostic = nil
-        }
-
-        if let diagnostic, !diagnostic.isEmpty {
-            let occupants = diagnostic.prefix(maximumProcesses).map { item in
-                "\(item.command) (PID \(item.pid)\(item.hasWorkingDirectory ? "，当前目录在此卷" : ""))"
-            }.joined(separator: "；")
-            let omitted = diagnostic.count > maximumProcesses ? "；其余占用进程已省略" : ""
-            throw CloudMountError.pending(truncate(
-                "退出已取消：挂载点仍被进程占用。\(occupants)\(omitted)。请在终端执行 cd ~ 或关闭相关会话；先保存并关闭文档，再重试。服务与缓存已保留。",
-                to: maximumMessageLength
-            ))
-        }
+        let diagnostic = try await diagnose(mountPath: mountPath, runner: runner)
+        guard isMounted() else { return }
+        if let diagnostic, !diagnostic.isEmpty { throw occupancyError(diagnostic) }
 
         let diagnosticNote = diagnostic == nil ? "未能取得占用进程诊断。" : "lsof 未发现占用进程。"
         throw CloudMountError.pending(truncate(

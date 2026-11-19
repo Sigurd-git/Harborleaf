@@ -50,8 +50,11 @@ private struct SSHCheckMain {
         #else
         let arch = "amd64"
         #endif
-        let binary = repository.appendingPathComponent("Vendor/rclone/\(arch)/rclone")
-        let offlineBinary = repository.appendingPathComponent("Engine/bin/cloudmount-service")
+        let environment = ProcessInfo.processInfo.environment
+        let binary = environment["CLOUDMOUNT_TEST_RCLONE_BINARY"].map { URL(fileURLWithPath: $0) }
+            ?? repository.appendingPathComponent("Vendor/rclone/\(arch)/rclone")
+        let offlineBinary = environment["CLOUDMOUNT_TEST_SERVICE_BINARY"].map { URL(fileURLWithPath: $0) }
+            ?? repository.appendingPathComponent("Engine/bin/cloudmount-service")
         let engine = MountEngine(binaryURL: binary, offlineBinaryURL: offlineEngine ? offlineBinary : nil, paths: paths)
         var selected: ConnectionProfile?
         var fixturePID: Int32?
@@ -221,6 +224,11 @@ private struct SSHCheckMain {
             let direct = ConnectionProfile(name: "Direct SSH", kind: .sftp, openSSH: OpenSSHOptions(host: host, configFile: directInclude.path))
             if offlineEngine {
                 selected = direct
+                try await engine.testConnection(direct, secret: ConnectionSecret())
+                let probeHasSession = await engine.hasSession(direct.id)
+                try require(!probeHasSession && !FileManager.default.fileExists(atPath: paths.offline(direct.id).path),
+                            "Read-only probe started a mount or initialized an offline store")
+                report.checks.append("read-only-connection-probe-without-session")
                 try await verifyEngineProfile(engine, direct, paths: paths, large: large)
                 selected = nil
             } else {
@@ -236,11 +244,14 @@ private struct SSHCheckMain {
                 let runtimeProfile = ConnectionProfile(name: "Runtime alias identity", kind: .sftp, cacheGiB: 2,
                     openSSH: OpenSSHOptions(host: host, configFile: runtimeConfig.path))
                 selected = runtimeProfile
+                let previousService = environment["CLOUDMOUNT_TEST_PREVIOUS_SERVICE_BINARY"].map { URL(fileURLWithPath: $0) }
                 try await verifyRuntimeAliasChange(engine, profile: runtimeProfile, root: root, repository: repository,
-                    primaryPort: port, configuration: directConfig)
+                    primaryPort: port, configuration: directConfig, paths: paths, rclone: binary, previousService: previousService)
                 selected = nil
                 report.checks += ["runtime-alias-rewrite-blocks-live-service-replay", "blocked-operation-survives-normal-disconnect",
+                                  "blocked-export-preserves-original-operation-and-never-writes-to-other-endpoint",
                                   "restored-target-replays-same-operation-other-endpoint-untouched"]
+                if previousService != nil { report.checks.append("restored-offline-backup-opens-in-previous-service-with-durable-pins-and-queue") }
             }
 
             print("[OpenSSH] Checking configured ProxyJump through an independent SSH channel…")
@@ -291,6 +302,17 @@ private struct SSHCheckMain {
                     try require(result.status != 0, "\(name) was incorrectly accepted")
                 }
                 selected = rejected
+                let expectedProbe: ConnectionDiagnosis = name == "wrong-host" ? .hostTrust : .authentication
+                if offlineEngine {
+                    do {
+                        try await engine.testConnection(rejected, secret: ConnectionSecret())
+                        throw CloudMountError.engine("Probe unexpectedly accepted \(name)")
+                    } catch {
+                        try require(error.localizedDescription == expectedProbe.message,
+                                    "Probe returned the wrong diagnosis for \(name): \(error.localizedDescription)")
+                    }
+                    report.checks.append(name + "-connection-probe-diagnosis")
+                }
                 var diagnosticMessage = ""
                 var didReject = false
                 let diagnosticStart = uptimeSeconds()
@@ -305,9 +327,10 @@ private struct SSHCheckMain {
                         uptimeSeconds() - diagnosticStart <= 45 && FileManager.default.fileExists(atPath: paths.offline(rejected.id).path),
                         "\(name) did not fail as a fresh uninitialized offline service")
                     let serviceLog = (try? String(contentsOf: paths.log(rejected.id), encoding: .utf8)) ?? ""
-                    let source = diagnosticMessage.contains(expected) ? "wrapper" : "service-log"
-                    try require(diagnosticMessage.contains(expected) || serviceLog.contains(expected), "New offline service did not retain \(name) SSH diagnostic")
-                    report.firstConnectionDiagnostics[name] = source + ": " + expected
+                    try require(diagnosticMessage == expectedProbe.message &&
+                                ConnectionDiagnosis.latestStartupCode(in: serviceLog) == expectedProbe,
+                                "New offline service did not report the safe \(name) startup diagnosis: \(diagnosticMessage)")
+                    report.firstConnectionDiagnostics[name] = expectedProbe.rawValue
                     report.checks.append(name + "-offline-first-connection-ssh-diagnostic")
                 } else {
                     try require(diagnosticMessage.contains(expected), "OpenSSH diagnostic did not expose \(name): \(diagnosticMessage)")
@@ -350,7 +373,8 @@ private struct SSHCheckMain {
             report.checks.append("encrypted-private-key-through-configured-agent")
             let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let suffix = report.smallFileCount > 256 ? "-\(report.smallFileCount)" : ""
-            let destination = repository.appendingPathComponent("docs/validation-openssh\(offlineEngine ? "-offline" : "")\(suffix).json")
+            let destination = environment["CLOUDMOUNT_TEST_SSH_REPORT"].map { URL(fileURLWithPath: $0) }
+                ?? repository.appendingPathComponent("docs/validation-openssh\(offlineEngine ? "-offline" : "")\(suffix).json")
             try encoder.encode(report).write(to: destination, options: .atomic)
             print("PASS: \(report.checks.count) OpenSSH checks; report: \(destination.path)")
             print("Artifacts: \(root.path)")
@@ -383,7 +407,8 @@ private func require(_ condition: @autoclosure () throws -> Bool, _ message: Str
 private func json(_ path: URL) throws -> [String: Any] { try JSONSerialization.jsonObject(with: Data(contentsOf: path)) as? [String: Any] ?? [:] }
 private func stats(_ path: URL) throws -> [String: Int] { try json(path).compactMapValues { $0 as? Int } }
 private func verifyRuntimeAliasChange(_ engine: MountEngine, profile: ConnectionProfile, root: URL, repository: URL,
-                                     primaryPort: UInt16, configuration: String) async throws {
+                                     primaryPort: UInt16, configuration: String, paths: AppPaths, rclone: URL,
+                                     previousService: URL?) async throws {
     // Every path, host key and process belongs to this CLI's UUID-scoped fixture.
     let directory = root.appendingPathComponent("runtime-alias", isDirectory: true)
     let secondRemote = directory.appendingPathComponent("remote", isDirectory: true)
@@ -449,6 +474,7 @@ private func verifyRuntimeAliasChange(_ engine: MountEngine, profile: Connection
     let ids = Set(pending.transferItems.filter { $0.path == filename }.map(\.id))
     try require(!ids.isEmpty && !FileManager.default.fileExists(atPath: primaryFile.path), "Pause did not retain the local operation before replay")
     try require(try Data(contentsOf: mountedFile) == payload, "Runtime identity fixture local durable readback differs")
+    try await engine.pin(profile.id, path: filename)
 
     // Change only our alias while the same service and original connections remain alive.
     try protectedAtomicWrite(Data(changed.utf8), to: config)
@@ -457,12 +483,48 @@ private func verifyRuntimeAliasChange(_ engine: MountEngine, profile: Connection
     try require(blocked.queued > 0 && ids.isSubset(of: Set(blocked.transferItems.map(\.id))), "Identity guard lost or replaced the queued operation")
     try require(!FileManager.default.fileExists(atPath: primaryFile.path) && (try Data(contentsOf: secondFile)) == untouched,
                 "Runtime alias rewrite replayed against an endpoint before identity approval")
+    let exportParent = directory.appendingPathComponent("export", isDirectory: true)
+    try FileManager.default.createDirectory(at: exportParent, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    let receipt = try await engine.exportChanges(profile.id, to: exportParent)
+    let exportFolder = URL(fileURLWithPath: receipt.directory, isDirectory: true)
+    try require(receipt.completeFiles == 1 && receipt.incompleteFiles == 0, "Blocked export did not return one complete file")
+    let exportedPayload = try Data(contentsOf: exportFolder.appendingPathComponent("files").appendingPathComponent(filename))
+    let manifest = try json(exportFolder.appendingPathComponent("manifest.json"))
+    let exportedIDs = Set((manifest["operations"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String })
+    let afterExport = await engine.snapshot(profile.id)
+    try require(exportedPayload == payload && ids.isSubset(of: exportedIDs) &&
+                ids.isSubset(of: Set(afterExport.transferItems.map(\.id))), "Export changed the payload or its pending operation")
+    try require(!FileManager.default.fileExists(atPath: primaryFile.path) && (try Data(contentsOf: secondFile)) == untouched,
+                "Export wrote to a fixture remote")
     try await engine.pause(profile.id)
     try await engine.disconnect(profile.id, timeout: 30)
     let closed = await engine.snapshot(profile.id)
     let closedHasSession = await engine.hasSession(profile.id)
     try require(!closedHasSession && !fixtureMounted(initial.mountPath) && closed.queued > 0 &&
                 ids.isSubset(of: Set(closed.transferItems.map(\.id))), "Blocked operation was not retained through normal disconnect")
+
+    if let previousService {
+        let store = paths.offline(profile.id)
+        let backup = directory.appendingPathComponent("offline-backup", isDirectory: true)
+        try FileManager.default.copyItem(at: store, to: backup)
+        try FileManager.default.moveItem(at: store, to: directory.appendingPathComponent("offline-before-restore"))
+        try FileManager.default.copyItem(at: backup, to: store)
+        let rollback = MountEngine(binaryURL: rclone, offlineBinaryURL: previousService, paths: paths)
+        do {
+            try await rollback.connect(profile, secret: ConnectionSecret())
+            let rolledBack = try await identitySnapshot(rollback, id: profile.id, stage: "rollback backup opened") {
+                $0.initialized && $0.identityBlocked && $0.paused && $0.queued > 0
+            }
+            try require(try Data(contentsOf: mountedFile) == payload && rolledBack.pinTotal == closed.pinTotal &&
+                        rolledBack.pinReady == closed.pinReady &&
+                        ids == Set(rolledBack.transferItems.filter { $0.path == filename }.map(\.id)),
+                        "The previous service did not recover the backed-up bytes, pins and operations")
+            try await rollback.disconnect(profile.id, timeout: 30)
+        } catch {
+            try? await rollback.disconnect(profile.id, timeout: 15)
+            throw error
+        }
+    }
 
     try protectedAtomicWrite(Data(original.utf8), to: config)
     try await engine.connect(profile, secret: ConnectionSecret())

@@ -51,7 +51,7 @@ struct CloudMountApp: App {
                     Button("刷新目录") { Task { await model.perform(.refresh, id: profile.id) } }
                         .disabled(!model.hasConnection(profile.id) || model.isBusy(profile.id))
                     Button("重试上传") { Task { await model.perform(.retry, id: profile.id) } }
-                        .disabled(!model.hasConnection(profile.id) || model.isBusy(profile.id))
+                        .disabled(!model.canRetry(profile.id))
                     Button("批量上传…") { model.chooseUpload(profile.id) }.disabled(!model.canUpload(profile.id))
                 }
             }
@@ -64,7 +64,8 @@ struct CloudMountApp: App {
                     model.start()
                 }
         } label: {
-            Image(systemName: model.quitting ? "arrow.up.circle" : "externaldrive.badge.icloud")
+            Image(systemName: model.quitting ? "arrow.up.circle" :
+                    (model.attentionCount > 0 || model.finderNotice != nil ? "exclamationmark.circle" : "externaldrive.badge.icloud"))
         }
         .menuBarExtraStyle(.window)
 
@@ -102,6 +103,26 @@ private struct MenuBarPanel: View {
                 }.foregroundStyle(.orange).padding(12)
                     .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
             }
+            if let notice = model.finderNotice {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(notice.title).font(.callout.weight(.semibold))
+                    Text(notice.message).font(.caption).lineLimit(6)
+                    HStack {
+                        if let id = notice.connectionID {
+                            Button("查看连接") {
+                                model.selection = id
+                                openWindow(id: "main")
+                                NSApp.activate(ignoringOtherApps: true)
+                            }
+                            if let path = notice.filePath {
+                                Button("在 Finder 中显示") { model.revealFiles([path], connectionID: id) }
+                            }
+                        }
+                        Spacer()
+                        Button("知道了") { model.finderNotice = nil }
+                    }.controlSize(.small)
+                }.padding(12).background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+            }
             if let fatal = model.fatalError {
                 Text(fatal).font(.callout).foregroundStyle(.orange)
             } else if model.booting || model.quitting {
@@ -134,17 +155,22 @@ private struct MenuBarPanel: View {
     private func connection(_ profile: ConnectionProfile) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Circle().fill(Theme.color(model.snapshots[profile.id]?.phase ?? .disconnected)).frame(width: 7, height: 7)
+                Circle().fill(Theme.color(model.snapshots[profile.id])).frame(width: 7, height: 7)
                 Text(profile.name).font(.callout.weight(.medium)).lineLimit(1)
                 Spacer()
                 if model.busyIDs.contains(profile.id) { ProgressView().controlSize(.mini) }
-                else { Text(model.snapshots[profile.id]?.phase.title ?? "等待读取状态").font(.caption).foregroundStyle(.secondary) }
+                else { Text(model.snapshots[profile.id]?.statusTitle ?? "等待读取状态").font(.caption).foregroundStyle(.secondary) }
             }
             if let snapshot = model.snapshots[profile.id] {
-                Text("等待 \(snapshot.queued) · 上传 \(snapshot.uploading) · 失败 \(snapshot.errors) · \(DisplayFormat.speed(snapshot.speed))")
-                    .font(.caption.monospacedDigit()).foregroundStyle(snapshot.errors > 0 ? Color.red : Color.secondary)
-                if !snapshot.lastError.isEmpty {
-                    Text(snapshot.lastError).font(.caption).foregroundStyle(.red).lineLimit(3)
+                Text("待同步 \(snapshot.queued) · 上传 \(snapshot.uploading) · 需处理的传输 \(snapshot.conflicts + snapshot.actionableTransfers)")
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                if snapshot.identityBlocked || snapshot.conflicts > 0 {
+                    Button(snapshot.identityBlocked ? "查看恢复选项" : "查看冲突") {
+                        model.selection = profile.id
+                        model.recoveryID = profile.id
+                        openWindow(id: "main")
+                        NSApp.activate(ignoringOtherApps: true)
+                    }.controlSize(.small)
                 }
             }
             HStack(spacing: 10) {

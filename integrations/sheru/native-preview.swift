@@ -209,8 +209,12 @@ final class NativePreviewValidation {
                     try ticket.check()
                     let status = try self.resolver.status(item)
                     guard status.mountID == item.mount.mountID, status.root == item.mount.root,
-                          status.initialized, !status.identityBlocked else { throw bridgeError("无法确认预览文件的挂载身份。") }
+                          status.initialized else { throw bridgeError("无法确认预览文件的挂载身份。") }
                     let cached = status.cached.map { $0[item.path] == true } ?? (status.badges[item.path] == "ready")
+                    // Identity-blocked mounts still serve complete cached bytes.
+                    guard !status.identityBlocked || cached else {
+                        throw bridgeError("CloudMount 已暂停此连接的同步（SSH 目标已改变），「\(item.path)」没有完整缓存，无法预览。")
+                    }
                     guard status.online || cached else { throw bridgeError("当前离线，「\(item.path)」没有可确认的完整缓存，无法预览。") }
                     try self.resolver.validateFile(item)
                     try self.checkIdentity([item])

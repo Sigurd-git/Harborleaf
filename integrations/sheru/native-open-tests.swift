@@ -179,7 +179,12 @@ struct NativeOpenTests {
         try run(status(root: "/different"), expectedLaunches: 0, errorContains: "挂载身份")
         try run(status(mountID: UUID()), expectedLaunches: 0, errorContains: "挂载身份")
         try run(status(initialized: false), expectedLaunches: 0, errorContains: "挂载身份")
-        try run(status(blocked: true), expectedLaunches: 0, errorContains: "挂载身份")
+        // An identity block pauses sync, but complete cached bytes stay usable.
+        try run(status(blocked: true), expectedLaunches: 1)
+        try run(status(badge: "downloading", cached: [item.path: true], blocked: true), expectedLaunches: 1)
+        try run(status(online: true, badge: "downloading", cached: [item.path: false], blocked: true),
+                expectedLaunches: 0, errorContains: "SSH 目标已改变")
+        try run(status(badge: "online", blocked: true), expectedLaunches: 0, errorContains: "SSH 目标已改变")
         try run(status(), mutate: { r, _ in r.identity = nil }, expectedLaunches: 0, errorContains: "卸载")
         try run(status(), mutate: { r, _ in r.failFile = true }, expectedLaunches: 0, errorContains: "普通文件")
         try run(status(), mutate: { r, _ in r.failApplication = true }, expectedLaunches: 0, errorContains: "默认打开应用")

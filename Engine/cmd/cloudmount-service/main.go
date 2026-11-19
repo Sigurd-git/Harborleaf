@@ -98,13 +98,42 @@ func main() {
 		os.Exit(1)
 	}
 }
-func run() error {
+func run() (failure error) {
 	nfsPort := flag.Int("nfs-port", 0, "loopback NFS port")
 	controlPort := flag.Int("control-port", 0, "loopback control port")
 	exportName := flag.String("export-name", "", "friendly NFS export alias (must match private configuration when both are set)")
 	failpoint := flag.String("test-failpoint", "", "isolated test crash boundary")
 	profilePath := flag.String("test-cpu-profile", "", "isolated benchmark CPU profile file")
+	rebindSharedDirectory := flag.Bool("rebind-shared-directory", false, "verify cached bytes against an explicitly confirmed shared directory and exit")
+	probe := flag.Bool("probe-connection", false, "test configured remote root access without mounting or opening the local store")
 	flag.Parse()
+	startupCode := "configuration"
+	ready := false
+	defer func() {
+		if failure == nil || *rebindSharedDirectory || ready {
+			return
+		}
+		code := startupCode
+		if remoteCode := remote.DiagnosticCode(failure); remoteCode != "" && startupCode != "service_start" {
+			code = remoteCode
+		}
+		if *probe {
+			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": false, "code": code})
+		} else {
+			log.Printf("CLOUDMOUNT_STARTUP %s", code)
+		}
+		failure = fmt.Errorf("connection startup failed: %s", code)
+	}()
+	if *rebindSharedDirectory {
+		defer func() {
+			if failure != nil {
+				code := sharedDirectoryFailureCode(failure)
+				_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": false, "code": code})
+				// Configuration and network diagnostics can contain private data.
+				failure = fmt.Errorf("shared directory recovery failed: %s", code)
+			}
+		}()
+	}
 	if *profilePath != "" {
 		profile, err := os.OpenFile(*profilePath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if err != nil {
@@ -116,7 +145,7 @@ func run() error {
 		}
 		defer func() { pprof.StopCPUProfile(); profile.Close() }()
 	}
-	if *nfsPort < 1 || *nfsPort > 65535 || *controlPort < 1 || *controlPort > 65535 || *nfsPort == *controlPort {
+	if !*probe && !*rebindSharedDirectory && (*nfsPort < 1 || *nfsPort > 65535 || *controlPort < 1 || *controlPort > 65535 || *nfsPort == *controlPort) {
 		return errors.New("invalid service ports")
 	}
 	var config configuration
@@ -125,11 +154,43 @@ func run() error {
 	if e := decoder.Decode(&config); e != nil {
 		return fmt.Errorf("读取私有配置失败: %w", e)
 	}
-	if config.Version != 2 || len(config.Token) < 32 || config.Identity == "" || config.StorePath == "" {
+	if config.Version != 2 {
+		return errors.New("invalid configuration version")
+	}
+	if *probe {
+		if *rebindSharedDirectory {
+			return errors.New("incompatible maintenance options")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		b, err := remote.New(ctx, config.Remote)
+		if err != nil {
+			return err
+		}
+		defer b.Close()
+		startupCode = "directory"
+		root, err := b.Stat(ctx, "")
+		if err != nil {
+			return err
+		}
+		if !root.Exists || !root.IsDir {
+			return remote.ErrNotFound
+		}
+		if _, err = b.List(ctx, ""); err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": true, "code": "ok"})
+	}
+	if len(config.Token) < 32 || config.Identity == "" || config.StorePath == "" {
 		return errors.New("invalid service configuration")
 	}
 	if e := config.setExportName(*exportName); e != nil {
 		return e
+	}
+	if *rebindSharedDirectory {
+		if e := config.validateSharedDirectoryRecovery(); e != nil {
+			return e
+		}
 	}
 	opts := store.Options{Path: config.StorePath, Volume: config.VolumeID, Identity: config.Identity, ReadOnly: config.ReadOnly, CacheBytes: config.CacheBytes, MinFreeBytes: config.MinFreeBytes, DirectoryTTL: time.Duration(config.DirectoryTTLSeconds) * time.Second, Transfers: config.Transfers, ReadAheadBytes: config.ReadAheadBytes}
 	if *failpoint != "" {
@@ -140,14 +201,38 @@ func run() error {
 			}
 		}
 	}
+	startupCode = "service_start"
 	s, e := store.Open(opts)
 	if e != nil {
 		return e
 	}
 	defer s.Close()
-	if e = s.Start(func(ctx context.Context) (remote.Backend, error) { return remote.New(ctx, config.Remote) }); e != nil {
+	if *rebindSharedDirectory {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		ctx, timeout := context.WithTimeout(ctx, 30*time.Minute)
+		defer timeout()
+		verification, err := s.RebindSharedDirectory(ctx, func(ctx context.Context) (remote.Backend, error) { return remote.New(ctx, config.Remote) })
+		if err != nil {
+			return err
+		}
+		if err = s.Close(); err != nil {
+			// The identity transaction is already durably committed. A later
+			// checkpoint error must not report that recovery left it unchanged.
+			log.Print("共享目录身份已保存；关闭缓存时检查点未完成")
+		}
+		return json.NewEncoder(os.Stdout).Encode(struct {
+			OK bool `json:"ok"`
+			store.SharedDirectoryVerification
+		}{true, verification})
+	}
+	startupCode = "directory"
+	if e = s.Start(func(ctx context.Context) (remote.Backend, error) {
+		return remote.New(ctx, config.Remote)
+	}); e != nil {
 		return e
 	}
+	startupCode = "service_start"
 	nfsListener, e := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", *nfsPort))
 	if e != nil {
 		return e
@@ -201,6 +286,7 @@ func run() error {
 	errorsC := make(chan error, 2)
 	go func() { errorsC <- nfsserver.Serve(nfsConnections, s, s, config.ReadOnly, config.ExportName) }()
 	go func() { errorsC <- server.Serve(controlListener) }()
+	ready = true
 	log.Printf("CloudMount offline service v2 ready volume=%s", config.VolumeID)
 	select {
 	case <-ctx.Done():
@@ -214,4 +300,26 @@ func run() error {
 	defer cancelShutdown()
 	server.Shutdown(shutdown)
 	return s.Flush()
+}
+
+func (c configuration) validateSharedDirectoryRecovery() error {
+	if c.Remote.Kind != "sftp" || c.Remote.Options["ssh"] == "" || c.Remote.SSHIdentity["hostname"] == "" || c.Remote.SSHIdentity["user"] == "" || c.Remote.SSHIdentity["port"] == "" {
+		return store.ErrRebindInvalidState
+	}
+	return nil
+}
+
+func sharedDirectoryFailureCode(err error) string {
+	switch {
+	case errors.Is(err, store.ErrRebindPendingWrites):
+		return "pending_writes"
+	case errors.Is(err, store.ErrRebindContentMismatch), errors.Is(err, remote.ErrNotFound), errors.Is(err, remote.ErrConflict):
+		return "content_mismatch"
+	case errors.Is(err, store.ErrRebindInvalidState):
+		return "invalid_state"
+	case errors.Is(err, store.ErrRebindInsufficientCache):
+		return "insufficient_cache"
+	default:
+		return "unavailable"
+	}
 }

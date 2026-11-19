@@ -48,50 +48,73 @@ type Node struct {
 }
 
 type Operation struct {
-	IsDirectory bool           `json:"isDirectory,omitempty"`
-	ID          string         `json:"id"`
-	Node        int64          `json:"-"`
-	Kind        string         `json:"kind"`
-	Path        string         `json:"path"`
-	Dest        string         `json:"dest,omitempty"`
-	Base        remote.Version `json:"-"`
-	Generation  int64          `json:"-"`
-	Size        int64          `json:"total"`
-	Mtime       int64          `json:"-"`
-	State       string         `json:"state"`
-	Tries       int            `json:"tries"`
-	Error       string         `json:"error,omitempty"`
-	Available   int64          `json:"-"`
-	Hash        string         `json:"-"`
-	Depends     string         `json:"-"`
-	Bytes       int64          `json:"bytes"`
+	IsDirectory      bool           `json:"isDirectory,omitempty"`
+	ID               string         `json:"id"`
+	Node             int64          `json:"-"`
+	Kind             string         `json:"kind"`
+	Path             string         `json:"path"`
+	Dest             string         `json:"dest,omitempty"`
+	Base             remote.Version `json:"-"`
+	Generation       int64          `json:"-"`
+	Size             int64          `json:"total"`
+	Mtime            int64          `json:"-"`
+	State            string         `json:"state"`
+	Tries            int            `json:"tries"`
+	Error            string         `json:"error,omitempty"`
+	Available        int64          `json:"-"`
+	Hash             string         `json:"-"`
+	Depends          string         `json:"-"`
+	Bytes            int64          `json:"bytes"`
+	ReasonCode       string         `json:"reasonCode,omitempty"`
+	NextAttemptAt    int64          `json:"nextAttemptAt,omitempty"`
+	ConflictOriginal *ConflictFile  `json:"conflictOriginal,omitempty"`
+	ConflictCopy     *ConflictFile  `json:"conflictCopy,omitempty"`
+}
+
+type ConflictFile struct {
+	Path        string `json:"path"`
+	Size        int64  `json:"size"`
+	ModifiedAt  int64  `json:"modifiedAt"`
+	IsDirectory bool   `json:"isDirectory"`
+	Complete    bool   `json:"complete"`
 }
 
 type Status struct {
-	Version           int                    `json:"version"`
-	PID               int                    `json:"pid"`
-	VolumeID          string                 `json:"volumeID"`
-	Online            bool                   `json:"online"`
-	Paused            bool                   `json:"paused"`
-	Initialized       bool                   `json:"initialized"`
-	IdentityBlocked   bool                   `json:"identityBlocked"`
-	BytesUsed         int64                  `json:"bytesUsed"`
-	Queued            int                    `json:"queued"`
-	Uploading         int                    `json:"uploading"`
-	Errors            int                    `json:"errors"`
-	OutOfSpace        bool                   `json:"outOfSpace"`
-	Speed             float64                `json:"speed"`
-	BytesTransferred  int64                  `json:"bytesTransferred"`
-	PinTotal          int                    `json:"pinTotal"`
-	PinReady          int                    `json:"pinReady"`
-	Conflicts         int                    `json:"conflicts"`
-	ConditionalWrites bool                   `json:"conditionalWrites"`
-	LastError         string                 `json:"lastError"`
-	Transfers         []Operation            `json:"transfers"`
-	Badges            map[string]string      `json:"badges"`
-	Cached            map[string]bool        `json:"cached,omitempty"`
-	SyncConcurrency   int                    `json:"syncConcurrency"`
-	SyncStages        map[string]stageSample `json:"syncStages,omitempty"`
+	Version             int                    `json:"version"`
+	PID                 int                    `json:"pid"`
+	VolumeID            string                 `json:"volumeID"`
+	Online              bool                   `json:"online"`
+	Paused              bool                   `json:"paused"`
+	Initialized         bool                   `json:"initialized"`
+	IdentityBlocked     bool                   `json:"identityBlocked"`
+	BytesUsed           int64                  `json:"bytesUsed"`
+	Queued              int                    `json:"queued"`
+	Uploading           int                    `json:"uploading"`
+	Errors              int                    `json:"errors"`
+	OutOfSpace          bool                   `json:"outOfSpace"`
+	Speed               float64                `json:"speed"`
+	BytesTransferred    int64                  `json:"bytesTransferred"`
+	PinTotal            int                    `json:"pinTotal"`
+	PinReady            int                    `json:"pinReady"`
+	Conflicts           int                    `json:"conflicts"`
+	ConditionalWrites   bool                   `json:"conditionalWrites"`
+	LastError           string                 `json:"lastError"`
+	Transfers           []Operation            `json:"transfers"`
+	Badges              map[string]string      `json:"badges"`
+	Cached              map[string]bool        `json:"cached,omitempty"`
+	SyncConcurrency     int                    `json:"syncConcurrency"`
+	SyncStages          map[string]stageSample `json:"syncStages,omitempty"`
+	Retrying            int                    `json:"retrying"`
+	Verifying           int                    `json:"verifying"`
+	NeedsAttention      int                    `json:"needsAttention"`
+	NextAttemptAt       int64                  `json:"nextAttemptAt,omitempty"`
+	MissingPins         []string               `json:"missingPins"`
+	FreeBytes           *int64                 `json:"freeBytes,omitempty"`
+	MinimumFreeBytes    int64                  `json:"minimumFreeBytes"`
+	SpaceShortfallBytes int64                  `json:"spaceShortfallBytes,omitempty"`
+	LastSaveFailedAt    int64                  `json:"lastSaveFailedAt,omitempty"`
+	LastSaveFailureCode string                 `json:"lastSaveFailureCode,omitempty"`
+	LastSaveFailurePath string                 `json:"lastSaveFailurePath,omitempty"`
 }
 
 type Store struct {
@@ -122,6 +145,8 @@ type Store struct {
 	downloads                      sync.Map
 	uploads                        sync.Map
 	downloadReserved               atomic.Int64
+	spaceRequest                   atomic.Int64
+	lastSaveFailure                atomic.Pointer[saveFailure]
 	nodeStatement                  *sql.Stmt
 	metadata                       *metadataCache
 	childStatement                 *sql.Stmt
@@ -227,6 +252,18 @@ func Open(opts Options) (*Store, error) {
 		return nil, err
 	}
 	if _, err = db.Exec(schema); err != nil {
+		db.Close()
+		lock.Close()
+		return nil, err
+	}
+	// An additive field keeps journals readable by earlier versions. Process
+	// ownership was acquired above, so two startup migrations cannot race.
+	var hasReason bool
+	err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('ops') WHERE name='reason_code')`).Scan(&hasReason)
+	if err == nil && !hasReason {
+		_, err = db.Exec(`ALTER TABLE ops ADD COLUMN reason_code TEXT NOT NULL DEFAULT ''`)
+	}
+	if err != nil {
 		db.Close()
 		lock.Close()
 		return nil, err

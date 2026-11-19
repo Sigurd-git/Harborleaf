@@ -84,6 +84,57 @@ final class OfflineEngineTests: XCTestCase {
         XCTAssertTrue(decoded.hasPendingWrites); XCTAssertEqual(decoded.migrationMessage, "等待基线")
     }
 
+    func testStatusKeepsAutomaticVerificationSeparateFromUserAttention() throws {
+        var object = statusObject(id: UUID())
+        object["online"] = true
+        object["errors"] = 1
+        object["queued"] = 1
+        object["verifying"] = 1
+        object["needsAttention"] = 0
+        object["missingPins"] = ["sample"]
+        let status = try JSONDecoder().decode(OfflineStatus.self, from: JSONSerialization.data(withJSONObject: object))
+        var snapshot = status.snapshot(mountPath: "/fixture", phase: .mounted)
+        XCTAssertEqual(snapshot.actionableTransfers, 0)
+        XCTAssertEqual(snapshot.statusTitle, "正在确认服务器结果")
+        XCTAssertTrue(snapshot.hasPendingWrites)
+        XCTAssertEqual(snapshot.missingPins, ["sample"])
+        snapshot.identityBlocked = true
+        snapshot.paused = true
+        XCTAssertEqual(snapshot.statusTitle, "SSH 目标已改变")
+    }
+
+    func testStartupDiagnosticUsesApprovedCodesAndCurrentLogSegment() throws {
+        let log = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: log) }
+        let previous = Data("CLOUDMOUNT_STARTUP authentication\n".utf8)
+        let current = Data("Private details ignored\n2026/11/19 CLOUDMOUNT_STARTUP host_trust\n".utf8)
+        try (previous + current).write(to: log)
+        XCTAssertEqual(ConnectionDiagnosis.readStartup(at: log, since: UInt64(previous.count)), .hostTrust)
+        try (previous + Data("nothing recognized\n".utf8)).write(to: log)
+        XCTAssertNil(ConnectionDiagnosis.readStartup(at: log, since: UInt64(previous.count)))
+    }
+
+    func testOwnedServiceAcceptsSystemTemporaryPathAlias() throws {
+        let directory = URL(fileURLWithPath: "/private/tmp/cloudmount-owned-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let executable = directory.appendingPathComponent("sleep")
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/sleep"), to: executable)
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = ["10"]
+        try process.run()
+        defer {
+            if process.isRunning { process.terminate() }
+            process.waitUntilExit()
+        }
+        let pid = process.processIdentifier
+        let birth = LegacyMountEngine.birth(pid)
+        let alias = String(executable.path.dropFirst("/private".count))
+        XCTAssertTrue(LegacyMountEngine.owned(pid: pid, birth: birth, binaryPath: alias))
+        XCTAssertFalse(LegacyMountEngine.owned(pid: pid, birth: birth, binaryPath: "/bin/sleep"))
+    }
+
     func testOfflineIdentityIgnoresPresentationAndTuningButTracksTarget() async throws {
         var profile = ConnectionProfile(name: "DAV", endpoint: "https://dav.example.org", username: "alice")
         let before = try await MountEngine.offlineIdentity(profile)
@@ -263,6 +314,25 @@ final class OfflineEngineTests: XCTestCase {
         do { try await control.action(OfflineAction(action: "resume")); XCTFail("must reject authentication") }
         catch { XCTAssertTrue(error.localizedDescription.contains("unauthorized")) }
         XCTAssertEqual(recorder.requests.count, 1)
+    }
+
+    func testIdentityResumeHasTimeToProbeAndExplainsRemainingBlock() async throws {
+        let id = UUID(), recorder = RequestRecorder()
+        OfflineURLProtocol.install { request in
+            recorder.append(request)
+            if request.url?.path == "/v1/status" { return (200, try JSONSerialization.data(withJSONObject: self.statusObject(id: id))) }
+            return (409, Data(#"{"code":"identity_changed","error":"private SSH diagnostic"}"#.utf8))
+        }
+        let session = mockSession(); defer { session.invalidateAndCancel(); OfflineURLProtocol.clear() }
+        let control = OfflineControl(port: 15577, token: String(repeating: "a", count: 44), volumeID: id, pid: 42, session: session)
+        do {
+            try await control.action(OfflineAction(action: "resume"))
+            XCTFail("identity block must be reported")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("验证原共享目录"))
+            XCTAssertFalse(error.localizedDescription.contains("private SSH"))
+        }
+        XCTAssertEqual(recorder.requests.last?.timeoutInterval, 30)
     }
 
     func testDeadOfflineRecoveryRetainsStablePortsAndCanReconnectWithoutLaunch() async throws {

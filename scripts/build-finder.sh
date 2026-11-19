@@ -9,6 +9,10 @@ usage() {
 repo=$(cd "$(dirname "$0")/.." && pwd)
 host_app=$(cd "$1" && pwd)
 identity="${2:-${CLOUDMOUNT_SIGN_IDENTITY:--}}"
+sign_flags=()
+if [[ "$identity" != "-" ]]; then
+  sign_flags=(--timestamp --options runtime)
+fi
 mode="${3:-}"
 [[ "$mode" == "" || "$mode" == "--probe" ]] || { usage; exit 2; }
 [[ "$host_app" == *.app && -f "$host_app/Contents/Info.plist" ]] || { usage; exit 2; }
@@ -16,7 +20,9 @@ host_executable=$(/usr/bin/plutil -extract CFBundleExecutable raw "$host_app/Con
 [[ -f "$host_app/Contents/MacOS/$host_executable" ]] || { echo "Host executable missing" >&2; exit 2; }
 arch="${CLOUDMOUNT_ARCH:-$(uname -m)}"
 [[ "$arch" == arm64 || "$arch" == x86_64 ]] || { echo "Unsupported architecture: $arch" >&2; exit 2; }
-minimum="${CLOUDMOUNT_MIN_MACOS:-14.0}"
+minimum="${CLOUDMOUNT_MIN_MACOS:-$(/usr/bin/plutil -extract LSMinimumSystemVersion raw "$host_app/Contents/Info.plist")}"
+version=$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$host_app/Contents/Info.plist")
+build=$(/usr/bin/plutil -extract CFBundleVersion raw "$host_app/Contents/Info.plist")
 sdk=$(/usr/bin/xcrun --sdk macosx --show-sdk-path)
 bundle_id=com.sigurd.cloudmount.finder
 group=group.com.sigurd.cloudmount
@@ -49,8 +55,8 @@ info="$staged_extension/Contents/Info.plist"
 /usr/bin/plutil -insert CFBundleName -string CloudMountFinder "$info"
 /usr/bin/plutil -insert CFBundleDisplayName -string 'CloudMount Finder' "$info"
 /usr/bin/plutil -insert CFBundlePackageType -string 'XPC!' "$info"
-/usr/bin/plutil -insert CFBundleShortVersionString -string 0.2.13 "$info"
-/usr/bin/plutil -insert CFBundleVersion -string 19 "$info"
+/usr/bin/plutil -insert CFBundleShortVersionString -string "$version" "$info"
+/usr/bin/plutil -insert CFBundleVersion -string "$build" "$info"
 /usr/bin/plutil -insert LSMinimumSystemVersion -string "$minimum" "$info"
 /usr/bin/plutil -insert CFBundleDevelopmentRegion -string zh-Hans "$info"
 /usr/bin/plutil -insert NSExtension -json '{"NSExtensionAttributes":{},"NSExtensionPointIdentifier":"com.apple.FinderSync","NSExtensionPrincipalClass":"CloudMountFinderSync"}' "$info"
@@ -61,7 +67,11 @@ echo "Compiling Finder Sync ($arch, macOS $minimum, $bundle_id)"
   ${swift_flags[@]+"${swift_flags[@]}"} "$repo"/Sources/CloudMountFinder/*.swift ${extra_sources[@]+"${extra_sources[@]}"} \
   -o "$staged_extension/Contents/MacOS/CloudMountFinder"
 /usr/bin/plutil -lint "$info" "$extension_entitlements"
-/usr/bin/codesign --force --sign "$identity" --entitlements "$extension_entitlements" "$staged_extension"
+if [[ -n "${CLOUDMOUNT_FINDER_PROVISIONING_PROFILE:-}" ]]; then
+  cp "$CLOUDMOUNT_FINDER_PROVISIONING_PROFILE" "$staged_extension/Contents/embedded.provisionprofile"
+fi
+/usr/bin/codesign --force --sign "$identity" ${sign_flags[@]+"${sign_flags[@]}"} \
+  --entitlements "$extension_entitlements" "$staged_extension"
 /usr/bin/codesign --verify --strict "$staged_extension"
 
 # Preserve all existing host entitlements, adding only this app group. Do not
@@ -86,7 +96,7 @@ if [[ -e "$destination" ]]; then
 fi
 mkdir -p "$host_app/Contents/PlugIns"
 /usr/bin/ditto "$staged_extension" "$destination"
-/usr/bin/codesign --force --sign "$identity" --preserve-metadata=flags \
+/usr/bin/codesign --force --sign "$identity" ${sign_flags[@]+"${sign_flags[@]}"} \
   --entitlements "$host_entitlements" "$host_app"
 /usr/bin/codesign --verify --strict "$destination"
 /usr/bin/codesign --verify --deep --strict "$host_app"

@@ -10,12 +10,13 @@ import (
 	"os"
 	"path"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Sigurd-git/cloudmount/engine/internal/remote"
 )
 
-const opCols = `id,node,kind,path,dest,base,generation,size,mtime,state,tries,error,available,hash,depends,bytes`
+const opCols = `id,node,kind,path,dest,base,generation,size,mtime,state,tries,error,available,hash,depends,bytes,reason_code`
 
 var errIncompleteMoveConflict = errors.New("本地文件尚未完整下载，无法生成完整冲突副本")
 var errPreservedMoveConflict = errors.New("移动结果无法确认，已保留远端状态和可用本地内容")
@@ -27,7 +28,7 @@ func missingRemoteEntry(err error) bool {
 func scanOp(row scanner) (*Operation, error) {
 	o := &Operation{}
 	var base string
-	e := row.Scan(&o.ID, &o.Node, &o.Kind, &o.Path, &o.Dest, &base, &o.Generation, &o.Size, &o.Mtime, &o.State, &o.Tries, &o.Error, &o.Available, &o.Hash, &o.Depends, &o.Bytes)
+	e := row.Scan(&o.ID, &o.Node, &o.Kind, &o.Path, &o.Dest, &base, &o.Generation, &o.Size, &o.Mtime, &o.State, &o.Tries, &o.Error, &o.Available, &o.Hash, &o.Depends, &o.Bytes, &o.ReasonCode)
 	if e != nil {
 		return nil, e
 	}
@@ -705,7 +706,7 @@ func (s *Store) retry(o *Operation, e error, verify bool) {
 	if throttled != nil {
 		delay = max(delay, throttled.RetryDelay())
 	}
-	_, err := s.db.Exec(`UPDATE ops SET state=?,error=?,available=? WHERE id=?`, state, e.Error(), time.Now().Add(delay).UnixNano(), o.ID)
+	_, err := s.db.Exec(`UPDATE ops SET state=?,error=?,reason_code=?,available=? WHERE id=?`, state, e.Error(), remote.DiagnosticCode(e), time.Now().Add(delay).UnixNano(), o.ID)
 	if err != nil {
 		s.lastError = err.Error()
 	}
@@ -819,7 +820,7 @@ func (s *Store) verifyResult(ctx context.Context, b remote.Backend, o *Operation
 
 func (s *Store) Pause(paused bool) error {
 	s.mu.Lock()
-	if !paused && s.runtimeIdentityBlocked {
+	if !paused && s.blocked.Load() {
 		s.mu.Unlock()
 		return s.resumeOriginalIdentity()
 	}
@@ -1452,8 +1453,17 @@ func (s *Store) Resolve(id, resolution string) error {
 	if resolution != "keepBoth" && resolution != "keepLocal" && resolution != "keepRemote" {
 		return errors.New("请选择保留双方、保留本地或保留远端")
 	}
-	if e := s.editable(); e != nil {
-		return e
+	// keepBoth/keepRemote only record the user's decision: the remote version
+	// stays at the original path and the conflict copy is already separate.
+	// They must remain available while an identity block pauses replay, or a
+	// conflict would also prevent shared-directory recovery. keepLocal queues
+	// an upload and therefore still requires an editable, unblocked store.
+	if resolution == "keepLocal" {
+		if e := s.editable(); e != nil {
+			return e
+		}
+	} else if s.opts.ReadOnly {
+		return syscall.EROFS
 	}
 	s.mu.Lock()
 	o, e := scanOp(s.db.QueryRow(`SELECT `+opCols+` FROM ops WHERE id=? AND state='conflict'`, id))

@@ -187,8 +187,10 @@ final class NativeThumbnails {
         authorizing = true; pending.formUnion(batch.map(\.key))
         metadata.async {
             let reply = (try? NativeCLI.call(["request":"status","mountID":first.mount.mountID.uuidString,"paths":batch.map(\.path)])) as? [String: Any]
+            // Thumbnails read only complete cached files, which remain valid
+            // while an identity block pauses sync.
             let valid = (reply?["mountID"] as? String).flatMap(UUID.init(uuidString:)) == first.mount.mountID &&
-                reply?["root"] as? String == first.mount.root && reply?["initialized"] as? Bool == true && reply?["identityBlocked"] as? Bool == false
+                reply?["root"] as? String == first.mount.root && reply?["initialized"] as? Bool == true && reply?["identityBlocked"] is Bool
             let complete = reply?["cached"] as? [String:Bool]
             let badges = reply?["badges"] as? [String:String] ?? [:]
             var results: [(NativeOpenItem,NativeThumbnailStamp?)] = []

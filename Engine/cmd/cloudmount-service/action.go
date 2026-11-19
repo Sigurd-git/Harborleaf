@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Sigurd-git/cloudmount/engine/internal/remote"
 	"github.com/Sigurd-git/cloudmount/engine/internal/store"
 )
 
@@ -25,6 +26,13 @@ func actionHandler(s *store.Store, cancel context.CancelFunc, write func(http.Re
 		var item *store.TrashItem
 		var deletion *store.DeleteReceipt
 		switch a.Action {
+		case "export":
+			var receipt store.ExportResult
+			receipt, e = s.ExportRecovery(r.Context(), a.Path)
+			if e == nil {
+				write(w, http.StatusOK, receipt)
+				return
+			}
 		case "trash":
 			write(w, 409, map[string]string{"error": "trash is no longer supported; use explicit delete for permanent deletion", "code": "trash_disabled"})
 			return
@@ -64,6 +72,8 @@ func actionHandler(s *store.Store, cancel context.CancelFunc, write func(http.Re
 		if e != nil {
 			code := "action_failed"
 			switch {
+			case errors.Is(e, store.ErrIdentity), errors.Is(e, remote.ErrIdentityChanged):
+				code = "identity_changed"
 			case errors.Is(e, store.ErrNeedsNetwork):
 				code = "needs_network"
 			case errors.Is(e, os.ErrExist), errors.Is(e, syscall.EEXIST):

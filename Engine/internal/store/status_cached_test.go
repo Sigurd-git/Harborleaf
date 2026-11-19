@@ -31,7 +31,7 @@ func TestCachedAvailabilityIndependentOfPinAndSyncState(t *testing.T) {
 	if _, present := status.Cached["directory"]; present {
 		t.Fatal("directory is not a cached regular file")
 	}
-	if status.Badges["edited"] != "pending" || status.Badges["failed"] != "error" || status.Badges["conflicted"] != "conflict" {
+	if status.Badges["edited"] != "pending" || status.Badges["failed"] != "pending" || status.Badges["conflicted"] != "conflict" {
 		t.Fatal("availability changed badges")
 	}
 }

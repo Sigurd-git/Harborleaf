@@ -188,10 +188,8 @@ public actor LegacyMountEngine {
             guard readinessError.isEmpty else { throw CloudMountError.engine("服务启动超时：\(readinessError)；服务和缓存已保留。") }
             if resumedMount == nil || !Self.mounted(record) {
                 try paths.prepareMountDirectory(record.mountPath, id: profile.id)
-                let mount = try await ProcessRunner.run(executable: URL(fileURLWithPath: "/sbin/mount"), arguments: [
-                    "-t", "nfs", "-o", "port=\(record.nfsPort),mountport=\(record.nfsPort),tcp,nolocks,noatime,nobrowse,vers=3", "127.0.0.1:/", record.mountPath
-                ])
-                guard mount.status == 0, Self.mounted(record) else { throw CloudMountError.engine("NFS 挂载失败：\(mount.error) \(mount.output)") }
+                try await MountUnmount.attach(mountPath: record.mountPath, port: record.nfsPort,
+                                              source: "127.0.0.1:/") { Self.mounted(record) }
             }
             runtime.record.everMounted = true; runtime.record.phase = .mounted; runtime.record.message = "已挂载"
             try await record.rc.verify(pid: record.pid)
@@ -210,6 +208,27 @@ public actor LegacyMountEngine {
         disconnects[id] = task
         defer { disconnects.removeValue(forKey: id) }
         try await task.value
+    }
+
+    func restoreMountedSession(_ id: UUID) async throws -> Bool {
+        guard let runtime = sessions[id], Self.owned(runtime.record) else { return false }
+        guard disconnects[id] == nil, busy.insert(id).inserted else {
+            throw CloudMountError.pending("连接仍在执行操作。")
+        }
+        defer { busy.remove(id) }
+        let record = runtime.record
+        try await record.rc.verify(pid: record.pid)
+        if !Self.mounted(record) {
+            try paths.prepareMountDirectory(record.mountPath, id: id)
+            try await MountUnmount.attach(mountPath: record.mountPath, port: record.nfsPort,
+                                          source: "127.0.0.1:/") { Self.mounted(record) }
+        }
+        runtime.record.detachedAt = nil
+        runtime.record.phase = .mounted
+        runtime.record.message = "已挂载"
+        runtime.record.lastError = ""
+        try save(runtime)
+        return true
     }
 
     private func disconnectOwned(_ id: UUID, timeout: TimeInterval) async throws {
@@ -516,7 +535,15 @@ public actor LegacyMountEngine {
         guard pid > 0, !processBirth.isEmpty, birth(pid) == processBirth else { return false }
         var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
         guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return false }
-        return String(cString: buffer) == binaryPath
+        let processPath = String(cString: buffer)
+        if processPath == binaryPath { return true }
+        // Foundation preserves aliases such as /tmp; proc_pidpath can return
+        // /private/tmp for the same executable. Do not weaken the PID/birth check.
+        guard let ownedPath = realpath(binaryPath, nil) else { return false }
+        defer { free(ownedPath) }
+        guard let actualPath = realpath(processPath, nil) else { return false }
+        defer { free(actualPath) }
+        return strcmp(ownedPath, actualPath) == 0
     }
     // Only accept the known bundle relocation within the same installed app.
     static func compatibleBinary(_ recorded: String, with binary: URL) -> Bool {

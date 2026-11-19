@@ -25,14 +25,33 @@ struct OfflineStatus: Codable, Sendable {
     var transfers: [OfflineTransfer]?
     var badges: [String: String]?
     var cached: [String: Bool]?
+    var retrying: Int? = nil
+    var verifying: Int? = nil
+    var needsAttention: Int? = nil
+    var nextAttemptAt: Int64? = nil
+    var missingPins: [String]? = nil
+    var freeBytes: Int64? = nil
+    var minimumFreeBytes: Int64? = nil
+    var spaceShortfallBytes: Int64? = nil
+    var lastSaveFailedAt: Int64? = nil
+    var lastSaveFailureCode: String? = nil
+    var lastSaveFailurePath: String? = nil
 
     func snapshot(mountPath: String, phase: MountPhase, migrationMessage: String = "") -> MountSnapshot {
-        MountSnapshot(phase: phase, message: identityBlocked ? "远端身份改变，旧队列已阻止回放" : (online ? "已挂载" : "离线缓存可用"),
+        var snapshot = MountSnapshot(phase: phase, message: "",
             mountPath: mountPath, bytesUsed: bytesUsed, queued: queued, uploading: uploading, errors: errors,
             outOfSpace: outOfSpace, speed: speed, bytesTransferred: bytesTransferred, lastError: lastError,
             online: online, paused: paused, initialized: initialized, identityBlocked: identityBlocked,
             pinTotal: pinTotal, pinReady: pinReady, conflicts: conflicts, conditionalWrites: conditionalWrites,
             transferItems: transfers ?? [], badges: badges ?? [:], engineVersion: 2, migrationMessage: migrationMessage)
+        snapshot.retrying = retrying; snapshot.verifying = verifying; snapshot.needsAttention = needsAttention
+        snapshot.nextAttemptAt = nextAttemptAt; snapshot.missingPins = missingPins
+        snapshot.freeBytes = freeBytes; snapshot.minimumFreeBytes = minimumFreeBytes; snapshot.spaceShortfallBytes = spaceShortfallBytes
+        snapshot.cached = cached
+        snapshot.lastSaveFailedAt = lastSaveFailedAt
+        snapshot.lastSaveFailureCode = lastSaveFailureCode
+        snapshot.lastSaveFailurePath = lastSaveFailurePath
+        return snapshot
     }
 }
 
@@ -44,10 +63,13 @@ struct OfflineAction: Codable, Sendable {
     var resolution: String?
 
     func validate() throws {
-        guard ["pin", "unpin", "evict", "pause", "resume", "retry", "sync", "import", "resolve", "flush", "shutdown", "delete", "restore"].contains(action) else {
+        guard ["pin", "unpin", "evict", "pause", "resume", "retry", "sync", "import", "resolve", "flush", "shutdown", "delete", "restore", "export"].contains(action) else {
             throw CloudMountError.invalid("未知离线服务操作。")
         }
-        if let path { try OfflineControl.validatePath(path) }
+        if action == "export" {
+            guard let path else { throw FileIntegrationError.invalidPath }
+            try MountPathSafety.validateSyntax(path)
+        } else if let path { try OfflineControl.validatePath(path) }
         if ["pin", "unpin", "evict", "sync", "import", "delete"].contains(action), path == nil {
             throw CloudMountError.invalid("该操作需要连接根目录内的相对路径。")
         }
@@ -133,10 +155,12 @@ struct OfflineControl: Sendable {
             }
             if (response as? HTTPURLResponse)?.statusCode == 409 {
                 switch (try? JSONDecoder().decode(ControlError.self, from: data))?.code {
+                case "identity_changed": throw CloudMountError.invalid("SSH 目标仍与缓存身份不同。恢复原 SSH 配置后重试；若只是更换计算节点，请使用“验证原共享目录”。")
                 case "exists": throw FileIntegrationError.collision
                 case "needs_network": throw FileIntegrationError.needsNetwork
                 case "busy": throw FileIntegrationError.busy
                 case "forbidden": throw FileIntegrationError.forbidden
+                case "read_only": throw FileIntegrationError.readOnly
                 default: throw FileIntegrationError.rejected
                 }
             }
@@ -156,8 +180,27 @@ struct OfflineControl: Sendable {
     func action(_ action: OfflineAction) async throws {
         try action.validate()
         _ = try await status()
-        let result: ActionResult = try await call("action", body: JSONEncoder().encode(action), timeout: ["import", "delete"].contains(action.action) ? 1800 : 5)
+        let timeout: TimeInterval = ["import", "delete"].contains(action.action) ? 1800 : (action.action == "resume" ? 30 : 5)
+        let result: ActionResult = try await call("action", body: JSONEncoder().encode(action), timeout: timeout)
         guard result.ok else { throw CloudMountError.engine("离线服务未确认操作成功。") }
+    }
+
+    func exportChanges(to parent: URL) async throws -> OfflineExportReceipt {
+        let action = OfflineAction(action: "export", path: parent.path)
+        try action.validate()
+        _ = try await status()
+        let receipt: OfflineExportReceipt
+        do {
+            receipt = try await call("action", body: JSONEncoder().encode(action), timeout: 1800)
+        } catch FileIntegrationError.rejected {
+            throw CloudMountError.engine("未能完成导出。请选择可写的本机文件夹，并核对可用空间。")
+        }
+        let directory = URL(fileURLWithPath: receipt.directory, isDirectory: true).standardizedFileURL
+        guard receipt.ok, receipt.directory.hasPrefix("/"), receipt.completeFiles >= 0, receipt.incompleteFiles >= 0,
+              directory.deletingLastPathComponent().path == parent.standardizedFileURL.path else {
+            throw FileIntegrationError.invalidResponse
+        }
+        return receipt
     }
 
     func trashList() async throws -> [TrashItem] {

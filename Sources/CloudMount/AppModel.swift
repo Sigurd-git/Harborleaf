@@ -7,6 +7,8 @@ struct AppNotice: Identifiable {
     let id = UUID()
     let title: String
     let message: String
+    var connectionID: UUID? = nil
+    var filePath: String? = nil
 }
 
 struct ProfileDraft: Identifiable {
@@ -34,6 +36,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var fatalError: String?
     @Published private(set) var engineError: String?
     @Published var notice: AppNotice?
+    @Published var finderNotice: AppNotice?
+    @Published var recoveryID: UUID?
+    @Published private(set) var recoveryResults: [UUID: SharedDirectoryVerification] = [:]
     @Published var editor: ProfileDraft?
     @Published var deletion: ConnectionProfile?
     @Published private(set) var activity = "正在载入连接…"
@@ -44,7 +49,7 @@ final class AppModel: ObservableObject {
 
     let paths: AppPaths
     let settings = AppSettings()
-    private let finderBridge = FinderBridge()
+    private let finderBridge: FinderBridge
     private var manualEjections: Set<UUID> = []
     private var reconnectDates: [UUID: Date] = [:]
     private var reconnectAttempts: [UUID: Int] = [:]
@@ -59,6 +64,7 @@ final class AppModel: ObservableObject {
     private var terminationNotice: NSAlert?
     private var started = false
     private var collectingSnapshots = false
+    private var processingFinderCommand = false
     private lazy var fileIntegration = FileIntegration(paths: paths)
 
     func refreshTrash(_ id: UUID) async {
@@ -90,6 +96,15 @@ final class AppModel: ObservableObject {
 
     init() {
         paths = AppResources.applicationPaths()
+        #if DEBUG
+        if Bundle.main.bundleIdentifier == "com.sigurd.cloudmount.validation" {
+            finderBridge = FinderBridge(defaults: nil, container: paths.root)
+        } else {
+            finderBridge = FinderBridge()
+        }
+        #else
+        finderBridge = FinderBridge()
+        #endif
         do {
             instanceLock = try InstanceLock(paths: paths)
             do { engine = MountEngine(binaryURL: try AppResources.rcloneURL(), offlineBinaryURL: try AppResources.offlineServiceURL(), paths: paths) }
@@ -104,7 +119,12 @@ final class AppModel: ObservableObject {
     var blocked: Bool { booting || quitting || persisting || fatalError != nil }
     var mountedCount: Int { snapshots.values.filter { $0.phase == .mounted }.count }
     var pendingCount: Int { snapshots.values.reduce(0) { $0 + $1.queued + $1.uploading } }
-    var errorCount: Int { snapshots.values.reduce(0) { $0 + $1.errors } }
+    var attentionCount: Int {
+        snapshots.values.reduce(0) { total, snapshot in
+            total + snapshot.conflicts + snapshot.actionableTransfers +
+                (snapshot.identityBlocked || snapshot.outOfSpace || snapshot.phase == .failed || snapshot.lastSaveFailedAt != nil ? 1 : 0)
+        }
+    }
     var hasWork: Bool { blocked || !busyIDs.isEmpty }
 
     func isBusy(_ id: UUID) -> Bool { blocked || busyIDs.contains(id) }
@@ -124,8 +144,62 @@ final class AppModel: ObservableObject {
 
     func canUpload(_ id: UUID) -> Bool {
         guard editor == nil, engine != nil, !isBusy(id), let profile = profiles.first(where: { $0.id == id }),
-              !profile.readOnly, let snapshot = snapshots[id], snapshot.phase == .mounted else { return false }
+              !profile.readOnly, let snapshot = snapshots[id], snapshot.phase == .mounted, !snapshot.identityBlocked else { return false }
         return snapshot.engineVersion >= 2 || (!snapshot.hasPendingWrites && snapshot.queue.isEmpty)
+    }
+
+    func canRetry(_ id: UUID) -> Bool {
+        guard !isBusy(id), let snapshot = snapshots[id], snapshot.phase == .mounted,
+              !snapshot.identityBlocked, !snapshot.paused,
+              snapshot.engineVersion < 2 || snapshot.online else { return false }
+        return snapshot.queued > 0 || snapshot.actionableTransfers > 0
+    }
+
+    func testConnection(_ profile: ConnectionProfile, secret: ConnectionSecret) async throws {
+        guard let engine else { throw CloudMountError.unavailable(ConnectionDiagnosis.serviceStart.message) }
+        try await engine.testConnection(profile, secret: secret)
+    }
+
+    func chooseExport(_ id: UUID) {
+        guard !isBusy(id), let engine, snapshots[id]?.phase == .mounted else { return }
+        let picker = NSOpenPanel()
+        picker.canChooseDirectories = true
+        picker.canChooseFiles = false
+        picker.canCreateDirectories = true
+        picker.prompt = "在此导出"
+        picker.message = "选择本机磁盘上的文件夹。CloudMount 会新建子文件夹存放可恢复的文件和清单。"
+        guard picker.runModal() == .OK, let folder = picker.url else { return }
+        guard !isBusy(id) else { return }
+        busyIDs.insert(id)
+        busyLabels[id] = "正在将未同步修改导出到本机…"
+        Task {
+            defer { busyIDs.remove(id); busyLabels.removeValue(forKey: id) }
+            do {
+                let receipt = try await engine.exportChanges(id, to: folder)
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: receipt.directory, isDirectory: true)])
+                notice = AppNotice(title: "导出完成",
+                                   message: "已导出 \(receipt.completeFiles) 个完整文件。清单记录了 \(receipt.incompleteFiles) 个内容不完整的项目以及待移动或删除的操作。")
+            } catch { showError("未能导出本地修改", error) }
+        }
+    }
+
+    func revealFiles(_ relativePaths: [String], connectionID: UUID) {
+        guard let snapshot = snapshots[connectionID], snapshot.phase == .mounted, !snapshot.mountPath.isEmpty else { return }
+        let root = URL(fileURLWithPath: snapshot.mountPath, isDirectory: true)
+        let urls = relativePaths.compactMap { path -> URL? in
+            guard !path.isEmpty, !path.hasPrefix("/") else { return nil }
+            let url = root.appendingPathComponent(path)
+            guard (try? FilePathSafety.relativePath(url.path, root: snapshot.mountPath)) == path else { return nil }
+            return url
+        }
+        if !urls.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(urls) }
+    }
+
+    func showTroubleshooting() {
+        if let local = Bundle.main.url(forResource: "troubleshooting", withExtension: "md"),
+           NSWorkspace.shared.open(local) { return }
+        let repositoryGuide = URL(string: "https://github.com/Sigurd-git/cloudmount/blob/main/docs/troubleshooting.md")!
+        NSWorkspace.shared.open(repositoryGuide)
     }
 
     func start() {
@@ -340,7 +414,7 @@ final class AppModel: ObservableObject {
         } catch { showError("保存失败", error); return false }
     }
 
-    enum ConnectionAction { case connect, disconnect, refresh, retry, pin, unpin, evict, pause, resume }
+    enum ConnectionAction { case connect, disconnect, refresh, retry, pin, unpin, evict, pause, resume, rebindSharedDirectory }
 
     func perform(_ action: ConnectionAction, id: UUID) async {
         guard editor == nil, !isBusy(id), let profile = profiles.first(where: { $0.id == id }), let engine else { return }
@@ -355,6 +429,7 @@ final class AppModel: ObservableObject {
         case .evict: busyLabels[id] = "正在释放可清理的内容…"
         case .pause: busyLabels[id] = "正在暂停派发…"
         case .resume: busyLabels[id] = "正在继续同步…"
+        case .rebindSharedDirectory: busyLabels[id] = "正在核验原共享目录的缓存内容，完成后重新挂载…"
         }
         defer { busyIDs.remove(id); busyLabels.removeValue(forKey: id) }
         do {
@@ -364,8 +439,8 @@ final class AppModel: ObservableObject {
                 let secret = profile.usesOpenSSH ? ConnectionSecret() : try secrets.read(id)
                 try await engine.connect(profile, secret: secret)
             case .disconnect:
-                manualEjections.insert(id)
                 try await engine.disconnect(id, timeout: 120)
+                manualEjections.insert(id)
             case .refresh: try await engine.refresh(id)
             case .retry: try await engine.retryUploads(id)
             case .pin: try await engine.pin(id, path: "")
@@ -373,6 +448,10 @@ final class AppModel: ObservableObject {
             case .evict: try await engine.evict(id, path: "")
             case .pause: try await engine.pause(id)
             case .resume: try await engine.resume(id)
+            case .rebindSharedDirectory:
+                recoveryResults[id] = nil
+                recoveryResults[id] = try await engine.rebindSharedDirectory(profile)
+                manualEjections.remove(id)
             }
         } catch {
             let title: String
@@ -385,6 +464,7 @@ final class AppModel: ObservableObject {
             case .unpin: title = "取消固定失败"
             case .evict: title = "无法释放本地空间"
             case .pause, .resume: title = "同步状态未改变"
+            case .rebindSharedDirectory: title = "共享目录恢复未完成"
             }
             showError(title, error)
         }
@@ -489,6 +569,40 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func inspectOfflineFile(_ id: UUID) {
+        guard let engine, let snapshot = snapshots[id], snapshot.phase == .mounted, !snapshot.mountPath.isEmpty else { return }
+        let picker = NSOpenPanel()
+        picker.canChooseFiles = true
+        picker.canChooseDirectories = false
+        picker.directoryURL = URL(fileURLWithPath: snapshot.mountPath, isDirectory: true)
+        picker.prompt = "查看状态"
+        guard picker.runModal() == .OK, let file = picker.url else { return }
+        Task {
+            let current = await engine.snapshot(id)
+            guard current.phase == .mounted, current.mountPath == snapshot.mountPath,
+                  let path = try? FilePathSafety.relativePath(file.path, root: current.mountPath), !path.isEmpty else {
+                showError("无法查看文件状态", CloudMountError.invalid("请选择此连接挂载目录中的文件。"))
+                return
+            }
+            let badge = current.badges[path]
+            let complete = current.cached?[path]
+            let local = complete == true || (complete == nil && badge == "ready")
+                ? "本机有完整内容，可离线打开。" : "本机尚未确认有完整内容。"
+            let sync: String
+            switch badge {
+            case "pending":
+                sync = current.identityBlocked ? "本机修改等待恢复 SSH 目标。" : "本机修改等待同步或确认服务器结果。"
+            case "error": sync = "同步遇到问题，请查看连接中的传输任务。"
+            case "conflict": sync = "本地与远端版本存在冲突，请查看恢复选项。"
+            case "downloading":
+                sync = current.online && !current.paused ? "离线下载尚未完成。" : "离线下载正在等待连接或同步恢复。"
+            case "ready", "online": sync = "当前无待处理的同步任务。"
+            default: sync = "同步状态尚未确认。"
+            }
+            notice = AppNotice(title: file.lastPathComponent, message: local + "\n\n" + sync)
+        }
+    }
+
     private func performPathAction(_ action: ConnectionAction, id: UUID, fullPath: String) async throws {
         guard let snapshot = snapshots[id], snapshot.engineVersion >= 2, snapshot.phase == .mounted, let engine else { throw CloudMountError.unavailable("此连接尚未使用离线文件层。请先安全推出旧连接并重新挂载。") }
         let root = snapshot.mountPath
@@ -506,7 +620,12 @@ final class AppModel: ObservableObject {
     }
 
     private func consumeFinderCommands() async {
-        for (url, command) in finderBridge.commands() {
+        guard !quitting, !processingFinderCommand else { return }
+        let commands = finderBridge.commands()
+        guard !commands.isEmpty else { return }
+        processingFinderCommand = true
+        defer { processingFinderCommand = false }
+        for (url, command) in commands {
             // Never reinterpret an old recoverable request as permanent deletion.
             if command.action == "trash" {
                 finderBridge.finish(url, error: "已停用 CloudMount 回收站。请重新选择“永久删除…”并确认。")
@@ -531,6 +650,8 @@ final class AppModel: ObservableObject {
                 }
             }
             var failure: String?
+            var failedConnection: UUID?
+            var failedPath: String?
             for fullPath in selectedPaths {
                 guard let pair = snapshots.first(where: { !$0.value.mountPath.isEmpty && (fullPath == $0.value.mountPath || fullPath.hasPrefix($0.value.mountPath + "/")) }) else { failure = "选择项目不属于已挂载的 CloudMount 连接。"; break }
                 do {
@@ -539,10 +660,18 @@ final class AppModel: ObservableObject {
                     try await fileIntegration.performAction(pair.key, action: command.action, path: relative,
                         operationID: command.action == "delete" ? command.operationID(for: fullPath) : nil)
                 }
-                catch { failure = error.localizedDescription; break }
+                catch {
+                    failure = error.localizedDescription
+                    failedConnection = pair.key
+                    failedPath = try? FilePathSafety.relativePath(fullPath, root: pair.value.mountPath)
+                    break
+                }
             }
             finderBridge.finish(url, error: failure)
-            if let failure { notice = AppNotice(title: "Finder 操作未完成", message: failure) }
+            if let failure {
+                finderNotice = AppNotice(title: "Finder 操作未完成", message: failure,
+                                         connectionID: failedConnection, filePath: failedPath)
+            }
         }
     }
 
@@ -566,17 +695,24 @@ final class AppModel: ObservableObject {
     }
 
     private func reportBatch(previous: MountSnapshot?, current: MountSnapshot, id: UUID) {
-        guard let previous, let profile = profiles.first(where: { $0.id == id }) else { return }
-        let key = "\(current.conflicts):\(current.errors):\(current.outOfSpace):\(current.online)"
-        if (current.conflicts > 0 || current.errors > 0 || current.outOfSpace), notificationKeys[id] != key,
+        guard let profile = profiles.first(where: { $0.id == id }) else { return }
+        let issues = [
+            current.lastSaveFailedAt != nil ? "本机最近一次保存未完成。请查看连接详情。" : nil,
+            current.identityBlocked ? "SSH 目标已改变。已下载文件可打开，请从连接详情查看恢复选项。" : nil,
+            current.conflicts > 0 ? "\(current.conflicts) 个冲突等待选择。" : nil,
+            current.actionableTransfers > 0 ? "\(current.actionableTransfers) 项传输需要处理。" : nil,
+            current.outOfSpace ? "本地空间不足，新增下载已暂停。" : nil
+        ].compactMap { $0 }
+        let key = "\(current.identityBlocked):\(current.conflicts > 0):\(current.actionableTransfers > 0):\(current.outOfSpace):\(current.lastSaveFailedAt ?? 0)"
+        if issues.isEmpty { notificationKeys.removeValue(forKey: id) }
+        if !issues.isEmpty, notificationKeys[id] != key,
            Date().timeIntervalSince(notificationDates[id] ?? .distantPast) > 30 {
             notificationKeys[id] = key; notificationDates[id] = Date()
-            settings.notify(id: id, title: "\(profile.name) 需要处理", body: "\(current.conflicts) 个冲突，\(current.errors) 项等待重试。" + (current.outOfSpace ? "本地空间不足，新增下载已暂停。" : ""))
-        } else if previous.queued + previous.uploading > 0, current.queued + current.uploading == 0,
-                  current.errors == 0, current.conflicts == 0, current.online {
+            settings.notify(id: id, title: "\(profile.name) 需要处理", body: issues.joined(separator: "\n"))
+        } else if let previous, previous.queued + previous.uploading > 0,
+                  current.queued + current.uploading == 0, issues.isEmpty, current.online, !current.paused {
             settings.notify(id: id, title: "\(profile.name) 同步完成", body: "本批次的本地修改已经同步到服务器。")
-            notificationKeys.removeValue(forKey: id)
-        } else if previous.pinTotal > previous.pinReady, current.pinTotal > 0, current.pinTotal == current.pinReady {
+        } else if let previous, previous.pinTotal > previous.pinReady, current.pinTotal > 0, current.pinTotal == current.pinReady {
             settings.notify(id: id, title: "\(profile.name) 已可离线使用", body: "固定项目的目录和内容已经完整下载。")
         }
     }
@@ -607,7 +743,7 @@ final class AppModel: ObservableObject {
             terminationAlert("正在更新登录启动设置。请等待系统操作完成后再退出 CloudMount。")
             return .terminateCancel
         }
-        if booting || persisting || !busyIDs.isEmpty || editor != nil {
+        if booting || persisting || processingFinderCommand || !busyIDs.isEmpty || editor != nil {
             terminationAlert("请先完成当前连接操作或关闭编辑器，再退出 CloudMount。应用会继续管理写回队列。")
             return .terminateCancel
         }
@@ -638,7 +774,7 @@ final class AppModel: ObservableObject {
                 self.quitting = false
                 self.activity = ""
                 application.reply(toApplicationShouldTerminate: false)
-                self.terminationAlert(failure + "\n\nCloudMount 继续管理尚未断开的连接；请按上述原因处理后重试退出。", retry: true)
+                self.terminationAlert(failure + "\n\n请按上述原因处理后重试退出。", retry: true)
             } else {
                 self.pollTask?.cancel()
                 application.reply(toApplicationShouldTerminate: true)
@@ -679,7 +815,24 @@ final class AppModel: ObservableObject {
         var ids = Set(await engine.activeIDs())
         for profile in profiles where await engine.hasSession(profile.id) { ids.insert(profile.id) }
         let names = Dictionary(uniqueKeysWithValues: profiles.map { ($0.id, $0.name) })
-        // Every connection gets the same 120-second allowance, concurrently.
+        let preflight = await withTaskGroup(of: (UUID, Bool, String?).self) { group in
+            for id in ids {
+                group.addTask {
+                    do { return (id, try await engine.preflightTermination(id), nil) }
+                    catch { return (id, false, error.localizedDescription) }
+                }
+            }
+            var mounted = Set<UUID>()
+            var failures: [String] = []
+            for await (id, isMounted, error) in group {
+                if isMounted { mounted.insert(id) }
+                if let error { failures.append("\(names[id] ?? id.uuidString)　\(error)") }
+            }
+            return (mounted, failures.sorted())
+        }
+        if !preflight.1.isEmpty {
+            return "检测到卷被占用或会话需要处理，现有挂载仍可用。\n" + preflight.1.joined(separator: "\n")
+        }
         let failures = await withTaskGroup(of: String?.self, returning: [String].self) { group in
             for id in ids {
                 group.addTask {
@@ -691,18 +844,35 @@ final class AppModel: ObservableObject {
             for await failure in group { if let failure { failures.append(failure) } }
             return failures
         }
-        await collectSnapshots()
-        if !failures.isEmpty { return failures.joined(separator: "\n") }
-        if !(await engine.activeIDs()).isEmpty { return "仍有活动连接，无法安全退出。" }
-        do {
-            for profile in profiles {
-                if await engine.hasSession(profile.id) { return "\(profile.name) 的会话尚未结束。" }
-                let cachePending = try CacheInspector.hasPendingWrites(in: paths.cache(profile.id))
-                if (snapshots[profile.id]?.hasPendingWrites == true && (snapshots[profile.id]?.engineVersion ?? 1) < 2) || cachePending {
-                    return "\(profile.name) 仍有等待上传或写回失败的文件。"
+        var quitFailures = failures
+        if quitFailures.isEmpty { quitFailures = await verifyTerminatedSessions(engine) }
+        if !quitFailures.isEmpty {
+            for profile in profiles where preflight.0.contains(profile.id) {
+                do {
+                    let secret = profile.usesOpenSSH ? ConnectionSecret() : try secrets.read(profile.id)
+                    try await engine.restoreAfterFailedTermination(profile, secret: secret)
+                    manualEjections.remove(profile.id)
+                } catch {
+                    quitFailures.append("\(profile.name) 未能恢复挂载。\(error.localizedDescription)")
                 }
             }
-        } catch { return "无法确认缓存已写回：\(error.localizedDescription)" }
-        return nil
+        }
+        await collectSnapshots()
+        return quitFailures.isEmpty ? nil : quitFailures.joined(separator: "\n")
+    }
+
+    private func verifyTerminatedSessions(_ engine: MountEngine) async -> [String] {
+        if !(await engine.activeIDs()).isEmpty { return ["仍有活动连接，无法安全退出。"] }
+        do {
+            for profile in profiles {
+                if await engine.hasSession(profile.id) { return ["\(profile.name) 的会话尚未结束。"] }
+                let cachePending = try CacheInspector.hasPendingWrites(in: paths.cache(profile.id))
+                let snapshot = await engine.snapshot(profile.id)
+                if cachePending || (snapshot.engineVersion < 2 && snapshot.hasPendingWrites) {
+                    return ["\(profile.name) 仍有等待上传或写回失败的文件。"]
+                }
+            }
+        } catch { return ["无法确认缓存已写回。\(error.localizedDescription)"] }
+        return []
     }
 }

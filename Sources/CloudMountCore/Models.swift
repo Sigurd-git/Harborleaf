@@ -143,6 +143,14 @@ public struct UploadItem: Codable, Identifiable, Equatable, Sendable {
 }
 
 public struct OfflineTransfer: Codable, Identifiable, Equatable, Sendable {
+    public struct Version: Codable, Equatable, Sendable {
+        public let path: String
+        public let size: Int64
+        public let modifiedAt: Int64
+        public let isDirectory: Bool
+        public let complete: Bool
+    }
+
     public var id: String
     public var path: String
     public var kind: String
@@ -152,12 +160,19 @@ public struct OfflineTransfer: Codable, Identifiable, Equatable, Sendable {
     public var tries: Int
     public var error: String
     public var isDirectory: Bool
+    public var reasonCode: String? = nil
+    public var nextAttemptAt: Int64? = nil
+    public var conflictOriginal: Version? = nil
+    public var conflictCopy: Version? = nil
     public init(id: String, path: String, kind: String, state: String, bytes: Int64 = 0, total: Int64 = 0, tries: Int = 0, error: String = "", isDirectory: Bool = false) {
         self.id = id; self.path = path; self.kind = kind; self.state = state
         self.bytes = bytes; self.total = total; self.tries = tries; self.error = error
         self.isDirectory = isDirectory
     }
-    private enum CodingKeys: String, CodingKey { case id, path, kind, state, bytes, total, tries, error, isDirectory }
+    private enum CodingKeys: String, CodingKey {
+        case id, path, kind, state, bytes, total, tries, error, isDirectory
+        case reasonCode, nextAttemptAt, conflictOriginal, conflictCopy
+    }
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         id = try values.decode(String.self, forKey: .id); path = try values.decode(String.self, forKey: .path)
@@ -165,7 +180,18 @@ public struct OfflineTransfer: Codable, Identifiable, Equatable, Sendable {
         bytes = try values.decode(Int64.self, forKey: .bytes); total = try values.decode(Int64.self, forKey: .total)
         tries = try values.decode(Int.self, forKey: .tries); error = try values.decodeIfPresent(String.self, forKey: .error) ?? ""
         isDirectory = try values.decodeIfPresent(Bool.self, forKey: .isDirectory) ?? false
+        reasonCode = try values.decodeIfPresent(String.self, forKey: .reasonCode)
+        nextAttemptAt = try values.decodeIfPresent(Int64.self, forKey: .nextAttemptAt)
+        conflictOriginal = try values.decodeIfPresent(Version.self, forKey: .conflictOriginal)
+        conflictCopy = try values.decodeIfPresent(Version.self, forKey: .conflictCopy)
     }
+}
+
+public struct OfflineExportReceipt: Decodable, Sendable {
+    public let ok: Bool
+    public let directory: String
+    public let completeFiles: Int
+    public let incompleteFiles: Int
 }
 
 public struct MountSnapshot: Codable, Sendable {
@@ -193,6 +219,18 @@ public struct MountSnapshot: Codable, Sendable {
     public var badges: [String: String]
     public var engineVersion: Int
     public var migrationMessage: String
+    public var retrying: Int? = nil
+    public var verifying: Int? = nil
+    public var needsAttention: Int? = nil
+    public var nextAttemptAt: Int64? = nil
+    public var missingPins: [String]? = nil
+    public var freeBytes: Int64? = nil
+    public var minimumFreeBytes: Int64? = nil
+    public var spaceShortfallBytes: Int64? = nil
+    public var cached: [String: Bool]? = nil
+    public var lastSaveFailedAt: Int64? = nil
+    public var lastSaveFailureCode: String? = nil
+    public var lastSaveFailurePath: String? = nil
     public init(phase: MountPhase = .disconnected, message: String = "", mountPath: String = "", bytesUsed: Int64 = 0,
                 queued: Int = 0, uploading: Int = 0, errors: Int = 0, outOfSpace: Bool = false, speed: Double = 0,
                 bytesTransferred: Int64 = 0, queue: [UploadItem] = [], lastError: String = "",
@@ -207,6 +245,20 @@ public struct MountSnapshot: Codable, Sendable {
         self.transferItems = transferItems; self.badges = badges; self.engineVersion = engineVersion; self.migrationMessage = migrationMessage
     }
     public var hasPendingWrites: Bool { queued > 0 || uploading > 0 || errors > 0 || outOfSpace || conflicts > 0 }
+    public var hasLocalChanges: Bool { queued > 0 || uploading > 0 || errors > 0 || conflicts > 0 }
+    public var actionableTransfers: Int { needsAttention ?? (engineVersion < 2 ? errors : 0) }
+
+    public var statusTitle: String {
+        guard phase == .mounted else { return phase.title }
+        if identityBlocked { return "SSH 目标已改变" }
+        if lastSaveFailedAt != nil { return "最近保存未完成" }
+        if actionableTransfers > 0 || conflicts > 0 || outOfSpace { return "需要处理" }
+        if paused { return "已暂停上传" }
+        if !online && engineVersion >= 2 { return "离线使用" }
+        if (verifying ?? 0) > 0 { return "正在确认服务器结果" }
+        if (retrying ?? 0) > 0 { return "等待自动重试" }
+        return phase.title
+    }
 }
 
 public enum CloudMountError: LocalizedError {

@@ -57,6 +57,7 @@ func TestWatchedStatusMatchesAllSixStates(t *testing.T) {
 	watchSQL(t, s, `UPDATE nodes SET complete=0 WHERE id=?`, ids["downloading"])
 	watchOperation(t, s, ids["pending"], "pending", "queued", "")
 	watchOperation(t, s, ids["error"], "error", "retry", "isolated failure")
+	watchSQL(t, s, `UPDATE ops SET tries=2,reason_code='permission_denied' WHERE node=?`, ids["error"])
 	watchOperation(t, s, ids["conflict"], "conflict", "conflict", "remote changed")
 	paths := []string{"online", "ready", "downloading", "pending", "error", "conflict", "missing", "pending"}
 	want := map[string]string{"online": "online", "ready": "ready", "downloading": "downloading", "pending": "pending", "error": "error", "conflict": "conflict"}
@@ -102,10 +103,10 @@ func TestWatchedStatusDirtyWritesOverridePinnedReady(t *testing.T) {
 		t.Fatal("durable write did not notify watchers")
 	}
 	requireWatchedMatchesStatus(t, s, []string{"edited"}, map[string]string{"edited": "pending"})
-	// Pending upload errors override ready; a node conflict overrides every
+	// Automatic retry remains pending; a node conflict overrides every
 	// operation state, even if the conflict operation was already resolved.
 	watchSQL(t, s, `UPDATE ops SET state='retry',error='retry error' WHERE node=?`, id)
-	requireWatchedMatchesStatus(t, s, []string{"edited"}, map[string]string{"edited": "error"})
+	requireWatchedMatchesStatus(t, s, []string{"edited"}, map[string]string{"edited": "pending"})
 	watchSQL(t, s, `UPDATE nodes SET conflict=1 WHERE id=?`, id)
 	requireWatchedMatchesStatus(t, s, []string{"edited"}, map[string]string{"edited": "conflict"})
 	watchSQL(t, s, `UPDATE ops SET state='resolved' WHERE node=?`, id)

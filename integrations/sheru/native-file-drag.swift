@@ -1,6 +1,7 @@
 import AppKit
 import ObjectiveC
 import Darwin
+import OSLog
 
 /// Only an opaque key leaves this process. Node paths, flags and mount identity
 /// are retained here and bound to the exact originating outline view.
@@ -292,6 +293,14 @@ final class NativeFileDrag {
     private var roots: [String] = []
     private var eventGenerations: [String: String] = [:]
     private var sampled = -Double.infinity
+    private let logger = Logger(subsystem: "com.sigurd.cloudmount", category: "SheruFileDrag")
+    private var diagnosticCounts: [String: Int] = [:]
+    // Bounded flags only: no names, paths, pasteboard contents or identities.
+    private func diagnostic(_ phase: String, _ flags: String) {
+        guard diagnosticCounts.values.reduce(0, +) < 160, diagnosticCounts[phase, default: 0] < 16 else { return }
+        diagnosticCounts[phase, default: 0] += 1
+        logger.notice("FileDrag phase=\(phase, privacy: .public) \(flags, privacy: .public)")
+    }
     private lazy var pipeline = NativeFileDragPipeline { [weak self] in self?.report($0) }
     var prepare: ((NSViewController) -> NativeOutlineRefresh?)?
     var report: (String) -> Void = { message in
@@ -326,9 +335,11 @@ final class NativeFileDrag {
     }
 
     func writer(node: Any, source: AnyObject, original: NSPasteboardWriting?) -> NSPasteboardWriting? {
+        diagnostic("writer", "fresh=\(nativeSnapshotIsFresh(sampled, maximumAge: 35)) mounts=\(mounts.count) outline=\(source is NSOutlineView)")
         guard nativeSnapshotIsFresh(sampled, maximumAge: 35),
               case .items(let items) = NativePathCapture.capture([node], mounts: mounts, roots: roots, generations: verifiedGenerations(nativeMountGenerations())),
-              let item = items.first, let key = tickets.issue(item, source: source, now: ProcessInfo.processInfo.systemUptime) else { return original }
+              let item = items.first, let key = tickets.issue(item, source: source, now: ProcessInfo.processInfo.systemUptime) else { diagnostic("issue", "accepted=false"); return original }
+        diagnostic("issue", "accepted=true")
         if let outline = source as? NSOutlineView { outline.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true) }
         if let grid = source as? NSCollectionView { grid.setDraggingSourceOperationMask([.copy, .move, .generic], forLocal: true) }
         return NativeFileDragWriter(original: original, token: key)
@@ -353,24 +364,25 @@ final class NativeFileDrag {
 
     private func plan(_ info: NSDraggingInfo, controller: NSViewController, item: AnyObject?, index: Int,
                       option: Bool) -> NativeFileDragPlan? {
+        diagnostic("plan", "busy=\(pipeline.busy) fresh=\(nativeSnapshotIsFresh(sampled, maximumAge: 35)) index=\(index) editing=\(NativeDeleteShortcut.isEditing(in: controller)) mask=\(info.draggingSourceOperationMask.rawValue) option=\(option)")
         guard !pipeline.busy, nativeSnapshotIsFresh(sampled, maximumAge: 35), index == NSOutlineViewDropOnItemIndex,
               !NativeDeleteShortcut.isEditing(in: controller), let root = nativeField(controller, "root"),
-              let location = NativeNavigationLocation.root(root) else { return nil }
+              let location = NativeNavigationLocation.root(root) else { diagnostic("reject", "gate"); return nil }
         // Never drop into the previous browser during asynchronous navigation.
         if let host = NativeNavigation.host(controller) {
-            guard nativeField(host, "currentLocation").flatMap(NativeNavigationLocation.init) == location else { return nil }
+            guard nativeField(host, "currentLocation").flatMap(NativeNavigationLocation.init) == location else { diagnostic("reject", "navigation"); return nil }
         }
         let generations = verifiedGenerations(nativeMountGenerations())
         let target = item ?? root as AnyObject
         guard case .items(let values) = NativePathCapture.capture([target], mounts: mounts, roots: roots, generations: generations),
-              let destination = values.first, destination.isDirectory else { return nil }
+              let destination = values.first, destination.isDirectory else { diagnostic("reject", "destination"); return nil }
         let result: NativeFileDragPlan
         if info.draggingPasteboard.types?.contains(NativeFileDragTickets.type) == true {
             guard let source = info.draggingSource as AnyObject?, let tokens = Self.tokens(info.draggingPasteboard),
                   let sources = tickets.resolve(tokens, source: source, mounts: mounts, generations: generations,
-                                               now: ProcessInfo.processInfo.systemUptime) else { return nil }
+                                               now: ProcessInfo.processInfo.systemUptime) else { diagnostic("reject", "ticket sourceOutline=\(info.draggingSource is NSOutlineView) sourceGrid=\(info.draggingSource is NSCollectionView)"); return nil }
             let copy = option || sources.contains { $0.mount != destination.mount || $0.mount.readOnly }
-            guard info.draggingSourceOperationMask.contains(copy ? .copy : .move) else { return nil }
+            guard info.draggingSourceOperationMask.contains(copy ? .copy : .move) else { diagnostic("reject", "mask copy=\(copy)"); return nil }
             result = NativeFileDragPlan(sources: sources, destination: destination, copy: copy)
         } else {
             guard info.draggingSourceOperationMask.contains(.copy),
@@ -393,11 +405,13 @@ final class NativeFileDrag {
             guard sources.isEmpty || locals.isEmpty else { return nil }
             result = NativeFileDragPlan(sources: sources, destination: destination, copy: true, localSources: locals)
         }
+        diagnostic("result", "valid=\(result.valid) copy=\(result.copy)")
         return result.valid ? result : nil
     }
 
     /// nil means native/unrelated; an empty operation means owned and rejected.
     func validate(_ info: NSDraggingInfo, controller: NSViewController, item: AnyObject?, index: Int, option: Bool) -> NSDragOperation? {
+        diagnostic("validate", "claimed=\(claimed(info, controller: controller, item: item)) private=\(info.draggingPasteboard.types?.contains(NativeFileDragTickets.type) == true)")
         guard claimed(info, controller: controller, item: item) else { return nil }
         return plan(info, controller: controller, item: item, index: index, option: option)?.operation ?? []
     }
@@ -405,6 +419,7 @@ final class NativeFileDrag {
     /// nil preserves the original acceptDrop, false rejects, true acknowledges
     /// an asynchronous in-process job. No original acceptDrop runs for our job.
     func accept(_ info: NSDraggingInfo, controller: NSViewController, item: AnyObject?, index: Int, option: Bool) -> Bool? {
+        diagnostic("accept", "entered=true")
         guard claimed(info, controller: controller, item: item) else { return nil }
         guard let plan = plan(info, controller: controller, item: item, index: index, option: option),
               let root = nativeField(controller, "root"), let identity = NativeOutlineRoot(root, mounts: mounts),

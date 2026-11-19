@@ -464,7 +464,11 @@ struct NativePreviewTests {
         try validate(status(), expected: "完整缓存")
         try validate(status(online: true, id: UUID()), expected: "挂载身份")
         try validate(status(online: true, root: "/wrong"), expected: "挂载身份")
-        try validate(status(online: true, blocked: true), expected: "挂载身份")
+        // Identity-blocked mounts preview complete cached files only.
+        try validate(status(badge: "ready", blocked: true))
+        try validate(status(badge: "downloading", cached: [first.path: true], blocked: true))
+        try validate(status(online: true, cached: [first.path: false], blocked: true), expected: "SSH 目标已改变")
+        try validate(status(online: true, blocked: true), expected: "SSH 目标已改变")
         try validate(status(online: true, initialized: false), expected: "挂载身份")
         try validate(status(online: true), setup: { $0.identity = nil }, expected: "重新挂载")
         try validate(status(online: true), setup: { r in r.afterStatus = { r.identity = "g2" } }, expected: "重新挂载")

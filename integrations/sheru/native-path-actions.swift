@@ -159,8 +159,10 @@ final class NativePathPipeline {
                 var checked = Set<UUID>()
                 for item in items where checked.insert(item.mount.mountID).inserted {
                     let status = try self.resolver.status(item.mount)
+                    // Copy Path and Reveal in Finder only use the local mount
+                    // path, so a paused identity does not affect them.
                     guard status.mountID == item.mount.mountID, status.root == item.mount.root,
-                          status.initialized, !status.identityBlocked else {
+                          status.initialized else {
                         throw bridgeError("CloudMount 挂载身份或状态无法确认，请检查连接。")
                     }
                 }

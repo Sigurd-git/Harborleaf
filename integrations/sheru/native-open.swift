@@ -147,12 +147,17 @@ final class NativeOpenPipeline {
             for item in items {
                 let status = try resolver.status(item)
                 guard status.mountID == item.mount.mountID, status.root == item.mount.root,
-                      status.initialized, !status.identityBlocked else {
+                      status.initialized else {
                     throw bridgeError("「\(item.path)」的挂载身份或文件状态无法确认，请检查 CloudMount 连接。")
                 }
                 // New services report complete ordinary-file bytes separately
                 // from sync badges. Old services only prove this through ready.
                 let complete = status.cached.map { $0[item.path] == true } ?? (status.badges[item.path] == "ready")
+                // An identity block pauses sync and remote reads, while the same
+                // mount keeps serving its local cache. Treat it like offline.
+                if status.identityBlocked && !complete {
+                    throw bridgeError("CloudMount 已暂停此连接的同步（SSH 目标已改变），「\(item.path)」没有完整缓存，暂时无法打开。请在 CloudMount 中恢复连接。")
+                }
                 if !status.online && !complete {
                     throw bridgeError("当前离线，无法确认「\(item.path)」具有完整缓存。请联网或先将文件设为离线可用。")
                 }

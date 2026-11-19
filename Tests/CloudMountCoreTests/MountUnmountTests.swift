@@ -58,7 +58,7 @@ final class MountUnmountTests: XCTestCase {
             XCTFail("mounted busy volume must reject shutdown")
         } catch {
             let message = error.localizedDescription
-            XCTAssertTrue(message.contains("退出已取消"))
+            XCTAssertTrue(message.contains("挂载点仍被进程占用"))
             XCTAssertTrue(message.contains("fish (PID 80222，当前目录在此卷)"))
             XCTAssertTrue(message.contains("TextEdit (PID 17，当前目录在此卷)"))
             XCTAssertFalse(message.contains(secretPath))
@@ -68,6 +68,20 @@ final class MountUnmountTests: XCTestCase {
             XCTAssertEqual(commands[1], ["/usr/sbin/lsof", "-nP", "-Fpcf", "+f", "--", "/fixture/mount"])
         }
         XCTAssertTrue(mounted, "failure must leave mount ownership to caller; no shutdown occurs here")
+    }
+
+    func testQuitPreflightReportsOccupantWithoutCallingUnmount() async {
+        var commands: [String] = []
+        do {
+            try await MountUnmount.checkOccupancy(mountPath: "/fixture/mount") { executable, _, _ in
+                commands.append(executable.path)
+                return ProcessOutput(output: "p17\ncfish\nfcwd\n", error: "", status: 0)
+            }
+            XCTFail("quit preflight must surface an active occupant")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("fish (PID 17"))
+        }
+        XCTAssertEqual(commands, ["/usr/sbin/lsof"])
     }
 
     func testDiagnosticFailureKeepsSanitizedOriginalUnmountReason() async throws {
