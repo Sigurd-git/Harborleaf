@@ -15,6 +15,47 @@ public struct AppPaths: Sendable {
     public func session(_ id: UUID) -> URL { root.appendingPathComponent("Sessions/" + id.uuidString + ".json", isDirectory: false) }
     public func offline(_ id: UUID) -> URL { root.appendingPathComponent("Offline/" + id.uuidString, isDirectory: true) }
     public func legacySession(_ id: UUID) -> URL { root.appendingPathComponent("Sessions/" + id.uuidString + ".legacy.json", isDirectory: false) }
+    public func connectionCacheLocations(_ id: UUID) -> [URL] { [offline(id), cache(id)] }
+
+    func requireDetached(_ profile: ConnectionProfile) throws {
+        var info = stat()
+        let journal = session(profile.id)
+        try MountPathSafety.checkAncestors(journal, includeLeaf: false)
+        guard lstat(journal.path, &info) != 0, errno == ENOENT,
+              !LegacyMountEngine.hasMountConflict(mount(profile).path) else {
+            throw CloudMountError.pending("连接仍有挂载或会话记录，请先安全推出后再删除。")
+        }
+    }
+
+    /// Only called after the profile is removed. Return any paths that could
+    /// not be moved so the UI can report the partial cleanup accurately.
+    public func trashConnectionCache(_ profile: ConnectionProfile) -> [String] {
+        trashConnectionCache(profile) { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+    }
+
+    func trashConnectionCache(_ profile: ConnectionProfile, moveToTrash: (URL) throws -> Void) -> [String] {
+        do {
+            try requireDetached(profile)
+            guard try !ProfileStore(paths: self).load().contains(where: { $0.id == profile.id }) else {
+                throw CloudMountError.pending("连接仍保存在列表中，已保留本地缓存。")
+            }
+        } catch { return [error.localizedDescription] }
+        return connectionCacheLocations(profile.id).compactMap { url in
+            do {
+                guard !LegacyMountEngine.hasMountConflict(url.path) else {
+                    throw CloudMountError.pending("此目录内仍有挂载。")
+                }
+                try MountPathSafety.checkAncestors(url, includeLeaf: true)
+                var info = stat()
+                if lstat(url.path, &info) == 0 {
+                    try moveToTrash(url)
+                } else if errno != ENOENT {
+                    throw CloudMountError.unavailable("无法检查本地缓存目录。")
+                }
+                return nil
+            } catch { return "\(url.path)\n\(error.localizedDescription)" }
+        }
+    }
     public func mount(_ profile: ConnectionProfile) -> URL {
         if let path = profile.localMountPath, !path.isEmpty { return MountPathSafety.localURL(expandedPath(path)) }
         return mounts.appendingPathComponent(profile.mountFolderName, isDirectory: true)
@@ -129,6 +170,29 @@ public struct ProfileStore {
         try paths.prepare()
         let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try protectedAtomicWrite(encoder.encode(profiles), to: paths.profiles)
+    }
+
+    /// Removing a detached connection never reads its cache or contacts the server.
+    public func removeDetached(_ profile: ConnectionProfile, deleteCredentials: () throws -> Void,
+                               restoreCredentials: () throws -> Void) throws -> [ConnectionProfile] {
+        try paths.requireDetached(profile)
+        let previous = try load()
+        guard previous.first(where: { $0.id == profile.id }) == profile else {
+            throw CloudMountError.invalid("连接已变化，请重新执行删除。")
+        }
+        let updated = previous.filter { $0.id != profile.id }
+        try validateMounts(updated)
+        try deleteCredentials()
+        do { try save(updated) }
+        catch {
+            var messages = [error.localizedDescription]
+            do { try save(previous) }
+            catch { messages.append("连接文件回滚失败：\(error.localizedDescription)") }
+            do { try restoreCredentials() }
+            catch { messages.append("凭据回滚失败：\(error.localizedDescription)") }
+            throw CloudMountError.unavailable(messages.joined(separator: "\n"))
+        }
+        return updated
     }
 
     public func validateMounts(_ profiles: [ConnectionProfile]) throws {

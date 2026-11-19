@@ -148,17 +148,22 @@ struct MainView: View {
         .alert(item: rootNotice) { notice in
             Alert(title: Text(notice.title), message: Text(notice.message), dismissButton: .default(Text("知道了")))
         }
-        .confirmationDialog("删除连接？", isPresented: Binding(get: { model.deletion != nil }, set: { if !$0 { model.deletion = nil } }), titleVisibility: .visible) {
+        .confirmationDialog(model.deletion.map { "删除“\($0.name)”？" } ?? "删除连接？",
+                            isPresented: Binding(get: { model.deletion != nil }, set: { if !$0 { model.deletion = nil } }),
+                            titleVisibility: .visible) {
             if let profile = model.deletion {
-                Button("删除“\(profile.name)”", role: .destructive) {
-                    let id = profile.id
+                Button("删除连接并保留缓存") {
                     model.deletion = nil
-                    Task { await model.deleteProfile(id) }
+                    Task { await model.deleteProfile(profile, keepCache: true) }
+                }
+                Button("删除连接并将缓存移到废纸篓", role: .destructive) {
+                    model.deletion = nil
+                    Task { await model.deleteProfile(profile, keepCache: false) }
                 }
             }
             Button("取消", role: .cancel) { model.deletion = nil }
         } message: {
-            Text("将先安全断开连接。存在待写回内容或未结束会话时无法删除。删除连接后，本地缓存仍会保留。")
+            Text("删除后，此连接的同步将停止。缓存可能含有尚未同步的修改，建议保留。此操作只影响这台 Mac。")
         }
         .tint(Theme.accent)
         .frame(minWidth: 960, minHeight: 650)

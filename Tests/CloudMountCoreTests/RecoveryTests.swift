@@ -24,7 +24,7 @@ final class RecoveryTests: XCTestCase {
         try handle.seek(toOffset: 0)
         XCTAssertEqual(try handle.readToEnd(), bytes)
     }
-    func testAnOrphanCachedFileBlocksDeletionEvenWhenOtherMetadataExists() throws {
+    func testAnOrphanCachedFileCountsAsPendingEvenWhenOtherMetadataExists() throws {
         let cache = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: cache) }
         let data = cache.appendingPathComponent("vfs/remote")

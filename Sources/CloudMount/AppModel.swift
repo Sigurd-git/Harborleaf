@@ -350,16 +350,6 @@ final class AppModel: ObservableObject {
         lhs.openSSH == rhs.openSSH && lhs.readOnly == rhs.readOnly
     }
 
-    static func offlineDeletionNeedsVerification(storeExists: Bool, snapshot: MountSnapshot?) -> Bool {
-        guard storeExists else { return false }
-        // A fresh actor's legacy default says nothing about a persisted offline queue.
-        // Only a successfully closed, authenticated v2 snapshot can establish it is clean.
-        guard let snapshot, snapshot.engineVersion == 2, snapshot.initialized,
-              snapshot.phase == .disconnected, !snapshot.identityBlocked,
-              snapshot.lastError.isEmpty, !snapshot.hasPendingWrites else { return true }
-        return false
-    }
-
     func save(_ profile: ConnectionProfile, secret: ConnectionSecret, original: ConnectionProfile?) async -> Bool {
         guard storageReady, !blocked, !busyIDs.contains(profile.id) else { return false }
         persisting = true
@@ -480,67 +470,47 @@ final class AppModel: ObservableObject {
         finderBridge.publish(snapshots)
     }
 
-    func deleteProfile(_ id: UUID) async {
-        guard storageReady, editor == nil, !blocked, !busyIDs.contains(id), let profile = profiles.first(where: { $0.id == id }) else { return }
+    func deleteProfile(_ profile: ConnectionProfile, keepCache: Bool) async {
+        let id = profile.id
+        guard storageReady, editor == nil, !isBusy(id), profiles.contains(profile) else { return }
         persisting = true
         busyIDs.insert(id)
-        defer { persisting = false; busyIDs.remove(id) }
+        busyLabels[id] = "正在删除连接…"
+        defer { persisting = false; busyIDs.remove(id); busyLabels.removeValue(forKey: id) }
         do {
-            var closedSnapshot: MountSnapshot?
-            if let engine {
-                var offlineStatusUnavailable = false
-                if await engine.hasSession(id) {
-                    let beforeDisconnect = await engine.snapshot(id)
-                    offlineStatusUnavailable = beforeDisconnect.engineVersion == 2 &&
-                        (beforeDisconnect.phase == .failed || !beforeDisconnect.initialized || !beforeDisconnect.lastError.isEmpty)
-                    try await engine.disconnect(id, timeout: 120)
-                }
+            if let engine, await engine.hasSession(id) {
+                try await engine.disconnect(id, timeout: 120)
                 guard !(await engine.hasSession(id)) else { throw CloudMountError.pending("引擎会话仍存在，不能删除连接。") }
-                let snapshot = await engine.snapshot(id)
-                // Disconnecting a dead service does not authenticate its persisted queue.
-                closedSnapshot = offlineStatusUnavailable ? nil : snapshot
-                snapshots[id] = snapshot
-                guard !snapshot.hasPendingWrites else { throw CloudMountError.pending("仍有待上传或写回失败的文件，不能删除连接。") }
-            } else if FileManager.default.fileExists(atPath: paths.session(id).path) {
-                throw CloudMountError.pending("引擎不可用且存在会话文件，不能删除连接。")
             }
-            let offlineStoreExists = FileManager.default.fileExists(atPath: paths.offline(id).appendingPathComponent("state.sqlite").path)
-            guard !Self.offlineDeletionNeedsVerification(storeExists: offlineStoreExists, snapshot: closedSnapshot) else {
-                throw CloudMountError.pending("离线存储的待同步状态尚未确认，不能删除连接。请重新连接，完成同步后安全推出并重试；连接、凭据和离线存储会保留。")
-            }
-            guard try !CacheInspector.hasPendingWrites(in: paths.cache(id)) else {
-                throw CloudMountError.pending("本地缓存仍有待写回内容，不能删除连接。请重新挂载并完成上传。")
-            }
-            guard profiles.first(where: { $0.id == id }) == profile else {
-                throw CloudMountError.invalid("连接已变化，请重新执行删除。")
-            }
-            let previousProfiles = profiles
             let previousSecret = try secrets.read(id)
-            let updated = profiles.filter { $0.id != id }
+            let store = ProfileStore(paths: paths)
             do {
-                try secrets.delete(id)
-                try ProfileStore(paths: paths).save(updated)
+                profiles = try store.removeDetached(profile, deleteCredentials: { try secrets.delete(id) },
+                                                    restoreCredentials: { try secrets.save(previousSecret, for: id) })
             } catch {
-                let originalError = error
-                var rollbackErrors: [String] = []
-                do { try ProfileStore(paths: paths).save(previousProfiles) }
-                catch { rollbackErrors.append("连接文件回滚失败：\(error.localizedDescription)") }
-                do { try secrets.save(previousSecret, for: id) }
-                catch { rollbackErrors.append("凭据回滚失败：\(error.localizedDescription)") }
-                if !rollbackErrors.isEmpty {
-                    do { profiles = try ProfileStore(paths: paths).load() }
-                    catch { storageReady = false }
-                }
-                throw CloudMountError.unavailable(([originalError.localizedDescription] + rollbackErrors).joined(separator: "\n"))
+                do { profiles = try store.load() }
+                catch { storageReady = false }
+                throw error
             }
-            profiles = updated
             sessionIDs.remove(id)
             reconnectableIDs.remove(id)
             snapshots.removeValue(forKey: id)
             sampleDates.removeValue(forKey: id)
             if selection == id { selection = profiles.first?.id }
-            // Deliberately keep the cache, log, and mount directories.
-            notice = AppNotice(title: "连接已删除", message: "本地缓存已保留在：\n\(paths.cache(id).path)\n离线存储目录：\n\(paths.offline(id).path)\n删除连接不会删除缓存文件。")
+            finderBridge.publish(snapshots)
+            if keepCache {
+                let locations = paths.connectionCacheLocations(id).map(\.path).joined(separator: "\n")
+                notice = AppNotice(title: "连接已删除", message: "原有缓存及待同步修改已保留。这个连接的同步已停止。\n\n缓存位置\n\(locations)")
+            } else {
+                let paths = self.paths
+                let failures = await Task.detached { paths.trashConnectionCache(profile) }.value
+                if failures.isEmpty {
+                    notice = AppNotice(title: "连接已删除", message: "原有本地缓存已移到废纸篓，可在清倒前找回。")
+                } else {
+                    notice = AppNotice(title: "连接已删除，缓存未完全移除",
+                                       message: "请检查以下位置。\n\n" + failures.joined(separator: "\n\n"))
+                }
+            }
         } catch { showError("无法删除连接", error) }
     }
 
