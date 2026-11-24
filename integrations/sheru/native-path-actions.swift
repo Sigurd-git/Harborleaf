@@ -57,7 +57,7 @@ enum NativePathCapture {
                 target = NativeSelection.local(url: url, mounts: mounts)
             } else { target = nil }
             guard let (mount, path) = target, let generation = generations[mount.root], !generation.isEmpty else {
-                return .rejected("CloudMount 连接已卸载、重新挂载或路径失效，请重新选择项目。")
+                return .rejected("CloudMount 连接已断开、重新连接过，或路径已失效，请重新选择项目。")
             }
             let item = NativeOpenItem(mount: mount, path: path, generation: generation, isDirectory: directory)
             if let existing = items.first(where: { $0.key == item.key }) {
@@ -95,13 +95,13 @@ struct NativePathResolver: NativePathResolving {
             return
         }
         let descriptor = Darwin.open(item.mount.root, O_EVTONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard descriptor >= 0 else { throw bridgeError("CloudMount 挂载根目录不可访问。") }
+        guard descriptor >= 0 else { throw bridgeError("这个 CloudMount 连接的文件夹打不开。") }
         defer { close(descriptor) }
         var metadata = stat(), filesystem = statfs()
         guard fstat(descriptor, &metadata) == 0, metadata.st_mode & S_IFMT == S_IFDIR,
               fstatfs(descriptor, &filesystem) == 0,
               "\(filesystem.f_fsid.val.0):\(filesystem.f_fsid.val.1)" == item.generation else {
-            throw bridgeError("挂载身份已变化，请重新挂载并选择项目。")
+            throw bridgeError("连接已经变化，请重新连接并选择项目。")
         }
     }
 }
@@ -163,7 +163,7 @@ final class NativePathPipeline {
                     // path, so a paused identity does not affect them.
                     guard status.mountID == item.mount.mountID, status.root == item.mount.root,
                           status.initialized else {
-                        throw bridgeError("CloudMount 挂载身份或状态无法确认，请检查连接。")
+                        throw bridgeError("无法确认 CloudMount 连接的状态，请检查连接。")
                     }
                 }
                 for item in items {
@@ -193,7 +193,7 @@ final class NativePathPipeline {
 
     private static func check(_ items: [NativeOpenItem], generations: [String: String]) throws {
         guard items.allSatisfy({ generations[$0.mount.root] == $0.generation }) else {
-            throw bridgeError("CloudMount 已卸载或重新挂载，已停止路径操作，请重新选择项目。")
+            throw bridgeError("CloudMount 连接已断开或重新连接过，操作没有执行，请重新选择项目。")
         }
     }
 

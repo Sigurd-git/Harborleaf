@@ -16,6 +16,8 @@ struct ProfileEditor: View {
     @State private var testTask: Task<Void, Never>?
     @State private var testResult: String?
     @State private var testSucceeded = false
+    /// Settings most people never change stay hidden until asked for.
+    @State private var showingAdvanced = false
 
     init(model: AppModel, draft: ProfileDraft) {
         self.model = model
@@ -23,6 +25,12 @@ struct ProfileEditor: View {
         _profile = State(initialValue: draft.profile)
         _secret = State(initialValue: draft.secret)
         _openSSHOptions = State(initialValue: draft.profile.openSSH ?? OpenSSHOptions())
+        // An existing connection that already uses one of them opens with them in view.
+        let saved = draft.profile
+        let customized = !saved.privateKeyPath.isEmpty || !saved.knownHostsPath.isEmpty || !(saved.mountName ?? "").isEmpty ||
+            !(saved.localMountPath ?? "").isEmpty || saved.readOnly ||
+            !(saved.openSSH?.configFile ?? "").isEmpty || !(saved.openSSH?.controlPath ?? "").isEmpty
+        _showingAdvanced = State(initialValue: draft.original != nil && customized)
     }
 
     private var trustIdentity: [String] {
@@ -62,120 +70,136 @@ struct ProfileEditor: View {
                     .font(.system(size: 28)).foregroundStyle(Theme.accent)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(draft.original == nil ? "新建连接" : "编辑连接").font(.title2.bold())
-                    Text(profile.usesOpenSSH ? "认证与主机信任由本机 OpenSSH 配置管理" : "凭据保存在 macOS 钥匙串中")
+                    Text(profile.usesOpenSSH ? "账号和密钥沿用这台 Mac 已有的 SSH 设置" : "密码保存在 macOS 钥匙串里，只有这台 Mac 能读取")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
             }.padding(24)
             Divider()
             Form {
-                Section("连接") {
-                    TextField("名称", text: $profile.name, prompt: Text("例如：工作文件"))
-                    Picker("协议", selection: $profile.kind) {
+                Section("连接到哪里") {
+                    TextField("名称", text: $profile.name, prompt: Text("自己起一个，例如：实验室文件"))
+                    Picker("服务器类型", selection: $profile.kind) {
                         ForEach(RemoteProtocol.allCases, id: \.self) { Text($0.title).tag($0) }
                     }.disabled(draft.identityLocked || disabled)
                     if profile.kind == .sftp {
-                        Picker("SSH 模式", selection: usesOpenSSH) {
-                            Text("本机 OpenSSH").tag(true)
-                            Text("内置 SSH").tag(false)
+                        Picker("登录方式", selection: usesOpenSSH) {
+                            Text("这台 Mac 已有的 SSH 设置").tag(true)
+                            Text("用户名和密码（或密钥文件）").tag(false)
                         }.disabled(draft.identityLocked || disabled)
                     }
                     if profile.usesOpenSSH {
-                        TextField("SSH 别名 / 主机", text: openSSHField(\.host), prompt: Text("bluehive_compute3 或 server.example"))
-                            .disabled(draft.identityLocked || disabled)
-                        pathField("SSH config", path: openSSHField(\.configFile), prompt: "可选，留空使用 ~/.ssh/config")
-                        TextField("ControlPath", text: openSSHField(\.controlPath), prompt: Text("可选，留空遵循 SSH config"))
+                        TextField("SSH 别名或主机", text: openSSHField(\.host), prompt: Text("和你在终端里 ssh 后面输入的一样"))
                             .disabled(draft.identityLocked || disabled)
                     } else {
                         TextField("服务器地址", text: $profile.endpoint, prompt: Text(profile.kind.placeholder))
                             .disabled(draft.identityLocked || disabled)
                     }
-                    TextField("远端目录（服务器内）", text: $profile.remotePath, prompt: Text(profile.kind == .sftp ? "留空使用登录账户主目录" : "留空使用服务器根目录"))
+                    TextField("服务器上的文件夹", text: $profile.remotePath, prompt: Text(profile.kind == .sftp ? "可以不填：不填就是登录后看到的文件夹" : "可以不填：不填就是服务器的最外层"))
                         .disabled(draft.identityLocked || disabled)
+                    Text(profile.usesOpenSSH
+                         ? "先在“终端”里用同一个别名连成功一次。CloudMount 在后台连接时不会弹出密码框。"
+                         : "不知道该填什么？把这个窗口给发你账号的人看，请对方帮你填。填完可以点左下角的“测试连接”。")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     if draft.identityLocked {
-                        Label("此连接已有缓存，远端身份已锁定。更换协议、SSH 模式、地址、目录、账户、主机信任或 OpenSSH 参数请新建连接，原缓存会保留。", systemImage: "lock.shield")
+                        Label("这个连接已经下载过文件，所以服务器地址、类型、文件夹、账号和登录方式不能再改。需要改时请新建一个连接，原来的连接和已下载的文件都会保留。", systemImage: "lock.shield")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                if profile.usesOpenSSH {
-                    Section("本机 SSH 认证与信任") {
-                        Text("使用本机 SSH 配置中的账户、密钥、证书、跳板机和主机信任。先在终端用同一别名成功连接，并解锁所需密钥；后台挂载不弹出密码提示。")
-                        Text("两个可选路径留空即可遵循现有配置。有可用的 SSH master 时复用原连接，推出磁盘后原连接与隧道继续保留。应用不复制密钥、不改写 SSH config。")
-                    }.font(.caption).foregroundStyle(.secondary)
-                } else {
-                    Section("认证") {
-                        TextField("用户名", text: $profile.username, prompt: Text("请输入账户"))
+                if !profile.usesOpenSSH {
+                    Section("账号") {
+                        TextField("用户名", text: $profile.username, prompt: Text("登录服务器用的账号"))
                             .disabled(draft.identityLocked || disabled)
-                        SecureField("密码", text: $secret.password, prompt: Text("请输入密码"))
+                        SecureField("密码", text: $secret.password, prompt: Text(profile.kind == .sftp ? "用密钥文件登录时可以不填" : "登录服务器用的密码"))
                         if profile.kind == .ftp {
-                            Toggle("使用 FTPS（显式 TLS）", isOn: $profile.ftpTLS).disabled(draft.identityLocked || disabled)
-                        }
-                        if profile.kind == .sftp {
-                            pathField("SSH 私钥", path: $profile.privateKeyPath, prompt: "可选，例如 ~/.ssh/id_ed25519")
-                            SecureField("私钥口令", text: $secret.keyPassphrase, prompt: Text("可选"))
+                            Toggle("加密传输（FTPS）", isOn: $profile.ftpTLS).disabled(draft.identityLocked || disabled)
                         }
                     }
                 }
                 if profile.kind == .sftp && !profile.usesOpenSSH {
-                    Section("SFTP 主机信任") {
-                        pathField("known_hosts", path: $profile.knownHostsPath, prompt: "选择已有可信主机文件，或验证主机")
+                    Section("确认服务器身份") {
                         HStack {
-                            Label(profile.hostKeys.isEmpty ? (profile.knownHostsPath.isEmpty ? "尚未确认主机身份" : "使用已有 known_hosts") : "已固定主机密钥",
+                            Label(profile.hostKeys.isEmpty ? (profile.knownHostsPath.isEmpty ? "还没有确认" : "使用已有的 known_hosts 文件") : "已确认并记住这台服务器",
                                   systemImage: profile.hostKeys.isEmpty && profile.knownHostsPath.isEmpty ? "shield.lefthalf.filled" : "checkmark.shield")
                                 .foregroundStyle(profile.hostKeys.isEmpty && profile.knownHostsPath.isEmpty ? Color.secondary : Theme.accent)
                             Spacer()
                             if scanning { ProgressView().controlSize(.small) }
-                            Button(scanning ? "正在验证…" : "验证主机", action: verifyHost)
+                            Button(scanning ? "正在读取…" : "确认服务器身份…", action: verifyHost)
                                 .disabled(draft.identityLocked || disabled)
                         }
                         if !profile.hostKeys.isEmpty {
                             Text(profile.hostKeys).font(.caption.monospaced()).lineLimit(3).textSelection(.enabled)
                         }
-                        Text("扫描会展示 SHA256 指纹。请通过服务器管理员或其他可信渠道核对后，再选择“信任此主机”。")
+                        Text("第一次连接前需要做一次，防止连到冒充的服务器。CloudMount 会显示一串“指纹”，请和服务器管理员给你的对一下，一样再点“信任”。")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                Section("本地挂载") {
-                    TextField("挂载名称", text: mountName, prompt: Text("留空跟随连接名称"))
-                    HStack {
-                        TextField("本地挂载目录", text: localMountPath, prompt: Text("留空使用 ~/CloudMount/挂载名称"))
-                        Button("选择挂载目录") {
-                            let panel = NSOpenPanel()
-                            panel.canChooseDirectories = true; panel.canChooseFiles = false
-                            panel.canCreateDirectories = true; panel.allowsMultipleSelection = false
-                            panel.prompt = "选择挂载目录"
-                            panel.message = "请选择专用空目录。这里是本机目录，不是服务器上的远端目录。"
-                            if panel.runModal() == .OK, let url = panel.url { localMountPath.wrappedValue = url.path }
-                        }.disabled(disabled)
-                        if !(profile.localMountPath ?? "").isEmpty {
-                            Button("恢复默认") { profile.localMountPath = "" }.disabled(disabled)
-                        }
-                    }
-                    Text("本地位置：\(model.paths.mount(profile).path)")
-                        .font(.caption.monospaced()).textSelection(.enabled)
-                    Text("挂载名称用于卷名和默认目录名，可独立于连接名称设置。自定义目录须为空，或仅最后一级尚不存在且父目录已存在；不允许符号链接。更改现有连接前须正常推出，修改在下次挂载时生效，原缓存和待同步任务保留。")
-                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    if (profile.engineVersion ?? 1) < 2 {
-                        Text("旧引擎使用所选本地目录名；卷的导出名称在迁移到离线引擎后使用挂载名称。")
-                            .font(.caption).foregroundStyle(.secondary)
+                Section {
+                    Toggle("打开 CloudMount 时自动连接", isOn: $profile.autoConnect)
+                    Toggle("显示高级选项", isOn: $showingAdvanced)
+                } footer: {
+                    if !showingAdvanced {
+                        Text("高级选项一般不用改：在 Finder 里显示的名称和位置、只读、速度、占用空间上限，以及 SSH 的密钥和配置文件。")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                Section("挂载与性能") {
-                    Toggle("只读挂载", isOn: $profile.readOnly)
-                        .disabled(draft.identityLocked || disabled)
-                    if draft.identityLocked {
-                        Text("已有缓存的连接不能切换只读/读写；如需切换，请新建连接。").font(.caption).foregroundStyle(.secondary)
+                if showingAdvanced {
+                    if profile.usesOpenSSH {
+                        Section("高级：SSH 设置") {
+                            pathField("SSH config 文件", path: openSSHField(\.configFile), prompt: "可以不填：不填就用 ~/.ssh/config")
+                            TextField("ControlPath", text: openSSHField(\.controlPath), prompt: Text("可以不填：不填就按 SSH config 里写的"))
+                                .disabled(draft.identityLocked || disabled)
+                            Text("账号、密钥、证书、跳板机和服务器身份都沿用这台 Mac 的 SSH 设置。已有 SSH 主连接时会复用它，断开 CloudMount 后原来的连接和隧道不受影响。CloudMount 不复制密钥，也不改写 SSH config。")
+                                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                    } else if profile.kind == .sftp {
+                        Section("高级：密钥登录") {
+                            pathField("SSH 私钥文件", path: $profile.privateKeyPath, prompt: "例如 ~/.ssh/id_ed25519")
+                            SecureField("私钥的口令", text: $secret.keyPassphrase, prompt: Text("私钥没有设口令就不填"))
+                            pathField("known_hosts 文件", path: $profile.knownHostsPath, prompt: "已有可信主机文件时可以选它，代替上面的“确认服务器身份”")
+                        }
                     }
-                    Toggle("启动时自动连接", isOn: $profile.autoConnect)
-                    Picker("性能模式", selection: $profile.performance) {
-                        ForEach(PerformanceMode.allCases, id: \.self) { Text($0.title).tag($0) }
+                    Section("高级：在这台 Mac 上") {
+                        TextField("Finder 中的名称", text: mountName, prompt: Text("可以不填：不填就用连接的名称"))
+                        HStack {
+                            TextField("Finder 中的位置", text: localMountPath, prompt: Text("可以不填：不填就放在 ~/CloudMount 里"))
+                            Button("选择文件夹…") {
+                                let panel = NSOpenPanel()
+                                panel.canChooseDirectories = true; panel.canChooseFiles = false
+                                panel.canCreateDirectories = true; panel.allowsMultipleSelection = false
+                                panel.prompt = "选择"
+                                panel.message = "请选一个专门给它用的空文件夹。这是这台 Mac 上的位置，不是服务器上的文件夹。"
+                                if panel.runModal() == .OK, let url = panel.url { localMountPath.wrappedValue = url.path }
+                            }.disabled(disabled)
+                            if !(profile.localMountPath ?? "").isEmpty {
+                                Button("恢复默认") { profile.localMountPath = "" }.disabled(disabled)
+                            }
+                        }
+                        Text("现在的位置：\(model.paths.mount(profile).path)")
+                            .font(.caption.monospaced()).textSelection(.enabled)
+                        Text("自己选的文件夹必须是空的，或者还不存在但上一级已经存在；不能是替身（符号链接）。修改已有连接前要先断开连接，下次连接时生效；已下载的文件和没上传的修改都会保留。")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        if (profile.engineVersion ?? 1) < 2 {
+                            Text("这个连接还在用旧的连接方式，暂时用所选文件夹的名字；升级后会改用上面的名称。")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                     }
-                    Text("\((profile.engineVersion ?? 1) >= 2 ? profile.performance.offlineTransferDescription : "\(profile.performance.transfers) 路并发传输") · \(profile.performance.readStreams) 路读取 · \(profile.performance.bufferMiB) MiB 缓冲。均衡适用于 WebDAV 和 SFTP 的日常小文件访问。")
-                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    Stepper("缓存上限：\(profile.cacheGiB) GiB", value: $profile.cacheGiB, in: 1...1024)
-                    Stepper("目录缓存：\(profile.directoryCacheSeconds) 秒", value: $profile.directoryCacheSeconds, in: 1...3600)
-                    Text("目录缓存减少小文件目录的重复请求；并发传输可提高批量写回效率。缓存上限不会丢弃未上传文件。")
-                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Section("高级：只读、速度和空间") {
+                        Toggle("只读（不允许在这台 Mac 上修改服务器的文件）", isOn: $profile.readOnly)
+                            .disabled(draft.identityLocked || disabled)
+                        if draft.identityLocked {
+                            Text("已经下载过文件的连接不能再切换只读。需要切换时请新建一个连接。").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Picker("速度", selection: $profile.performance) {
+                            ForEach(PerformanceMode.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }
+                        Text("一般选“均衡”。\((profile.engineVersion ?? 1) >= 2 ? profile.performance.offlineTransferDescription : "\(profile.performance.transfers) 路并发传输") · \(profile.performance.readStreams) 路读取 · \(profile.performance.bufferMiB) MiB 缓冲。")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Stepper("最多占用这台 Mac：\(profile.cacheGiB) GiB", value: $profile.cacheGiB, in: 1...1024)
+                        Stepper("文件列表每 \(profile.directoryCacheSeconds) 秒更新一次", value: $profile.directoryCacheSeconds, in: 1...3600)
+                        Text("超过空间上限时，CloudMount 会自动清掉可以重新下载的内容；还没上传的修改永远不会被清掉。更新间隔越长，打开大文件夹越快，但别人的改动出现得越晚。")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
             .formStyle(.grouped)
@@ -250,7 +274,7 @@ struct ProfileEditor: View {
                 try await model.testConnection(candidate, secret: credentials)
                 guard !Task.isCancelled else { return }
                 testSucceeded = true
-                testResult = "连接成功，可以读取远端目录。"
+                testResult = "连接成功，可以看到服务器上的文件夹。"
             } catch {
                 guard !Task.isCancelled else { return }
                 testSucceeded = false
@@ -286,7 +310,7 @@ struct ProfileEditor: View {
                 guard !Task.isCancelled, trustIdentity == identity else { return }
                 verification = result
             } catch {
-                if !Task.isCancelled { model.showError("无法验证主机", error) }
+                if !Task.isCancelled { model.showError("没能读取服务器身份", error) }
             }
         }
     }
@@ -299,17 +323,17 @@ private struct HostTrustConfirmation: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Label("核对主机指纹", systemImage: "checkmark.shield").font(.title2.bold()).foregroundStyle(Theme.accent)
+            Label("这是你要连的服务器吗？", systemImage: "checkmark.shield").font(.title2.bold()).foregroundStyle(Theme.accent)
             Text(verification.endpoint).font(.headline).textSelection(.enabled)
-            Text("扫描已完成。请通过可信渠道核对以下 SHA256 指纹，再授权固定这些主机密钥。")
-                .foregroundStyle(.secondary)
+            Text("下面是这台服务器的“指纹”，相当于它的身份证号。请和服务器管理员给你的指纹对一下：完全一样，再点“信任这台服务器”。对不上或拿不准时请点“取消”。")
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Text(verification.fingerprints).font(.system(.body, design: .monospaced))
                 .textSelection(.enabled).padding(16).frame(maxWidth: .infinity, alignment: .leading)
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
             HStack {
                 Button("取消", action: cancel).keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("信任此主机", action: trust).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                Button("信任这台服务器", action: trust).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
             }
         }.padding(28).frame(width: 580).tint(Theme.accent)
     }

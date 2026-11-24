@@ -14,12 +14,12 @@ enum FinderBadge: String, Codable, CaseIterable {
 
     var label: String {
         switch self {
-        case .ready: return "已离线可用"
+        case .ready: return "已下载，断网也能用"
         case .downloading: return "正在下载"
-        case .online: return "仅在线"
-        case .pending: return "等待同步"
-        case .conflict: return "同步冲突"
-        case .error: return "同步错误"
+        case .online: return "还没下载，打开时再下载"
+        case .pending: return "等待上传"
+        case .conflict: return "两边都改过，等你选择"
+        case .error: return "上传出了问题"
         }
     }
 }

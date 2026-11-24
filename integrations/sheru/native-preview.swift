@@ -170,7 +170,7 @@ enum NativePreviewCapture {
                   let directory = nativeField(node, "isDirectory") as? Bool,
                   let target = NativeBadges.target(node, mounts: mounts), !target.path.isEmpty,
                   let mount = mounts.first(where: { $0.mountID == target.mountID }),
-                  let identity = generations[mount.root] ?? generation(mount.root) else { return .rejected("请选择同一 CloudMount 文件视图内的普通文件或文件夹；挂载根目录不支持预览。") }
+                  let identity = generations[mount.root] ?? generation(mount.root) else { return .rejected("请选择同一 CloudMount 文件视图内的普通文件或文件夹；整个连接的文件夹不能预览。") }
             generations[mount.root] = identity
             let item = NativeOpenItem(mount: mount, path: target.path, generation: identity, isDirectory: directory)
             if !result.contains(item) { result.append(item) }
@@ -209,13 +209,13 @@ final class NativePreviewValidation {
                     try ticket.check()
                     let status = try self.resolver.status(item)
                     guard status.mountID == item.mount.mountID, status.root == item.mount.root,
-                          status.initialized else { throw bridgeError("无法确认预览文件的挂载身份。") }
+                          status.initialized else { throw bridgeError("无法确认这个文件所在的连接。") }
                     let cached = status.cached.map { $0[item.path] == true } ?? (status.badges[item.path] == "ready")
                     // Identity-blocked mounts still serve complete cached bytes.
                     guard !status.identityBlocked || cached else {
-                        throw bridgeError("CloudMount 已暂停此连接的同步（SSH 目标已改变），「\(item.path)」没有完整缓存，无法预览。")
+                        throw bridgeError("这个连接的同步暂停了，「\(item.path)」还没有完整下载到这台 Mac，暂时不能预览。")
                     }
-                    guard status.online || cached else { throw bridgeError("当前离线，「\(item.path)」没有可确认的完整缓存，无法预览。") }
+                    guard status.online || cached else { throw bridgeError("现在没有网络，「\(item.path)」还没有完整下载到这台 Mac，暂时不能预览。") }
                     try self.resolver.validateFile(item)
                     try self.checkIdentity([item])
                 }
@@ -240,7 +240,7 @@ final class NativePreviewValidation {
         for item in items {
             let identity = checked[item.mount.root] ?? resolver.generation(item.mount.root)
             guard identity == item.generation else {
-                throw bridgeError("连接已卸载或重新挂载，预览已停止。请重新选择文件。")
+                throw bridgeError("连接已断开或重新连接过，预览已停止。请重新选择文件。")
             }
             checked[item.mount.root] = identity
         }

@@ -20,6 +20,17 @@ final class CloudMountAppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
+enum CloudMountLauncher {
+    static func main() {
+        #if DEBUG
+        if let index = CommandLine.arguments.firstIndex(of: "--render-ui"), index + 1 < CommandLine.arguments.count {
+            MainActor.assumeIsolated { UIPreviewRenderer.run(output: URL(fileURLWithPath: CommandLine.arguments[index + 1], isDirectory: true)) }
+        }
+        #endif
+        CloudMountApp.main()
+    }
+}
+
 struct CloudMountApp: App {
     @NSApplicationDelegateAdaptor(CloudMountAppDelegate.self) private var appDelegate
     @StateObject private var model = AppModel()
@@ -38,21 +49,13 @@ struct CloudMountApp: App {
                 Button("新建连接…") { model.newProfile() }.keyboardShortcut("n")
                     .disabled(!model.storageReady || model.blocked)
             }
+            CommandGroup(replacing: .help) {
+                Button("使用引导") { model.showingGuide = true }
+                Button("查看帮助") { model.showTroubleshooting() }
+            }
             CommandMenu("连接") {
                 if let profile = model.selectedProfile {
-                    Button(model.isReconnection(profile.id) ? "重新挂载" : "挂载") {
-                        Task { await model.perform(.connect, id: profile.id) }
-                    }.disabled(!model.canConnect(profile.id))
-                    Button("在 Finder 中打开") { model.openFinder(profile.id) }
-                        .disabled(model.snapshots[profile.id]?.phase != .mounted || model.isBusy(profile.id))
-                    Button("安全推出") { Task { await model.perform(.disconnect, id: profile.id) } }
-                        .disabled(!model.hasConnection(profile.id) || model.isBusy(profile.id))
-                    Divider()
-                    Button("刷新目录") { Task { await model.perform(.refresh, id: profile.id) } }
-                        .disabled(!model.hasConnection(profile.id) || model.isBusy(profile.id))
-                    Button("重试上传") { Task { await model.perform(.retry, id: profile.id) } }
-                        .disabled(!model.canRetry(profile.id))
-                    Button("批量上传…") { model.chooseUpload(profile.id) }.disabled(!model.canUpload(profile.id))
+                    ConnectionActions(model: model, profile: profile, logs: { model.logID = profile.id })
                 }
             }
         }
@@ -83,7 +86,7 @@ private struct MenuBarPanel: View {
                 Image(systemName: "externaldrive.badge.icloud").font(.title2).foregroundStyle(Theme.accent)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("CloudMount").font(.headline)
-                    Text("\(model.mountedCount) 个已挂载 · \(model.pendingCount) 个等待 / 正在上传")
+                    Text("\(model.mountedCount) 个已连接 · \(model.pendingCount) 个文件等待或正在上传")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -128,7 +131,7 @@ private struct MenuBarPanel: View {
             } else if model.booting || model.quitting {
                 HStack { ProgressView().controlSize(.small); Text(model.activity).font(.caption) }
             } else if model.profiles.isEmpty {
-                Text("添加 WebDAV、FTP 或 SFTP 连接，开始管理远端文件。")
+                Text("还没有连接。点“管理连接”添加一个，服务器上的文件就会出现在 Finder 里。")
                     .font(.callout).foregroundStyle(.secondary)
             } else {
                 ScrollView {
@@ -162,10 +165,10 @@ private struct MenuBarPanel: View {
                 else { Text(model.snapshots[profile.id]?.statusTitle ?? "等待读取状态").font(.caption).foregroundStyle(.secondary) }
             }
             if let snapshot = model.snapshots[profile.id] {
-                Text("待同步 \(snapshot.queued) · 上传 \(snapshot.uploading) · 需处理的传输 \(snapshot.conflicts + snapshot.actionableTransfers)")
+                Text("等待上传 \(snapshot.queued) · 正在上传 \(snapshot.uploading) · 需要你处理 \(snapshot.conflicts + snapshot.actionableTransfers)")
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 if snapshot.identityBlocked || snapshot.conflicts > 0 {
-                    Button(snapshot.identityBlocked ? "查看恢复选项" : "查看冲突") {
+                    Button(snapshot.identityBlocked ? "查看怎么恢复" : "去选择留哪个版本") {
                         model.selection = profile.id
                         model.recoveryID = profile.id
                         openWindow(id: "main")
@@ -175,13 +178,13 @@ private struct MenuBarPanel: View {
             }
             HStack(spacing: 10) {
                 if model.canConnect(profile.id) {
-                    Button(model.isReconnection(profile.id) ? "重新挂载" : "挂载") {
+                    Button(model.isReconnection(profile.id) ? "重新连接" : "连接") {
                         Task { await model.perform(.connect, id: profile.id) }
                     }
                 }
-                Button("Finder") { model.openFinder(profile.id) }
+                Button("打开文件夹") { model.openFinder(profile.id) }
                     .disabled(model.snapshots[profile.id]?.phase != .mounted || model.isBusy(profile.id))
-                Button("推出") { Task { await model.perform(.disconnect, id: profile.id) } }
+                Button("断开") { Task { await model.perform(.disconnect, id: profile.id) } }
                     .disabled(!model.hasConnection(profile.id) || model.isBusy(profile.id))
                 Spacer()
             }.controlSize(.small)

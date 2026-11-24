@@ -5,7 +5,7 @@ import Foundation
 
 private let fixtureUser = "cloudmount-test"
 private let fixturePassword = "local-fixture-only"
-private enum Phase: String, Codable { case online, offline, resume }
+private enum Phase: String, Codable { case online, offline, resume, followups }
 
 private struct Options {
     var kind: RemoteProtocol
@@ -24,7 +24,7 @@ private struct Options {
     var remoteDeadlineSeconds = 180
     static let usage = """
     cloudmount-offline-check --kind webdav|ftp|sftp --port N --work ABS --report ABS
-      [--phase online|offline|resume] [--files N] [--key ABS_KNOWN_HOSTS]
+      [--phase online|offline|resume|followups] [--files N] [--key ABS_KNOWN_HOSTS]
       [--ssh-config ABS --ssh-alias ALIAS] [--server-pid PID]
       [--cold-fixture-files N] [--directory-ttl 1...300] [--save-mode live|paused]
       [--remote-deadline 1...3600]
@@ -35,6 +35,8 @@ private struct Options {
     online saves test-profile.json/test-manifest.json, writes/pins, disconnects.
     offline requires a closed fixture port, edits, then reopens with a new actor.
     resume requires the same server root and port online, and verifies every byte.
+    followups runs after resume: it makes two real conflicts, clears the copy
+    that is identical to its original, and saves a merged text over the other.
     --server-pid optionally stops only the verified protocol-fixture.py in online.
     --cold-fixture-files defaults to 0; harness seeds preexisting/small/%05d.bin
     with 4096 copies of index % 251, plus preexisting/cold-large.bin (64 MiB, 0x53).
@@ -224,6 +226,7 @@ private struct ControlJournal: Decodable {
             case .online: try await online()
             case .offline: try await offline()
             case .resume: try await resume()
+            case .followups: try await followups()
             }
         } catch {
             report.errors.append("\(report.currentCheck ?? "setup"): \(error.localizedDescription)")
@@ -436,6 +439,121 @@ private extension CheckRun {
         }
         try await step("resume_runtime_flush") { try await self.flush() }
         try await disconnect("resume_normal_disconnect")
+    }
+    /// What the app does after a conflict is settled, on a real NFS mount and
+    /// with the same core functions: clearing a conflict copy that is identical
+    /// to its original, and saving an approved merged text over the server's version.
+    func followups() async throws {
+        try await step("followups_fixture_online") { try await self.requirePort(open: true) }
+        try await connect("followups_connect")
+        let id = profile!.id, folder = "followups-" + UUID().uuidString.prefix(8).lowercased()
+        let same = folder + "/same.txt", both = folder + "/both.txt", near = folder + "/near.txt"
+        // Same length, one letter apart: only reading the real server version can tell them apart.
+        let nearMine = Data("report v1 A\n".utf8), nearTheirs = Data("report v1 B\n".utf8)
+        let agreed = Data("agreed text\n".utf8), theirs = "milk\neggs\nbread\n", mine = "milk\neggs\ncoffee\n", merged = "milk\neggs\nbread\ncoffee\n"
+        func remoteData(_ path: String) -> Data? { try? Data(contentsOf: self.remote.appendingPathComponent(path)) }
+        func remoteNames() -> [String] { (try? FileManager.default.contentsOfDirectory(atPath: self.remote.appendingPathComponent(folder).path).sorted()) ?? [] }
+        func settled(_ value: MountSnapshot, conflicts: Int) -> Bool {
+            value.online && value.conflicts == conflicts && value.queued == 0 && value.uploading == 0 && value.errors == 0
+        }
+        func waitRemote(_ description: String, _ predicate: () -> Bool) async throws {
+            let deadline = now() + Double(self.options.remoteDeadlineSeconds)
+            while now() < deadline {
+                if predicate() { return }
+                try await Task.sleep(nanoseconds: 250_000_000)
+            }
+            throw CheckError("Server never showed: \(description). Folder now holds \(remoteNames())")
+        }
+        func conflict(_ path: String) async throws -> OfflineTransfer {
+            let value = await self.engine!.snapshot(id)
+            guard let item = value.transferItems.first(where: { $0.state == "conflict" && $0.conflictOriginal?.path == path }) else {
+                throw CheckError("No conflict reported for \(path)")
+            }
+            return item
+        }
+
+        try await step("followups_baseline_on_server") {
+            try FileManager.default.createDirectory(at: self.mountFile(folder), withIntermediateDirectories: false)
+            for path in [same, both, near] { try writeSynced(Data("baseline\n".utf8), to: self.mountFile(path)) }
+            try await self.waitSnapshot(timeout: 60) { settled($0, conflicts: 0) }
+            try await waitRemote("the baseline files") { [same, both, near].allSatisfy { remoteData($0) == Data("baseline\n".utf8) } }
+        }
+        try await step("followups_three_real_conflicts") {
+            try await self.engine!.pause(id)
+            try writeSynced(agreed, to: self.mountFile(same))
+            try writeSynced(Data(mine.utf8), to: self.mountFile(both))
+            try writeSynced(nearMine, to: self.mountFile(near))
+            // The server's files change behind the paused upload; a later second keeps their times distinct.
+            try await Task.sleep(nanoseconds: 1_200_000_000)
+            try agreed.write(to: self.remote.appendingPathComponent(same))
+            try Data(theirs.utf8).write(to: self.remote.appendingPathComponent(both))
+            try nearTheirs.write(to: self.remote.appendingPathComponent(near))
+            try await self.engine!.resume(id)
+            try await self.waitSnapshot(timeout: 90) { settled($0, conflicts: 3) }
+        }
+        // Checked immediately, while the Mac's NFS client may still resolve the
+        // original name to the file that has just become the conflict copy.
+        try await step("followups_same_size_difference_is_never_identical") {
+            let item = try await conflict(near)
+            let evidence = ConflictEvidence.gather(item: item, mountPath: self.mountRoot.path, allowsKeepLocal: true, fetchLimit: ConflictEvidence.smallFetchLimit)
+            try require(evidence.comparison == .different && evidence.server?.text == String(decoding: nearTheirs, as: UTF8.self)
+                        && evidence.mine?.text == String(decoding: nearMine, as: UTF8.self),
+                        "Server version not read as itself: comparison=\(evidence.comparison) server=\(String(describing: evidence.server?.text)) mine=\(String(describing: evidence.mine?.text))")
+            guard let copyPath = item.conflictCopy?.path else { throw CheckError("Conflict lacks its two paths") }
+            var trashed = false
+            do {
+                _ = try ConflictCleanup.setAside(item, mountPath: self.mountRoot.path, staging: self.options.work.appendingPathComponent("followups-staging")) { _ in trashed = true; return nil }
+                throw CheckError("A copy that differs from its original was accepted for clearing")
+            } catch let error as CheckError { throw error } catch {}
+            try require(!trashed && remoteData(copyPath) == nearMine && remoteData(near) == nearTheirs, "A differing copy was touched")
+            try await self.engine!.resolveConflict(id, operationID: item.id, resolution: "keepBoth")
+            try await self.waitSnapshot(timeout: 60) { settled($0, conflicts: 2) }
+        }
+        try await step("followups_identical_copy_cleared") {
+            let item = try await conflict(same)
+            let evidence = ConflictEvidence.gather(item: item, mountPath: self.mountRoot.path, allowsKeepLocal: true, fetchLimit: ConflictEvidence.smallFetchLimit)
+            try require(evidence.comparison == .identical, "Two equal versions were not recognised as identical: \(evidence.comparison)")
+            guard let copyPath = item.conflictCopy?.path, let copy = ConflictEvidence.localURL(copyPath, mountPath: self.mountRoot.path),
+                  let original = ConflictEvidence.localURL(same, mountPath: self.mountRoot.path) else { throw CheckError("Conflict lacks its two paths") }
+            try await waitRemote("the conflict copy") { remoteData(copyPath) == agreed }
+            let bin = self.options.work.appendingPathComponent("followups-trash", isDirectory: true)
+            try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+            let kept = try ConflictCleanup.setAside(item, mountPath: self.mountRoot.path, staging: self.options.work.appendingPathComponent("followups-staging")) { url in
+                let target = bin.appendingPathComponent(url.lastPathComponent)
+                try FileManager.default.moveItem(at: url, to: target)
+                return target
+            }
+            try require(kept.flatMap { try? Data(contentsOf: $0) } == agreed, "The copy set aside does not hold the compared bytes")
+            try await self.engine!.resolveConflict(id, operationID: item.id, resolution: "keepRemote")
+            try FileManager.default.removeItem(at: copy)
+            try await self.waitSnapshot(timeout: 90) { settled($0, conflicts: 1) }
+            try await waitRemote("the copy removed and the original untouched") { remoteData(copyPath) == nil && remoteData(same) == agreed }
+            try require(try Data(contentsOf: original) == agreed && !FileManager.default.fileExists(atPath: copy.path),
+                        "The mounted folder still lists the copy, or the original changed")
+            self.report.scope += " Follow-ups: an identical conflict copy was set aside, its conflict settled and the copy removed by name over NFS."
+        }
+        try await step("followups_merged_text_saved_over_server_version") {
+            let item = try await conflict(both)
+            let evidence = ConflictEvidence.gather(item: item, mountPath: self.mountRoot.path, allowsKeepLocal: true, fetchLimit: ConflictEvidence.smallFetchLimit)
+            try require(ConflictAdvisor.canMerge(evidence) && evidence.server?.text == theirs && evidence.mine?.text == mine,
+                        "The two versions were not read as the expected complete texts: comparison=\(evidence.comparison) server=\(String(describing: evidence.server?.text)) mine=\(String(describing: evidence.mine?.text))")
+            let reply = try JSONSerialization.data(withJSONObject: ["merged": merged, "summary": "fixture", "notes": [String]()])
+            let result = try ConflictAdvisor.validateMerge(reply, provider: .claude, evidence: evidence)
+            try require(result.text == merged && result.missingFromServerCount + result.missingFromMineCount == 0, "Merged fixture text was altered or reported lossy")
+            guard let copyPath = item.conflictCopy?.path, let original = ConflictEvidence.localURL(both, mountPath: self.mountRoot.path) else {
+                throw CheckError("Conflict lacks its two paths")
+            }
+            try ConflictMerge.overwrite(original, with: Data(result.text.utf8), restoring: Data(theirs.utf8))
+            try await self.engine!.resolveConflict(id, operationID: item.id, resolution: "keepRemote")
+            try await self.waitSnapshot(timeout: 90) { settled($0, conflicts: 0) }
+            try await waitRemote("the merged text on the server and this Mac's version kept as its copy") {
+                remoteData(both) == Data(merged.utf8) && remoteData(copyPath) == Data(mine.utf8)
+            }
+            try require(try Data(contentsOf: original) == Data(merged.utf8), "The mounted file does not hold the merged text")
+            self.report.scope += " A merged text was saved over a conflicted original and uploaded; the Mac's version stayed as its copy."
+        }
+        try await step("followups_runtime_flush") { try await self.flush() }
+        try await disconnect("followups_normal_disconnect")
     }
     func connect(_ name: String) async throws {
         try await step(name) {

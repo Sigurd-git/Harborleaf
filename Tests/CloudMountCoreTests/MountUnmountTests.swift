@@ -58,11 +58,11 @@ final class MountUnmountTests: XCTestCase {
             XCTFail("mounted busy volume must reject shutdown")
         } catch {
             let message = error.localizedDescription
-            XCTAssertTrue(message.contains("挂载点仍被进程占用"))
-            XCTAssertTrue(message.contains("fish (PID 80222，当前目录在此卷)"))
-            XCTAssertTrue(message.contains("TextEdit (PID 17，当前目录在此卷)"))
+            XCTAssertTrue(message.contains("还有应用正在使用这个文件夹"))
+            XCTAssertTrue(message.contains("fish (PID 80222，它的当前文件夹在这里面)"))
+            XCTAssertTrue(message.contains("TextEdit (PID 17，它的当前文件夹在这里面)"))
             XCTAssertFalse(message.contains(secretPath))
-            XCTAssertTrue(message.contains("Bad Name (PID 18，当前目录在此卷)"))
+            XCTAssertTrue(message.contains("Bad Name (PID 18，它的当前文件夹在这里面)"))
             XCTAssertEqual(commands.count, 2)
             XCTAssertEqual(commands[0], ["/usr/sbin/diskutil", "unmount", "/fixture/mount"])
             XCTAssertEqual(commands[1], ["/usr/sbin/lsof", "-nP", "-Fpcf", "+f", "--", "/fixture/mount"])
@@ -98,7 +98,7 @@ final class MountUnmountTests: XCTestCase {
         } catch {
             XCTAssertTrue(error.localizedDescription.contains("Resource busy"))
             XCTAssertFalse(error.localizedDescription.contains(secretPath))
-            XCTAssertTrue(error.localizedDescription.contains("未能取得占用进程诊断"))
+            XCTAssertTrue(error.localizedDescription.contains("没能查出是哪个应用在使用它"))
         }
         XCTAssertTrue(mounted)
     }
@@ -143,7 +143,7 @@ final class MountUnmountTests: XCTestCase {
             }
             XCTFail("timed-out unmount with a live mount must be reported")
         } catch {
-            XCTAssertTrue(error.localizedDescription.contains("fish (PID 42，当前目录在此卷)"))
+            XCTAssertTrue(error.localizedDescription.contains("fish (PID 42，它的当前文件夹在这里面)"))
             XCTAssertFalse(error.localizedDescription.contains("/Users/private"))
         }
         XCTAssertEqual(calls, ["/usr/sbin/diskutil", "/usr/sbin/lsof"])

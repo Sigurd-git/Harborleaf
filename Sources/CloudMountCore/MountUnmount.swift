@@ -46,7 +46,7 @@ public enum MountUnmount {
             if !isMounted() { return }
             let reason = safeReason(unmountResult.error.isEmpty ? unmountResult.output : unmountResult.error)
             try await reportUnmountFailure(
-                reason: reason.isEmpty ? "diskutil 未能卸载卷。" : reason,
+                reason: reason.isEmpty ? "系统没能断开这个文件夹。" : reason,
                 mountPath: mountPath, isMounted: isMounted, runner: run
             )
             return
@@ -63,7 +63,7 @@ public enum MountUnmount {
             "-t", "nfs", "-o", "port=\(port),mountport=\(port),tcp,nolocks,noatime,nobrowse,vers=3", source, mountPath
         ])
         guard result.status == 0, isMounted() else {
-            throw CloudMountError.engine("NFS 挂载未完成。\(safeReason(result.error.isEmpty ? result.output : result.error))")
+            throw CloudMountError.engine("没能让文件夹出现在 Finder 里。\(safeReason(result.error.isEmpty ? result.output : result.error))")
         }
     }
 
@@ -90,11 +90,11 @@ public enum MountUnmount {
 
     private static func occupancyError(_ occupants: [ProcessOccupant]) -> CloudMountError {
         let descriptions = occupants.prefix(maximumProcesses).map { item in
-            "\(item.command) (PID \(item.pid)\(item.hasWorkingDirectory ? "，当前目录在此卷" : ""))"
+            "\(item.command) (PID \(item.pid)\(item.hasWorkingDirectory ? "，它的当前文件夹在这里面" : ""))"
         }.joined(separator: "、")
-        let omitted = occupants.count > maximumProcesses ? "，其余占用进程已省略" : ""
+        let omitted = occupants.count > maximumProcesses ? "，还有其他应用没有列出" : ""
         return .pending(truncate(
-            "挂载点仍被进程占用。\(descriptions)\(omitted)。请在终端执行 cd ~ 或关闭相关会话。保存并关闭文档后再重试。服务与缓存已保留。",
+            "还有应用正在使用这个文件夹，所以没有断开：\(descriptions)\(omitted)。请保存并关闭里面打开的文件；如果“终端”正停在这个文件夹里，先输入 cd ~ 离开，然后再试。已下载的文件和没上传的修改都还在。",
             to: maximumMessageLength
         ))
     }
@@ -110,9 +110,9 @@ public enum MountUnmount {
         guard isMounted() else { return }
         if let diagnostic, !diagnostic.isEmpty { throw occupancyError(diagnostic) }
 
-        let diagnosticNote = diagnostic == nil ? "未能取得占用进程诊断。" : "lsof 未发现占用进程。"
+        let diagnosticNote = diagnostic == nil ? "没能查出是哪个应用在使用它。" : "没有发现正在使用它的应用。"
         throw CloudMountError.pending(truncate(
-            "普通卸载失败，服务与缓存已保留。原因：\(reason)。\(diagnosticNote)请检查占用后重试。",
+            "没有断开，已下载的文件和没上传的修改都还在。原因：\(reason)。\(diagnosticNote)请关闭里面打开的文件后再试。",
             to: maximumMessageLength
         ))
     }

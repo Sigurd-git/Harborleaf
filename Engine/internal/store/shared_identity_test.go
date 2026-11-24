@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -528,9 +529,12 @@ func TestRebindSharedDirectoryBoundsParallelReadsAndDrainsFailure(t *testing.T) 
 // mapSharedBackend serves several files with independent versions.
 type mapSharedBackend struct {
 	remote.Backend
-	files  map[string][]byte
-	mtimes map[string]int64
-	closed int
+	files   map[string][]byte
+	mtimes  map[string]int64
+	folders map[string]bool
+	closed  int
+	mu      sync.Mutex
+	asked   map[string]int
 }
 
 func (b *mapSharedBackend) IdentityFingerprint() string { return "map-ssh" }
@@ -540,6 +544,15 @@ func (b *mapSharedBackend) Stat(ctx context.Context, name string) (remote.Versio
 		return remote.Version{}, err
 	}
 	if name == "" {
+		return remote.Version{Exists: true, IsDir: true}, nil
+	}
+	b.mu.Lock()
+	if b.asked == nil {
+		b.asked = map[string]int{}
+	}
+	b.asked[name]++
+	b.mu.Unlock()
+	if b.folders[name] {
 		return remote.Version{Exists: true, IsDir: true}, nil
 	}
 	data, ok := b.files[name]
@@ -650,29 +663,182 @@ func TestRebindSharedDirectoryDropsRemoteUpdatedCacheAndKeepsVerifiedBytes(t *te
 	}
 }
 
-// Remote updates never excuse a byte difference under an unchanged version,
-// and a path missing from the candidate is still not treated as an update.
+// Remote updates never excuse a byte difference under an unchanged version.
+// The failure names the cached path so the user can be told what differed.
 func TestRebindSharedDirectoryRemoteUpdatesDoNotHideMismatches(t *testing.T) {
-	for _, kind := range []string{"same-version-other-bytes", "missing-path"} {
-		t.Run(kind, func(t *testing.T) {
-			s, b, _ := sharedFixture(t)
-			other := insertMetadataTestNode(t, s, 1, "other", false)
-			base := remote.Version{Exists: true, Size: 5, ModTime: 7}
-			if _, err := s.db.Exec(`UPDATE nodes SET size=5,base=? WHERE id=?`, encode(base), other); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(s.content(other), []byte("other"), 0600); err != nil {
-				t.Fatal(err)
-			}
-			multi := &mapSharedBackend{files: map[string][]byte{"file": b.data, "other": []byte("OTHER")}, mtimes: map[string]int64{"file": 7, "other": 7}}
-			if kind == "missing-path" {
-				delete(multi.files, "other")
-			}
-			before := sharedSnapshot(t, s)
-			_, err := s.RebindSharedDirectory(context.Background(), func(context.Context) (remote.Backend, error) { return multi, nil })
-			if !errors.Is(err, ErrRebindContentMismatch) || sharedSnapshot(t, s) != before || !s.blocked.Load() {
-				t.Fatalf("%s: %v", kind, err)
-			}
-		})
+	s, b, _ := sharedFixture(t)
+	other := insertMetadataTestNode(t, s, 1, "other", false)
+	base := remote.Version{Exists: true, Size: 5, ModTime: 7}
+	if _, err := s.db.Exec(`UPDATE nodes SET size=5,base=? WHERE id=?`, encode(base), other); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.content(other), []byte("other"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	multi := &mapSharedBackend{files: map[string][]byte{"file": b.data, "other": []byte("OTHER")}, mtimes: map[string]int64{"file": 7, "other": 7}}
+	before := sharedSnapshot(t, s)
+	_, err := s.RebindSharedDirectory(context.Background(), func(context.Context) (remote.Backend, error) { return multi, nil })
+	if !errors.Is(err, ErrRebindContentMismatch) || sharedSnapshot(t, s) != before || !s.blocked.Load() {
+		t.Fatalf("same version, other bytes: %v", err)
+	}
+	var mismatch *RebindMismatchError
+	if !errors.As(err, &mismatch) || mismatch.Path != "other" || mismatch.Reason != "different_content" {
+		t.Fatalf("mismatch detail: %+v", mismatch)
+	}
+}
+
+type sharedRemovalFixture struct {
+	store   *Store
+	backend *mapSharedBackend
+	ids     map[string]int64
+}
+
+// add creates a cached entry below an already added folder. present decides
+// whether the candidate still has it.
+func (f *sharedRemovalFixture) add(t *testing.T, name string, folder, conflict, present bool) {
+	t.Helper()
+	parent := int64(1)
+	if index := strings.LastIndexByte(name, '/'); index >= 0 {
+		parent = f.ids[name[:index]]
+	}
+	id := insertMetadataTestNode(t, f.store, parent, name[strings.LastIndexByte(name, '/')+1:], folder)
+	f.ids[name] = id
+	if folder {
+		if _, err := f.store.db.Exec(`UPDATE nodes SET size=0,base=? WHERE id=?`, encode(remote.Version{Exists: true, IsDir: true}), id); err != nil {
+			t.Fatal(err)
+		}
+		f.backend.folders[name] = present
+		return
+	}
+	data := []byte("bytes of " + name)
+	base := remote.Version{Exists: true, Size: int64(len(data)), ModTime: 7}
+	if _, err := f.store.db.Exec(`UPDATE nodes SET size=?,mtime=7,complete=1,conflict=?,base=? WHERE id=?`, len(data), conflict, encode(base), id); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.store.content(id), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if present {
+		f.backend.files[name] = data
+		f.backend.mtimes[name] = 7
+	}
+}
+
+func newSharedRemovalFixture(t *testing.T) *sharedRemovalFixture {
+	t.Helper()
+	s := newMetadataTestStore(t)
+	s.opts.Identity = "new-identity"
+	s.runtimeIdentityBlocked = true
+	s.blocked.Store(true)
+	s.paused.Store(true)
+	if _, err := s.db.Exec(`INSERT INTO meta(key,value) VALUES('ssh_identity','old-ssh'),('identity_blocked','1'),('paused','1') ON CONFLICT(key) DO UPDATE SET value=excluded.value`); err != nil {
+		t.Fatal(err)
+	}
+	return &sharedRemovalFixture{store: s, ids: map[string]int64{},
+		backend: &mapSharedBackend{files: map[string][]byte{}, mtimes: map[string]int64{}, folders: map[string]bool{}}}
+}
+
+// Deleting files on the server while sync is paused is ordinary work, not a
+// sign of another directory. Removed entries leave the local namespace the way
+// a refresh removes them; conflict copies and their folders stay local.
+func TestRebindSharedDirectoryAdoptsRemoteRemovals(t *testing.T) {
+	f := newSharedRemovalFixture(t)
+	for _, name := range []string{"kept.ai", "keep/", "keep/b.txt", "keep/k1", "keep/k2", "keep/k3", "keep/k4", "keep/k5", "keep/k6"} {
+		f.add(t, strings.TrimSuffix(name, "/"), strings.HasSuffix(name, "/"), false, true)
+	}
+	f.add(t, "gone.png", false, false, false)
+	f.add(t, "old", true, false, false)
+	f.add(t, "old/a.txt", false, false, false)
+	f.add(t, "old/deeper", true, false, false)
+	f.add(t, "keep/copy (CloudMount 冲突 1).png", false, true, false)
+	f.add(t, "ghost", true, false, false)
+	f.add(t, "ghost/c (CloudMount 冲突 2).png", false, true, false)
+	f.add(t, "ghost/d.txt", false, false, false)
+	s, b := f.store, f.backend
+
+	result, err := s.RebindSharedDirectory(context.Background(), func(context.Context) (remote.Backend, error) { return b, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.VerifiedFiles != 8 || result.RemoteRemovedItems != 5 || result.RemoteUpdatedFiles != 0 || result.VerifiedBytes == 0 {
+		t.Fatalf("result %+v", result)
+	}
+	for name, deleted := range map[string]bool{
+		"kept.ai": false, "keep": false, "keep/b.txt": false,
+		"gone.png": true, "old": true, "old/a.txt": true, "old/deeper": true, "ghost/d.txt": true,
+		// Conflict copies hold the user's own version and are never dropped.
+		"keep/copy (CloudMount 冲突 1).png": false, "ghost": false, "ghost/c (CloudMount 冲突 2).png": false,
+	} {
+		node, err := s.nodeByID(f.ids[name])
+		if err != nil || node.Deleted != deleted {
+			t.Fatalf("%s deleted=%v want %v (%v)", name, node.Deleted, deleted, err)
+		}
+	}
+	for _, name := range []string{"keep/copy (CloudMount 冲突 1).png", "ghost/c (CloudMount 冲突 2).png"} {
+		if data, err := os.ReadFile(s.content(f.ids[name])); err != nil || string(data) != "bytes of "+name {
+			t.Fatalf("conflict copy %s changed: %q %v", name, data, err)
+		}
+	}
+	// Cached bytes of removed files are released; kept files keep theirs.
+	for name, cached := range map[string]bool{"gone.png": false, "old/a.txt": false, "ghost/d.txt": false, "kept.ai": true, "keep/b.txt": true} {
+		_, err := os.Stat(s.content(f.ids[name]))
+		if cached != (err == nil) || (!cached && !errors.Is(err, os.ErrNotExist)) {
+			t.Fatalf("%s cached=%v want %v (%v)", name, err == nil, cached, err)
+		}
+		if node, err := s.nodeByID(f.ids[name]); err != nil || node.Complete != cached {
+			t.Fatalf("%s complete=%v want %v (%v)", name, node.Complete, cached, err)
+		}
+	}
+	// Nothing below a removed folder is requested from the new target.
+	for _, name := range []string{"old/a.txt", "old/deeper", "ghost/c (CloudMount 冲突 2).png", "ghost/d.txt"} {
+		if b.asked[name] != 0 {
+			t.Fatalf("asked the candidate for %s below a removed folder", name)
+		}
+	}
+	var blocked string
+	if err := s.db.QueryRow(`SELECT value FROM meta WHERE key='identity_blocked'`).Scan(&blocked); err != nil || blocked != "0" || s.blocked.Load() {
+		t.Fatalf("identity block retained: %q %v", blocked, err)
+	}
+	// Adopting a removal is local bookkeeping: nothing is queued for the remote.
+	var operations int
+	if err := s.db.QueryRow(`SELECT count(*) FROM ops`).Scan(&operations); err != nil || operations != 0 {
+		t.Fatalf("recovery queued %d remote operations (%v)", operations, err)
+	}
+}
+
+// With two cached files, one removal still leaves one byte-verified file as
+// proof; with a single cached file the same removal leaves no proof at all.
+func TestRebindSharedDirectorySmallCacheRemovals(t *testing.T) {
+	f := newSharedRemovalFixture(t)
+	f.add(t, "kept.ai", false, false, true)
+	f.add(t, "gone.png", false, false, false)
+	result, err := f.store.RebindSharedDirectory(context.Background(), func(context.Context) (remote.Backend, error) { return f.backend, nil })
+	if err != nil || result.VerifiedFiles != 1 || result.RemoteRemovedItems != 1 {
+		t.Fatalf("one of two removed: %+v %v", result, err)
+	}
+
+	single := newSharedRemovalFixture(t)
+	single.add(t, "gone.png", false, false, false)
+	before := sharedSnapshot(t, single.store)
+	_, err = single.store.RebindSharedDirectory(context.Background(), func(context.Context) (remote.Backend, error) { return single.backend, nil })
+	if !errors.Is(err, ErrRebindMostlyMissing) || sharedSnapshot(t, single.store) != before {
+		t.Fatalf("only cached file removed: %v", err)
+	}
+}
+
+// A candidate that lost most cached paths no longer resembles the cache, even
+// when one file still matches byte for byte.
+func TestRebindSharedDirectoryRefusesMostlyMissingDirectory(t *testing.T) {
+	f := newSharedRemovalFixture(t)
+	f.add(t, "kept.ai", false, false, true)
+	f.add(t, "gone1.png", false, false, false)
+	f.add(t, "gone2.png", false, false, false)
+	before := sharedSnapshot(t, f.store)
+	_, err := f.store.RebindSharedDirectory(context.Background(), func(context.Context) (remote.Backend, error) { return f.backend, nil })
+	if !errors.Is(err, ErrRebindMostlyMissing) || !errors.Is(err, ErrRebindContentMismatch) {
+		t.Fatalf("got %v", err)
+	}
+	if sharedSnapshot(t, f.store) != before || !f.store.blocked.Load() || !f.store.paused.Load() {
+		t.Fatal("refusal changed durable state")
 	}
 }

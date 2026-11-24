@@ -151,7 +151,7 @@ enum NativeCLI {
         process.standardInput = stdin; process.standardOutput = stdout
         process.standardError = FileHandle.nullDevice
         do { try process.run() }
-        catch { throw NativeCLIError.rejected("无法启动 CloudMount，请确认已安装并挂载连接。") }
+        catch { throw NativeCLIError.rejected("无法启动 CloudMount，请确认它已安装，并且这个连接已经连上。") }
         let deadline = ProcessInfo.processInfo.systemUptime + timeoutSeconds
         while process.isRunning {
             if ProcessInfo.processInfo.systemUptime >= deadline {
@@ -446,7 +446,7 @@ private final class CloudMountNativeBridge: NSObject, NSMenuItemValidation {
         let separator = NSMenuItem.separator()
         separator.identifier = NSUserInterfaceItemIdentifier("cloudmount.native.separator")
         menu.addItem(separator)
-        for (action, title) in [("pin", "使离线可用"), ("unpin", "仅在线"), ("evict", "释放本地空间"), ("delete", "永久删除")] {
+        for (action, title) in [("pin", "下载到这台 Mac，断网也能用"), ("unpin", "不再保留在这台 Mac"), ("evict", "腾出这台 Mac 的空间"), ("delete", "永久删除")] {
             let item = NSMenuItem(title: title, action: #selector(invoke(_:)), keyEquivalent: "")
             item.identifier = NSUserInterfaceItemIdentifier("cloudmount.native." + action)
             item.target = self
@@ -479,7 +479,7 @@ private final class CloudMountNativeBridge: NSObject, NSMenuItemValidation {
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "CloudMount：永久删除 \(context.selection.deletionPaths.count) 个项目？"
-            alert.informativeText = "文件和文件夹将从远端永久删除，不放入废纸篓，无法撤销。离线时先记录删除，联网后同步；远端变化仍会触发冲突检查。"
+            alert.informativeText = "这些文件和文件夹会从服务器上永久删除，不会放进废纸篓，无法撤销。断网时会先记下来，联网后再删除；如果服务器上的文件在这期间变了，会先来问你。"
             let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 440, height: 130))
             text.isEditable = false
             text.string = "连接：\(URL(fileURLWithPath: context.selection.mount.root, isDirectory: true).lastPathComponent)\n" + context.selection.deletionPaths.joined(separator: "\n")
@@ -504,10 +504,10 @@ private final class CloudMountNativeBridge: NSObject, NSMenuItemValidation {
             var unknownDeletion: String?
             do {
                 let current = try NativeCLI.mounts()
-                guard current.contains(context.selection.mount), nativeMountGeneration(context.selection.mount.root) == context.selection.generation else { throw bridgeError("连接已重新挂载或变化，请重新选择项目。") }
+                guard current.contains(context.selection.mount), nativeMountGeneration(context.selection.mount.root) == context.selection.generation else { throw bridgeError("连接已重新连接过或发生变化，请重新选择项目。") }
                 let paths = context.action == "delete" ? context.selection.deletionPaths : context.selection.paths
                 for path in paths {
-                    guard nativeMountGeneration(context.selection.mount.root) == context.selection.generation else { throw bridgeError("连接已重新挂载，已停止剩余操作。") }
+                    guard nativeMountGeneration(context.selection.mount.root) == context.selection.generation else { throw bridgeError("连接已重新连接过，剩下的操作没有执行。") }
                     var request: [String: Any] = ["request": "action", "mountID": context.selection.mount.mountID.uuidString,
                                                   "path": path, "action": context.action]
                     if context.action == "delete" {
@@ -592,7 +592,7 @@ public func cloudMountSheruInstall() {
     let info = Bundle.main.infoDictionary ?? [:]
     guard Bundle.main.bundleIdentifier == "tech.typesafe.sheru",
           info["CFBundleShortVersionString"] as? String == "0.1.17",
-          info["CloudMountNativeBridgeVersion"] as? String == "0.2.15",
+          info["CloudMountNativeBridgeVersion"] as? String == "0.2.17",
           info["CloudMountOriginalExecutableSHA256"] as? String == "59f8cba6239f1aa59dac3892d922516d30ceefdfa6e7df7d06a79f61cf6666db",
           let cls = NSClassFromString("Sheru.FileBrowserViewController"),
           objc_getAssociatedObject(cls, &installedKey) == nil,

@@ -62,10 +62,10 @@ struct NativeBridgePolicyCheck {
         try check(NativeBadges.target(LocalNode(localURL: URL(fileURLWithPath: root + "/.cloudmount-status.json")), mounts: [mount]) == nil, "synthetic nodes get no file badge")
         let badge = NativeBadgeView(frame: NSRect(x: 0, y: 0, width: 13, height: 13))
         badge.update(state: "ready", name: "a")
-        try check(badge.accessibilityLabel() == "a：已离线可用", "badge exposes state to accessibility")
+        try check(badge.accessibilityLabel() == "a：已下载，断网也能用", "badge exposes state to accessibility")
         try check(badge.hitTest(.zero) == nil && !badge.acceptsFirstResponder, "badge preserves file clicks and selection")
         badge.update(state: "conflict", name: "b")
-        try check(badge.accessibilityLabel() == "b：同步冲突", "reused badge updates both identity and state")
+        try check(badge.accessibilityLabel() == "b：两边都改过，等你选择", "reused badge updates both identity and state")
         try check(Set(["online", "ready", "downloading", "pending", "conflict", "error"].map { NativeBadgeView.appearance($0).symbol }).count == 6, "states remain distinct without color")
 
         let statusPaths = (0..<300).map { "目录/" + String(repeating: "测\"试", count: 90) + String($0) }

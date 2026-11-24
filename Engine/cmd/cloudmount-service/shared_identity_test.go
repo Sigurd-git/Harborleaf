@@ -49,6 +49,8 @@ func TestSharedDirectoryFailureCodesNeverExposeDiagnostics(t *testing.T) {
 		{store.ErrRebindInsufficientCache, "insufficient_cache"},
 		{store.ErrRebindPendingWrites, "pending_writes"},
 		{store.ErrRebindContentMismatch, "content_mismatch"},
+		{&store.RebindMismatchError{Path: "private/name", Reason: "different_content"}, "content_mismatch"},
+		{store.ErrRebindMostlyMissing, "mostly_missing"},
 		{remote.ErrNotFound, "content_mismatch"},
 		{remote.ErrConflict, "content_mismatch"},
 		{context.Canceled, "unavailable"},

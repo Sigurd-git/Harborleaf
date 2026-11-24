@@ -17,6 +17,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Sigurd-git/cloudmount/engine/internal/nfsserver"
 	"github.com/Sigurd-git/cloudmount/engine/internal/remote"
@@ -128,7 +129,15 @@ func run() (failure error) {
 		defer func() {
 			if failure != nil {
 				code := sharedDirectoryFailureCode(failure)
-				_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"ok": false, "code": code})
+				report := map[string]any{"ok": false, "code": code}
+				// Only the cached relative path and a fixed reason leave the
+				// process; the underlying remote error never does.
+				var mismatch *store.RebindMismatchError
+				if errors.As(failure, &mismatch) {
+					report["reason"] = mismatch.Reason
+					report["path"] = truncateReportedPath(mismatch.Path)
+				}
+				_ = json.NewEncoder(os.Stdout).Encode(report)
 				// Configuration and network diagnostics can contain private data.
 				failure = fmt.Errorf("shared directory recovery failed: %s", code)
 			}
@@ -313,6 +322,8 @@ func sharedDirectoryFailureCode(err error) string {
 	switch {
 	case errors.Is(err, store.ErrRebindPendingWrites):
 		return "pending_writes"
+	case errors.Is(err, store.ErrRebindMostlyMissing):
+		return "mostly_missing"
 	case errors.Is(err, store.ErrRebindContentMismatch), errors.Is(err, remote.ErrNotFound), errors.Is(err, remote.ErrConflict):
 		return "content_mismatch"
 	case errors.Is(err, store.ErrRebindInvalidState):
@@ -322,4 +333,17 @@ func sharedDirectoryFailureCode(err error) string {
 	default:
 		return "unavailable"
 	}
+}
+
+// The Swift caller accepts at most 4 KiB of result JSON.
+func truncateReportedPath(name string) string {
+	const limit = 600
+	if len(name) <= limit {
+		return name
+	}
+	cut := len(name) - limit
+	for cut < len(name) && !utf8.RuneStart(name[cut]) {
+		cut++
+	}
+	return "…" + name[cut:]
 }

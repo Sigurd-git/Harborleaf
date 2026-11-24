@@ -85,7 +85,7 @@ final class NativeOpenWith: NSObject {
         guard let context = sender.representedObject as? NativeOpenWithContext, let window = valid(context), window.attachedSheet == nil else { return }
         let panel = NSOpenPanel()
         panel.title = "选择用于打开文件的应用"; panel.prompt = "打开"
-        panel.message = "直接打开原挂载文件；不会更改系统默认应用。"
+        panel.message = "直接打开这个文件；不会更改系统的默认应用。"
         panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
         panel.allowedContentTypes = [.applicationBundle]; panel.canChooseFiles = true
         panel.canChooseDirectories = false; panel.allowsMultipleSelection = false

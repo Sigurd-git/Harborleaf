@@ -345,7 +345,7 @@ struct NativeTransferTests {
                     if phase == "after first copy" { mover.afterCopy = change }
                     let count = phase == "after first copy" ? 1 : 0
                     try runTransfer(fixture.plan(["first.bin", "second.bin"]), resolver: resolver, mover: mover,
-                        copies: count, refresh: count == 1 && sourceChanges, failure: "重新挂载")
+                        copies: count, refresh: count == 1 && sourceChanges, failure: "重新连接")
                     try require(mover.copyAttempts == count, "stale identity reached another copy attempt")
                     try require(try inventory(URL(fileURLWithPath: fixture.source.root)) == before, "generation failure deleted or modified source")
                     let destination = URL(fileURLWithPath: fixture.destination.root)
@@ -371,7 +371,7 @@ struct NativeTransferTests {
                     generation: sourceChanges ? fixture.stamps[fixture.destination.root]! : forged, isDirectory: true)
                 let before = try inventory(URL(fileURLWithPath: fixture.source.root))
                 try runTransfer(NativeFileDragPlan(sources: [source], destination: destination, copy: true),
-                    resolver: resolver, mover: mover, copies: 0, refresh: false, failure: sourceChanges ? "重新挂载" : "身份已变化")
+                    resolver: resolver, mover: mover, copies: 0, refresh: false, failure: sourceChanges ? "重新连接" : "连接已经变化")
                 try require(resolver.validated.contains(where: { $0.mount.root == root && $0.generation == forged }), "mock intercepted forged fsid before production validation")
                 try require(mover.preflights == 0 && mover.copyAttempts == 0, "fsid mismatch reached mover")
                 try require(try inventory(URL(fileURLWithPath: fixture.source.root)) == before, "fsid mismatch changed source")
@@ -385,7 +385,7 @@ struct NativeTransferTests {
             let before = try inventory(URL(fileURLWithPath: fixture.source.root))
             let resolver = fixture.resolver(), mover = TransferMover()
             resolver.blocked.insert(fixture.source.mountID)
-            try runTransfer(fixture.plan(["blocked.bin"]), resolver: resolver, mover: mover, copies: 0, refresh: false, failure: "身份或状态")
+            try runTransfer(fixture.plan(["blocked.bin"]), resolver: resolver, mover: mover, copies: 0, refresh: false, failure: "连接的状态")
             try require(Set(resolver.statusCalls) == Set([fixture.source.mountID, fixture.destination.mountID]), "source status was not authenticated separately")
             try require(resolver.validated.isEmpty && mover.preflights == 0 && mover.copyAttempts == 0, "blocked source reached metadata or writes")
             try require(try inventory(URL(fileURLWithPath: fixture.source.root)) == before, "blocked source changed")

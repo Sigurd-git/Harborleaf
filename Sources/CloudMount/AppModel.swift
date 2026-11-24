@@ -11,6 +11,30 @@ struct AppNotice: Identifiable {
     var filePath: String? = nil
 }
 
+/// What a conflict card shows about advice for its file.
+enum ConflictAdviceState: Equatable {
+    case loading(usingAI: Bool)
+    case ready(ConflictAdvice)
+    case failed(String)
+    /// Compared on this Mac; no advice, and nothing was sent anywhere.
+    case compared(ConflictEvidence.Comparison)
+}
+
+/// What one "check and resume" run found, and when it finished. It describes a
+/// past event, so it is shown with its time and only for a while.
+struct RecoveryOutcome: Equatable {
+    var report: SharedDirectoryVerification
+    var finishedAt: Date
+    /// How long the result stays on screen unless it is dismissed sooner.
+    static let lifetime: TimeInterval = 30 * 60
+}
+
+enum ConflictMergeState: Equatable {
+    case loading
+    case ready(ConflictMerge)
+    case failed(String)
+}
+
 struct ProfileDraft: Identifiable {
     let id = UUID()
     let original: ConnectionProfile?
@@ -38,9 +62,28 @@ final class AppModel: ObservableObject {
     @Published var notice: AppNotice?
     @Published var finderNotice: AppNotice?
     @Published var recoveryID: UUID?
-    @Published private(set) var recoveryResults: [UUID: SharedDirectoryVerification] = [:]
+    @Published private(set) var recoveryResults: [UUID: RecoveryOutcome] = [:]
+    /// Keyed by the conflict's operation ID.
+    @Published private(set) var conflictAdvice: [String: ConflictAdviceState] = [:]
+    /// The two versions each piece of advice was based on. Advice is only
+    /// shown or carried out while both versions are still exactly those.
+    private var adviceBasis: [String: String] = [:]
+    private var adviceQueue: Task<Void, Never>?
+    /// What was read of each conflict's two versions, kept for a later merge request.
+    private var conflictEvidence: [String: ConflictEvidence] = [:]
+    /// Merged texts waiting for the person's decision, by conflict.
+    @Published private(set) var merges: [String: ConflictMergeState] = [:]
+    private var mergeSources: [String: (basis: String, evidence: ConflictEvidence)] = [:]
+    /// Identical conflict copies cleared automatically since the person last acknowledged it.
+    @Published var cleanedCopies: [UUID: Int] = [:]
+    private var automaticAdviceRequests = 0
+    private var verifyingIDs: Set<UUID> = []
     @Published var editor: ProfileDraft?
     @Published var deletion: ConnectionProfile?
+    /// The connection whose log is on screen.
+    @Published var logID: UUID?
+    /// The three-step introduction, shown once to someone who has no connection yet.
+    @Published var showingGuide = false
     @Published private(set) var activity = "正在载入连接…"
     @Published private(set) var trashItems: [UUID: [TrashItem]] = [:]
     @Published private(set) var trashLoadingIDs: Set<UUID> = []
@@ -115,6 +158,35 @@ final class AppModel: ObservableObject {
         }
     }
 
+    #if DEBUG
+    /// Fixture state for `UIPreviewRenderer`: no engine, instance lock or polling,
+    /// and only inside the isolated validation bundle's own data folder.
+    init(previewProfiles: [ConnectionProfile], snapshots: [UUID: MountSnapshot]) {
+        precondition(Bundle.main.bundleIdentifier == "com.sigurd.cloudmount.validation", "preview state needs the validation bundle")
+        paths = AppResources.applicationPaths()
+        finderBridge = FinderBridge(defaults: nil, container: paths.root)
+        profiles = previewProfiles
+        self.snapshots = snapshots
+        sessionIDs = Set(snapshots.keys)
+        selection = previewProfiles.first?.id
+        booting = false; storageReady = true; activity = ""
+    }
+
+    /// Drops the fixture's saved session, as for a connection that is not connected.
+    func previewForget(_ id: UUID) { sessionIDs.remove(id) }
+
+    func previewSet(advice: [String: ConflictAdviceState], recovery: [UUID: SharedDirectoryVerification] = [:], busy: [UUID: String] = [:],
+                    merges: [String: ConflictMergeState] = [:], evidence: [String: ConflictEvidence] = [:], cleaned: [UUID: Int] = [:]) {
+        self.merges = merges; conflictEvidence = evidence; cleanedCopies = cleaned
+        conflictAdvice = advice
+        for snapshot in snapshots.values {
+            for item in snapshot.transferItems where advice[item.id] != nil || evidence[item.id] != nil { adviceBasis[item.id] = Self.adviceBasis(item) }
+        }
+        recoveryResults = recovery.mapValues { RecoveryOutcome(report: $0, finishedAt: Date(timeIntervalSince1970: 1_795_455_720)) }
+        busyIDs = Set(busy.keys); busyLabels = busy
+    }
+    #endif
+
     var selectedProfile: ConnectionProfile? { profiles.first { $0.id == selection } }
     var blocked: Bool { booting || quitting || persisting || fatalError != nil }
     var mountedCount: Int { snapshots.values.filter { $0.phase == .mounted }.count }
@@ -171,7 +243,7 @@ final class AppModel: ObservableObject {
         guard picker.runModal() == .OK, let folder = picker.url else { return }
         guard !isBusy(id) else { return }
         busyIDs.insert(id)
-        busyLabels[id] = "正在将未同步修改导出到本机…"
+        busyLabels[id] = "正在把还没上传的修改保存到这台 Mac…"
         Task {
             defer { busyIDs.remove(id); busyLabels.removeValue(forKey: id) }
             do {
@@ -195,6 +267,13 @@ final class AppModel: ObservableObject {
         if !urls.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(urls) }
     }
 
+    func dismissRecoveryResult(_ id: UUID) { recoveryResults.removeValue(forKey: id) }
+
+    func finishGuide() {
+        showingGuide = false
+        UserDefaults.standard.set(true, forKey: "welcomeGuideSeen")
+    }
+
     func showTroubleshooting() {
         if let local = Bundle.main.url(forResource: "troubleshooting", withExtension: "md"),
            NSWorkspace.shared.open(local) { return }
@@ -214,15 +293,16 @@ final class AppModel: ObservableObject {
             profiles = try ProfileStore(paths: paths).load()
             storageReady = true
             selection = profiles.first?.id
+            if profiles.isEmpty, !UserDefaults.standard.bool(forKey: "welcomeGuideSeen") { showingGuide = true }
         } catch {
             showError("连接文件未载入", error)
             return
         }
         guard let engine else {
-            notice = AppNotice(title: "挂载引擎不可用", message: engineError ?? "找不到挂载引擎。")
+            notice = AppNotice(title: "CloudMount 的后台组件不可用", message: engineError ?? "找不到 CloudMount 的后台组件，请重新安装应用。")
             return
         }
-        activity = "正在恢复已有会话与写回缓存…"
+        activity = "正在恢复上次的连接和还没上传的文件…"
         await engine.recover(profiles)
         await collectSnapshots()
         activity = "正在自动连接…"
@@ -263,6 +343,27 @@ final class AppModel: ObservableObject {
             if canReconnect { reconnectableIDs.insert(id) } else { reconnectableIDs.remove(id) }
             reportBatch(previous: previous, current: snapshot, id: id)
         }
+        // A recovery result is news for a while, not a standing status.
+        for (id, outcome) in recoveryResults where Date().timeIntervalSince(outcome.finishedAt) > RecoveryOutcome.lifetime {
+            recoveryResults.removeValue(forKey: id)
+        }
+        let conflicts = Set(snapshots.values.flatMap { $0.transferItems.filter { $0.state == "conflict" }.map(\.id) })
+        for key in conflictAdvice.keys where !conflicts.contains(key) {
+            // Keep advice across a brief disconnect; drop it once every connection reports and the conflict is gone.
+            if snapshots.values.allSatisfy({ $0.phase == .mounted || $0.phase == .disconnected }) {
+                conflictAdvice.removeValue(forKey: key); adviceBasis.removeValue(forKey: key)
+                conflictEvidence.removeValue(forKey: key); merges.removeValue(forKey: key); mergeSources.removeValue(forKey: key)
+            }
+        }
+        // Compared on this Mac without waiting for anyone to open the list; nothing is sent anywhere.
+        if settings.autoCleanIdentical {
+            for (id, snapshot) in snapshots where snapshot.phase == .mounted && !snapshot.identityBlocked && snapshot.conflicts > 0 {
+                guard profiles.first(where: { $0.id == id })?.readOnly == false else { continue }
+                for item in snapshot.transferItems.prefix(60) where item.state == "conflict" && item.kind != "delete" && !item.isDirectory {
+                    requestAdvice(item, connectionID: id, automatic: true, background: true)
+                }
+            }
+        }
         finderBridge.publish(snapshots)
         await consumeFinderCommands()
         await reconnectServices()
@@ -282,7 +383,7 @@ final class AppModel: ObservableObject {
         busyLabels[id] = "正在读取连接…"
         defer { busyIDs.remove(id); busyLabels.removeValue(forKey: id) }
         if let engine, await engine.hasSession(id) {
-            notice = AppNotice(title: "请先安全推出", message: "此连接仍有引擎会话。请等待写回并安全推出后再编辑。")
+            notice = AppNotice(title: "请先断开连接", message: "这个连接还连着。请等文件上传完，点“断开连接”后再编辑。")
             return
         }
         do {
@@ -296,7 +397,7 @@ final class AppModel: ObservableObject {
     func chooseUpload(_ id: UUID) {
         guard canUpload(id), let profile = profiles.first(where: { $0.id == id }) else { return }
         let panel = NSOpenPanel()
-        panel.title = "选择要上传的文件或目录"
+        panel.title = "选择要上传的文件或文件夹"
         panel.prompt = "选择"
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
@@ -305,7 +406,7 @@ final class AppModel: ObservableObject {
         let sources = panel.urls.sorted { $0.path < $1.path }
         let review = NSAlert()
         review.messageText = "上传到“\(profile.name)”？"
-        review.informativeText = "目录中的内容会复制到当前远端目录；单文件使用原文件名。同名文件可能被覆盖。上传后保留本地源文件。"
+        review.informativeText = "文件夹里的内容会复制到这个连接在服务器上的文件夹；单个文件使用原来的文件名。同名文件可能被覆盖。上传后，这台 Mac 上的原文件保留不动。"
         review.alertStyle = .warning
         review.addButton(withTitle: "上传")
         review.addButton(withTitle: "取消")
@@ -318,7 +419,7 @@ final class AppModel: ObservableObject {
         text.font = .systemFont(ofSize: 12)
         text.textContainerInset = NSSize(width: 10, height: 10)
         text.autoresizingMask = [.width]
-        text.string = "目标：\(profile.displayEndpoint)\n远端目录：\(profile.remoteDirectoryDescription)\n\n源文件 / 目录（\(sources.count) 项）：\n" + sources.map(\.path).joined(separator: "\n")
+        text.string = "上传到：\(profile.displayEndpoint)\n服务器上的文件夹：\(profile.remoteDirectoryDescription)\n\n要上传的文件或文件夹（\(sources.count) 项）：\n" + sources.map(\.path).joined(separator: "\n")
         scroll.documentView = text
         review.accessoryView = scroll
         guard review.runModal() == .alertFirstButtonReturn else { return }
@@ -337,7 +438,7 @@ final class AppModel: ObservableObject {
                 try await engine.upload(id, source: source)
             }
         } catch {
-            showError("批量上传未完成", CloudMountError.engine(error.localizedDescription + "\n本地源文件已保留。部分内容可能已上传，请检查远端目录与日志后再重试。"))
+            showError("批量上传未完成", CloudMountError.engine(error.localizedDescription + "\n这台 Mac 上的原文件都还在。部分内容可能已经上传，请先在 Finder 里看一下服务器上的文件夹，再重试。"))
         }
         await collectSnapshots()
     }
@@ -357,17 +458,17 @@ final class AppModel: ObservableObject {
         do {
             try profile.validate()
             if let engine, await engine.hasSession(profile.id) {
-                throw CloudMountError.pending("连接仍有引擎会话，请安全推出后再编辑。")
+                throw CloudMountError.pending("这个连接还连着，请先点“断开连接”再编辑。")
             }
             guard !FileManager.default.fileExists(atPath: paths.session(profile.id).path) else {
-                throw CloudMountError.pending("连接仍有保存的会话，请正常推出并结束会话后再修改挂载设置。")
+                throw CloudMountError.pending("这个连接还没有完全断开。请先点“断开连接”，再修改它在这台 Mac 上的名称或位置。")
             }
             // Re-find by UUID after the actor hop; never keep an index across await.
             let current = profiles.first { $0.id == profile.id }
             guard current == original else { throw CloudMountError.invalid("连接已发生变化，请关闭编辑器并重新打开。") }
             if let current, !Self.sameIdentity(current, profile),
                (FileManager.default.fileExists(atPath: paths.cache(profile.id).path) || FileManager.default.fileExists(atPath: paths.offline(profile.id).appendingPathComponent("state.sqlite").path)) {
-                throw CloudMountError.pending("此连接已有本地缓存，不能修改远端地址、协议、目录、账户、私钥、主机信任、SSH 模式、OpenSSH 参数或只读设置。切换只读/读写请新建连接；原连接与缓存会保留。")
+                throw CloudMountError.pending("这个连接已经下载过文件，所以不能再改服务器地址、类型、文件夹、账号、密钥等设置，也不能切换只读。需要改这些时请新建一个连接；原来的连接和已下载的文件都会保留。")
             }
             let previousProfiles = profiles
             // OpenSSH owns authentication; leave any stored built-in credentials untouched.
@@ -410,16 +511,16 @@ final class AppModel: ObservableObject {
         guard editor == nil, !isBusy(id), let profile = profiles.first(where: { $0.id == id }), let engine else { return }
         busyIDs.insert(id)
         switch action {
-        case .connect: busyLabels[id] = "正在挂载…"
-        case .disconnect: busyLabels[id] = "正在安全卸载并保存本地任务…"
+        case .connect: busyLabels[id] = "正在连接…"
+        case .disconnect: busyLabels[id] = "正在断开连接，并保存还没上传的修改…"
         case .refresh: busyLabels[id] = "正在刷新目录…"
         case .retry: busyLabels[id] = "正在重试上传…"
-        case .pin: busyLabels[id] = "正在准备离线内容…"
-        case .unpin: busyLabels[id] = "正在取消离线固定…"
-        case .evict: busyLabels[id] = "正在释放可清理的内容…"
-        case .pause: busyLabels[id] = "正在暂停派发…"
+        case .pin: busyLabels[id] = "正在下载到这台 Mac…"
+        case .unpin: busyLabels[id] = "正在取消“断网也能用”…"
+        case .evict: busyLabels[id] = "正在腾出这台 Mac 上的空间…"
+        case .pause: busyLabels[id] = "正在暂停同步…"
         case .resume: busyLabels[id] = "正在继续同步…"
-        case .rebindSharedDirectory: busyLabels[id] = "正在核验原共享目录的缓存内容，完成后重新挂载…"
+        case .rebindSharedDirectory: busyLabels[id] = "正在核对已下载的文件，通过后会自动恢复同步…"
         }
         defer { busyIDs.remove(id); busyLabels.removeValue(forKey: id) }
         do {
@@ -440,21 +541,31 @@ final class AppModel: ObservableObject {
             case .resume: try await engine.resume(id)
             case .rebindSharedDirectory:
                 recoveryResults[id] = nil
-                recoveryResults[id] = try await engine.rebindSharedDirectory(profile)
+                let expected = snapshots[id]?.cached?.values.filter { $0 }.count
+                verifyingIDs.insert(id)
+                defer { verifyingIDs.remove(id) }
+                let report = try await engine.rebindSharedDirectory(profile) { [weak self] progress in
+                    Task { @MainActor in
+                        guard let self, self.verifyingIDs.contains(id) else { return }
+                        let total = expected.map { "，共约 \($0.formatted()) 个" } ?? ""
+                        self.busyLabels[id] = "正在核对已下载的文件：已核对 \(progress.files.formatted()) 个\(total)（\(DisplayFormat.bytes(progress.bytes))）。通过后会自动恢复同步…"
+                    }
+                }
+                recoveryResults[id] = RecoveryOutcome(report: report, finishedAt: Date())
                 manualEjections.remove(id)
             }
         } catch {
             let title: String
             switch action {
-            case .connect: title = "挂载失败"
-            case .disconnect: title = "未能安全推出"
-            case .refresh: title = "刷新失败"
-            case .retry: title = "重试上传失败"
-            case .pin: title = "离线准备未开始"
-            case .unpin: title = "取消固定失败"
-            case .evict: title = "无法释放本地空间"
+            case .connect: title = "没有连上"
+            case .disconnect: title = "没有断开连接"
+            case .refresh: title = "没能刷新文件列表"
+            case .retry: title = "再试一次没有成功"
+            case .pin: title = "没有开始下载"
+            case .unpin: title = "没能取消“断网也能用”"
+            case .evict: title = "没能腾出空间"
             case .pause, .resume: title = "同步状态未改变"
-            case .rebindSharedDirectory: title = "共享目录恢复未完成"
+            case .rebindSharedDirectory: title = "这次没有恢复同步"
             }
             showError(title, error)
         }
@@ -480,7 +591,7 @@ final class AppModel: ObservableObject {
         do {
             if let engine, await engine.hasSession(id) {
                 try await engine.disconnect(id, timeout: 120)
-                guard !(await engine.hasSession(id)) else { throw CloudMountError.pending("引擎会话仍存在，不能删除连接。") }
+                guard !(await engine.hasSession(id)) else { throw CloudMountError.pending("这个连接还连着，请先断开连接再删除。") }
             }
             let previousSecret = try secrets.read(id)
             let store = ProfileStore(paths: paths)
@@ -500,14 +611,14 @@ final class AppModel: ObservableObject {
             finderBridge.publish(snapshots)
             if keepCache {
                 let locations = paths.connectionCacheLocations(id).map(\.path).joined(separator: "\n")
-                notice = AppNotice(title: "连接已删除", message: "原有缓存及待同步修改已保留。这个连接的同步已停止。\n\n缓存位置\n\(locations)")
+                notice = AppNotice(title: "连接已删除", message: "已下载的文件和还没上传的修改都保留在这台 Mac 上。这个连接不会再同步。\n\n保存位置\n\(locations)")
             } else {
                 let paths = self.paths
                 let failures = await Task.detached { paths.trashConnectionCache(profile) }.value
                 if failures.isEmpty {
-                    notice = AppNotice(title: "连接已删除", message: "原有本地缓存已移到废纸篓，可在清倒前找回。")
+                    notice = AppNotice(title: "连接已删除", message: "这个连接在这台 Mac 上保存的文件已移到废纸篓，清倒之前都可以找回。")
                 } else {
-                    notice = AppNotice(title: "连接已删除，缓存未完全移除",
+                    notice = AppNotice(title: "连接已删除，但有些本机文件没有移走",
                                        message: "请检查以下位置。\n\n" + failures.joined(separator: "\n\n"))
                 }
             }
@@ -517,14 +628,14 @@ final class AppModel: ObservableObject {
     func openFinder(_ id: UUID) {
         guard snapshots[id]?.phase == .mounted, let path = snapshots[id]?.mountPath, !path.isEmpty else { return }
         if !NSWorkspace.shared.open(URL(fileURLWithPath: path, isDirectory: true)) {
-            notice = AppNotice(title: "无法打开 Finder", message: "挂载目录无法打开：\(path)")
+            notice = AppNotice(title: "无法打开 Finder", message: "这个文件夹打不开：\(path)")
         }
     }
 
     func chooseOfflineItems(_ id: UUID, action: ConnectionAction) {
         guard let snapshot = snapshots[id], snapshot.engineVersion >= 2, snapshot.phase == .mounted, !isBusy(id) else { return }
         let panel = NSOpenPanel()
-        panel.title = action == .pin ? "选择需要离线使用的文件或文件夹" : "选择本地缓存项目"
+        panel.title = action == .pin ? "选择断网时也要用的文件或文件夹" : "选择文件或文件夹"
         panel.prompt = "选择"
         panel.directoryURL = URL(fileURLWithPath: snapshot.mountPath, isDirectory: true)
         panel.canChooseFiles = true; panel.canChooseDirectories = true; panel.allowsMultipleSelection = true
@@ -551,33 +662,33 @@ final class AppModel: ObservableObject {
             let current = await engine.snapshot(id)
             guard current.phase == .mounted, current.mountPath == snapshot.mountPath,
                   let path = try? FilePathSafety.relativePath(file.path, root: current.mountPath), !path.isEmpty else {
-                showError("无法查看文件状态", CloudMountError.invalid("请选择此连接挂载目录中的文件。"))
+                showError("无法查看文件状态", CloudMountError.invalid("请选择这个连接的文件夹里的文件。"))
                 return
             }
             let badge = current.badges[path]
             let complete = current.cached?[path]
             let local = complete == true || (complete == nil && badge == "ready")
-                ? "本机有完整内容，可离线打开。" : "本机尚未确认有完整内容。"
+                ? "这个文件已完整下载到这台 Mac，断网也能打开。" : "这个文件还没有完整下载到这台 Mac。"
             let sync: String
             switch badge {
             case "pending":
-                sync = current.identityBlocked ? "本机修改等待恢复 SSH 目标。" : "本机修改等待同步或确认服务器结果。"
-            case "error": sync = "同步遇到问题，请查看连接中的传输任务。"
-            case "conflict": sync = "本地与远端版本存在冲突，请查看恢复选项。"
+                sync = current.identityBlocked ? "同步暂停了，这台 Mac 上的修改要等恢复同步后才会上传。" : "这台 Mac 上的修改正在等待上传。"
+            case "error": sync = "上传遇到问题，请在主窗口查看这个连接的“正在传输的文件”。"
+            case "conflict": sync = "这个文件在服务器上和这台 Mac 上都被改过，需要你选择留哪个版本。"
             case "downloading":
-                sync = current.online && !current.paused ? "离线下载尚未完成。" : "离线下载正在等待连接或同步恢复。"
-            case "ready", "online": sync = "当前无待处理的同步任务。"
-            default: sync = "同步状态尚未确认。"
+                sync = current.online && !current.paused ? "还在下载到这台 Mac。" : "下载暂停了，联网或恢复同步后会继续。"
+            case "ready", "online": sync = "已经和服务器保持一致。"
+            default: sync = "还不清楚它的同步状态。"
             }
             notice = AppNotice(title: file.lastPathComponent, message: local + "\n\n" + sync)
         }
     }
 
     private func performPathAction(_ action: ConnectionAction, id: UUID, fullPath: String) async throws {
-        guard let snapshot = snapshots[id], snapshot.engineVersion >= 2, snapshot.phase == .mounted, let engine else { throw CloudMountError.unavailable("此连接尚未使用离线文件层。请先安全推出旧连接并重新挂载。") }
+        guard let snapshot = snapshots[id], snapshot.engineVersion >= 2, snapshot.phase == .mounted, let engine else { throw CloudMountError.unavailable("这个连接需要先重新连接一次。请点“断开连接”，再点“连接”。") }
         let root = snapshot.mountPath
         guard !fullPath.split(separator: "/").contains(".."), fullPath == root || fullPath.hasPrefix(root + "/") else {
-            throw CloudMountError.invalid("只能操作此连接挂载目录中的项目。")
+            throw CloudMountError.invalid("只能操作这个连接的文件夹里的项目。")
         }
         let relative = fullPath == root ? "" : String(fullPath.dropFirst(root.count + 1))
         switch action {
@@ -610,7 +721,7 @@ final class AppModel: ObservableObject {
                 alert.alertStyle = .warning
                 alert.messageText = "永久删除所选的 \(selectedPaths.count) 个项目？"
                 let names = selectedPaths.prefix(5).map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: "\n")
-                alert.informativeText = names + (selectedPaths.count > 5 ? "\n…" : "") + "\n\n文件和文件夹将从远端永久删除，不会放入废纸篓，无法通过 CloudMount 撤销。离线时先记录删除，联网后同步；远端发生变化时会提示冲突。"
+                alert.informativeText = names + (selectedPaths.count > 5 ? "\n…" : "") + "\n\n这些文件和文件夹会从服务器上永久删除，不会放进废纸篓，CloudMount 无法帮你找回。断网时会先记下来，联网后再删除；如果服务器上的文件在这期间变了，会先来问你。"
                 alert.addButton(withTitle: "取消")
                 alert.addButton(withTitle: "永久删除").keyEquivalent = ""
                 NSApplication.shared.activate(ignoringOtherApps: true)
@@ -623,7 +734,7 @@ final class AppModel: ObservableObject {
             var failedConnection: UUID?
             var failedPath: String?
             for fullPath in selectedPaths {
-                guard let pair = snapshots.first(where: { !$0.value.mountPath.isEmpty && (fullPath == $0.value.mountPath || fullPath.hasPrefix($0.value.mountPath + "/")) }) else { failure = "选择项目不属于已挂载的 CloudMount 连接。"; break }
+                guard let pair = snapshots.first(where: { !$0.value.mountPath.isEmpty && (fullPath == $0.value.mountPath || fullPath.hasPrefix($0.value.mountPath + "/")) }) else { failure = "所选项目不在已连接的 CloudMount 文件夹里。"; break }
                 do {
                     let relative = try FilePathSafety.relativePath(fullPath, root: pair.value.mountPath)
                     guard ["pin", "unpin", "evict", "sync", "delete"].contains(command.action) else { throw FileIntegrationError.invalidRequest }
@@ -650,7 +761,7 @@ final class AppModel: ObservableObject {
         for profile in profiles where sessionIDs.contains(profile.id) && reconnectableIDs.contains(profile.id) && !manualEjections.contains(profile.id) && !busyIDs.contains(profile.id) {
             guard snapshots[profile.id]?.identityBlocked != true, (reconnectDates[profile.id] ?? .distantPast) <= Date() else { continue }
             let id = profile.id
-            busyIDs.insert(id); busyLabels[id] = "正在恢复本地文件服务…"
+            busyIDs.insert(id); busyLabels[id] = "正在重新连接…"
             do {
                 let secret = profile.usesOpenSSH ? ConnectionSecret() : try secrets.read(id)
                 try await engine.connect(profile, secret: secret)
@@ -667,11 +778,11 @@ final class AppModel: ObservableObject {
     private func reportBatch(previous: MountSnapshot?, current: MountSnapshot, id: UUID) {
         guard let profile = profiles.first(where: { $0.id == id }) else { return }
         let issues = [
-            current.lastSaveFailedAt != nil ? "本机最近一次保存未完成。请查看连接详情。" : nil,
-            current.identityBlocked ? "SSH 目标已改变。已下载文件可打开，请从连接详情查看恢复选项。" : nil,
-            current.conflicts > 0 ? "\(current.conflicts) 个冲突等待选择。" : nil,
-            current.actionableTransfers > 0 ? "\(current.actionableTransfers) 项传输需要处理。" : nil,
-            current.outOfSpace ? "本地空间不足，新增下载已暂停。" : nil
+            current.lastSaveFailedAt != nil ? "最近一次保存没有完成。请打开 CloudMount 查看。" : nil,
+            current.identityBlocked ? "同步暂停了，需要你确认一下。已下载的文件仍可打开。打开 CloudMount 查看怎么恢复。" : nil,
+            current.conflicts > 0 ? "\(current.conflicts) 个文件两边都改过，等你选择留哪个。" : nil,
+            current.actionableTransfers > 0 ? "\(current.actionableTransfers) 个文件没有传完，需要你看一下。" : nil,
+            current.outOfSpace ? "这台 Mac 的空间不够了，新的下载已暂停。" : nil
         ].compactMap { $0 }
         let key = "\(current.identityBlocked):\(current.conflicts > 0):\(current.actionableTransfers > 0):\(current.outOfSpace):\(current.lastSaveFailedAt ?? 0)"
         if issues.isEmpty { notificationKeys.removeValue(forKey: id) }
@@ -681,19 +792,244 @@ final class AppModel: ObservableObject {
             settings.notify(id: id, title: "\(profile.name) 需要处理", body: issues.joined(separator: "\n"))
         } else if let previous, previous.queued + previous.uploading > 0,
                   current.queued + current.uploading == 0, issues.isEmpty, current.online, !current.paused {
-            settings.notify(id: id, title: "\(profile.name) 同步完成", body: "本批次的本地修改已经同步到服务器。")
+            settings.notify(id: id, title: "\(profile.name) 同步完成", body: "这台 Mac 上的修改都已上传到服务器。")
         } else if let previous, previous.pinTotal > previous.pinReady, current.pinTotal > 0, current.pinTotal == current.pinReady {
-            settings.notify(id: id, title: "\(profile.name) 已可离线使用", body: "固定项目的目录和内容已经完整下载。")
+            settings.notify(id: id, title: "\(profile.name) 已下载完成", body: "你选的文件和文件夹已完整下载，断网也能用。")
         }
     }
 
-    func resolveConflict(_ id: UUID, operationID: String, resolution: String) async {
+    /// The user's own choice. `basis` describes the two versions the user was
+    /// shown when confirming a replacement; if either has changed since, nothing
+    /// is done and the card shows the new versions instead.
+    func resolveConflict(_ id: UUID, operationID: String, resolution: String, basis: String? = nil) async {
         guard let engine, !isBusy(id) else { return }
         busyIDs.insert(id)
+        defer { busyIDs.remove(id) }
+        if let basis {
+            guard let current = await currentConflict(id, operationID: operationID), Self.adviceBasis(current) == basis else {
+                notice = AppNotice(title: "这个文件刚刚又变了", message: "为了不覆盖你还没看到的内容，这次没有处理。请再看一下两个版本，然后重新选择。")
+                return
+            }
+        }
         do { try await engine.resolveConflict(id, operationID: operationID, resolution: resolution) }
         catch { showError("冲突处理未完成", error) }
-        busyIDs.remove(id)
         await collectSnapshots()
+    }
+
+    /// The conflict as the engine reports it at this moment, not as last drawn.
+    private func currentConflict(_ id: UUID, operationID: String) async -> OfflineTransfer? {
+        await engine?.snapshot(id).transferItems.first { $0.id == operationID && $0.state == "conflict" }
+    }
+
+    static func keepLocalBlockedReason(_ item: OfflineTransfer, profile: ConnectionProfile, snapshot: MountSnapshot) -> String? {
+        ConflictApproval.keepLocalBlockedReason(item, readOnly: profile.readOnly, identityBlocked: snapshot.identityBlocked)
+    }
+
+    /// Compares the two versions on this Mac and, when the user has turned AI
+    /// advice on, asks the chosen service. Requests run one at a time.
+    /// `automatic` requests come from a card appearing on screen.
+    /// `background` requests come from a status update, with no card on screen:
+    /// they only compare the two versions on this Mac and never ask an AI.
+    func requestAdvice(_ item: OfflineTransfer, connectionID: UUID, automatic: Bool, background: Bool = false) {
+        guard item.state == "conflict", let snapshot = snapshots[connectionID], snapshot.phase == .mounted,
+              let profile = profiles.first(where: { $0.id == connectionID }) else { return }
+        let basis = Self.adviceBasis(item)
+        let wantsAI = !background && settings.aiAdvice && (!automatic || (settings.aiAutomatic && automaticAdviceRequests < 40))
+        if adviceBasis[item.id] == basis, let state = conflictAdvice[item.id] {
+            if case .loading = state { return }
+            if background { return }
+            // A background comparison does not stand in for the advice a visible card asks for.
+            if automatic { if case .compared = state, wantsAI {} else { return } }
+        }
+        adviceBasis[item.id] = basis
+        if automatic && wantsAI { automaticAdviceRequests += 1 }
+        conflictAdvice[item.id] = .loading(usingAI: wantsAI)
+        let allowsKeepLocal = Self.keepLocalBlockedReason(item, profile: profile, snapshot: snapshot) == nil
+        let mountPath = snapshot.mountPath, previous = adviceQueue
+        // While the server is reachable, a small version that is not downloaded yet may be fetched for comparison.
+        let fetchLimit = snapshot.online ? ConflictEvidence.smallFetchLimit : 0
+        adviceQueue = Task { [weak self] in
+            await previous?.value
+            // A result is recorded only for the versions it was asked about: a
+            // newer request for the same file owns the entry from then on.
+            @MainActor func current() -> Bool { self?.adviceBasis[item.id] == basis && self?.conflictAdvice[item.id] != nil }
+            guard current() else { return }
+            let evidence = await ConflictEvidence.gather(item: item, mountPath: mountPath, allowsKeepLocal: allowsKeepLocal, fetchLimit: fetchLimit, timeout: 20)
+            guard let self, current() else { return }
+            self.conflictEvidence[item.id] = evidence
+            if evidence.comparison == .identical, await self.cleanIdenticalCopy(item, basis: basis, connectionID: connectionID) { return }
+            guard current() else { return }
+            if let local = ConflictAdvisor.localAdvice(evidence) { self.conflictAdvice[item.id] = .ready(local); return }
+            // Read again when its turn comes: switching advice off also stops requests still waiting.
+            guard wantsAI, self.settings.aiAdvice else { self.conflictAdvice[item.id] = .compared(evidence.comparison); return }
+            let provider = self.settings.aiProvider
+            guard let tool = await self.settings.aiTool() else {
+                if current() { self.conflictAdvice[item.id] = .failed("这台 Mac 上没有找到 \(provider.toolName)。\(provider.setupHint)") }
+                return
+            }
+            guard current(), self.settings.aiAdvice, self.settings.aiProvider == provider else {
+                if current() { self.conflictAdvice[item.id] = .compared(evidence.comparison) }
+                return
+            }
+            let state: ConflictAdviceState?
+            do { state = .ready(try await ConflictAdvisor.advise(evidence: evidence, provider: provider, tool: tool)) }
+            catch is CancellationError { state = nil }
+            catch { state = .failed(error.localizedDescription) }
+            if current() { self.conflictAdvice[item.id] = state }
+        }
+    }
+
+    static func adviceBasis(_ item: OfflineTransfer) -> String { ConflictApproval.basis(item) }
+
+    /// Settles a conflict whose two versions are byte for byte the same, without
+    /// asking: the redundant copy goes to the Trash, the conflict is recorded as
+    /// "use the server's version", and the copy leaves the folder. Returns false,
+    /// changing nothing, whenever any condition for that is not met.
+    private func cleanIdenticalCopy(_ item: OfflineTransfer, basis: String, connectionID id: UUID) async -> Bool {
+        guard settings.autoCleanIdentical, let engine, !isBusy(id), item.kind != "delete", !item.isDirectory,
+              let profile = profiles.first(where: { $0.id == id }), !profile.readOnly,
+              let snapshot = snapshots[id], snapshot.phase == .mounted, !snapshot.identityBlocked,
+              let original = item.conflictOriginal, let copy = item.conflictCopy, copy.complete,
+              original.complete || (snapshot.online && original.size <= ConflictEvidence.smallFetchLimit),
+              let copyURL = ConflictEvidence.localURL(copy.path, mountPath: snapshot.mountPath),
+              let current = await currentConflict(id, operationID: item.id), Self.adviceBasis(current) == basis else { return false }
+        let mountPath = snapshot.mountPath
+        do {
+            // Compared again on a duplicate taken now; that duplicate is what goes to the Trash.
+            try await Task.detached(priority: .utility) { _ = try ConflictCleanup.setAside(current, mountPath: mountPath) }.value
+            try await engine.resolveConflict(id, operationID: item.id, resolution: "keepRemote")
+        } catch { return false }
+        // Removed by name through the folder, exactly as deleting it in Finder would.
+        let removed = await Task.detached(priority: .utility) { (try? FileManager.default.removeItem(at: copyURL)) != nil }.value
+        conflictAdvice.removeValue(forKey: item.id); adviceBasis.removeValue(forKey: item.id); conflictEvidence.removeValue(forKey: item.id)
+        if removed { cleanedCopies[id, default: 0] += 1 }
+        await collectSnapshots()
+        return true
+    }
+
+    /// True when the AI may be asked to combine this conflict's two versions.
+    func canMerge(_ item: OfflineTransfer) -> Bool {
+        guard settings.aiAdvice, adviceBasis[item.id] == Self.adviceBasis(item), let evidence = conflictEvidence[item.id] else { return false }
+        return ConflictAdvisor.canMerge(evidence)
+    }
+
+    /// Asks the chosen AI for one text holding both versions' changes. Nothing is saved.
+    func requestMerge(_ item: OfflineTransfer, connectionID: UUID) {
+        guard canMerge(item), let evidence = conflictEvidence[item.id] else { return }
+        if case .loading = merges[item.id] { return }
+        let basis = Self.adviceBasis(item)
+        merges[item.id] = .loading
+        mergeSources[item.id] = (basis, evidence)
+        Task { [weak self] in
+            guard let self else { return }
+            let provider = self.settings.aiProvider
+            let state: ConflictMergeState
+            if let tool = await self.settings.aiTool() {
+                do { state = .ready(try await ConflictAdvisor.merge(evidence: evidence, provider: provider, tool: tool)) }
+                catch { state = .failed(error.localizedDescription) }
+            } else {
+                state = .failed("这台 Mac 上没有找到 \(provider.toolName)。\(provider.setupHint)")
+            }
+            // Dropped if the person closed the preview or the files changed meanwhile.
+            if self.mergeSources[item.id]?.basis == basis, self.merges[item.id] == .loading { self.merges[item.id] = state }
+        }
+    }
+
+    func discardMerge(_ operationID: String) {
+        merges.removeValue(forKey: operationID); mergeSources.removeValue(forKey: operationID)
+    }
+
+    /// Saves the merged text the person has just approved over the server's
+    /// version. This Mac's version stays as the separate copy file. Nothing is
+    /// written unless both versions still hold exactly the text that was merged.
+    func applyMerge(_ item: OfflineTransfer, connectionID id: UUID) async -> Bool {
+        guard case .ready(let merge) = merges[item.id], let source = mergeSources[item.id], let engine, !isBusy(id),
+              let profile = profiles.first(where: { $0.id == id }), let snapshot = snapshots[id], snapshot.phase == .mounted,
+              Self.keepLocalBlockedReason(item, profile: profile, snapshot: snapshot) == nil else { return false }
+        busyIDs.insert(id); busyLabels[id] = "正在保存合并后的内容…"
+        defer { busyIDs.remove(id); busyLabels.removeValue(forKey: id) }
+        let changed = AppNotice(title: "文件刚刚又变了", message: "两个版本和合并时看到的不一样了，所以没有保存合并后的内容。请重新合并一次。")
+        guard let current = await currentConflict(id, operationID: item.id), Self.adviceBasis(current) == source.basis,
+              let path = current.conflictOriginal?.path, let url = ConflictEvidence.localURL(path, mountPath: snapshot.mountPath) else {
+            discardMerge(item.id); notice = changed; return false
+        }
+        let fresh = await ConflictEvidence.gather(item: current, mountPath: snapshot.mountPath, allowsKeepLocal: true,
+                                                  fetchLimit: snapshot.online ? ConflictEvidence.smallFetchLimit : 0, timeout: 20)
+        guard let serverText = source.evidence.server?.text, fresh.server?.text == serverText, fresh.server?.truncated == false,
+              fresh.mine?.text == source.evidence.mine?.text else {
+            discardMerge(item.id); notice = changed; return false
+        }
+        let merged = Data(merge.text.utf8), previous = Data(serverText.utf8)
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                try ConflictMerge.overwrite(url, with: merged, restoring: previous)
+            }.value
+        } catch {
+            showError("合并后的内容没有保存成功", CloudMountError.engine("原来的内容已放回，两个版本都还在。\(error.localizedDescription)"))
+            return false
+        }
+        do { try await engine.resolveConflict(id, operationID: item.id, resolution: "keepRemote") }
+        catch { showError("合并后的内容已保存，但这个冲突还没有结束", CloudMountError.engine("请在冲突卡片上点“用服务器上的版本”来结束它；合并后的内容不会受影响。\(error.localizedDescription)")) }
+        let copyName = (current.conflictCopy?.path as NSString?)?.lastPathComponent ?? ""
+        discardMerge(item.id)
+        conflictAdvice.removeValue(forKey: item.id); adviceBasis.removeValue(forKey: item.id); conflictEvidence.removeValue(forKey: item.id)
+        await collectSnapshots()
+        notice = AppNotice(title: "已保存合并后的内容",
+                           message: "它会自动上传，替换服务器上现在的版本。这台 Mac 上原来的版本仍保留为旁边的副本文件" + (copyName.isEmpty ? "" : "“\(copyName)”") + "，确认合并结果没问题后可以把它删掉。")
+        return true
+    }
+
+    /// Advice for this conflict, only while both versions are unchanged since it was given.
+    func currentAdvice(_ item: OfflineTransfer) -> ConflictAdviceState? {
+        guard let state = conflictAdvice[item.id] else { return nil }
+        if case .ready = state, adviceBasis[item.id] != Self.adviceBasis(item) { return nil }
+        return state
+    }
+
+    /// The conflicts of one connection that a single approval may settle now,
+    /// with counts of those left for the user. See `ConflictApproval.batch`.
+    func adviceBatch(_ id: UUID) -> ConflictApproval.Batch {
+        guard let snapshot = snapshots[id], snapshot.phase == .mounted,
+              let profile = profiles.first(where: { $0.id == id }) else { return ConflictApproval.Batch() }
+        return ConflictApproval.batch(snapshot.transferItems, readOnly: profile.readOnly) { item in
+            guard case .ready(let advice) = conflictAdvice[item.id], let basis = adviceBasis[item.id] else { return nil }
+            return (advice, basis)
+        }
+    }
+
+    /// Carries out advice the user has just approved. Each conflict is settled
+    /// by the same engine request as its manual button; one failure does not
+    /// stop the rest, and nothing is applied that was not shown for approval.
+    func applyAdvice(_ approved: [ConflictApproval.Entry], connectionID id: UUID) async {
+        guard let engine, !isBusy(id), !approved.isEmpty else { return }
+        busyIDs.insert(id)
+        var failures: [String] = [], done = 0
+        for (offset, entry) in approved.enumerated() {
+            busyLabels[id] = approved.count == 1 ? "正在按建议处理…" : "正在按建议处理 \(offset + 1)/\(approved.count)…"
+            // The approval covered the versions on screen. Each file is compared with the
+            // engine's report of this moment; one that changed since is asked about again.
+            guard let current = await currentConflict(id, operationID: entry.item.id),
+                  Self.adviceBasis(current) == adviceBasis[entry.item.id], Self.adviceBasis(current) == Self.adviceBasis(entry.item) else {
+                failures.append("\(entry.item.conflictOriginal?.path ?? entry.item.path)：这个文件在你同意之后又变了，需要重新看一下建议。")
+                conflictAdvice.removeValue(forKey: entry.item.id)
+                continue
+            }
+            do {
+                try await engine.resolveConflict(id, operationID: entry.item.id, resolution: entry.advice.recommendation.rawValue)
+                done += 1
+                conflictAdvice.removeValue(forKey: entry.item.id); adviceBasis.removeValue(forKey: entry.item.id)
+            } catch {
+                failures.append("\(entry.item.conflictOriginal?.path ?? entry.item.path)：\(error.localizedDescription)")
+            }
+        }
+        busyIDs.remove(id); busyLabels.removeValue(forKey: id)
+        await collectSnapshots()
+        if !failures.isEmpty {
+            notice = AppNotice(title: done == 0 ? "没有处理成功" : "已处理 \(done) 个，\(failures.count) 个没有处理",
+                               message: failures.prefix(5).joined(separator: "\n") + (failures.count > 5 ? "\n…" : "") + "\n\n没有处理的文件保持原样，可以稍后再试。")
+        } else if approved.count > 1 {
+            notice = AppNotice(title: "已按建议处理 \(done) 个文件", message: "没有文件被删除或替换。用服务器上的版本时，这台 Mac 上的版本仍保留为旁边的副本文件。")
+        }
     }
 
     func showError(_ title: String, _ error: Error) {
@@ -714,16 +1050,16 @@ final class AppModel: ObservableObject {
             return .terminateCancel
         }
         if booting || persisting || processingFinderCommand || !busyIDs.isEmpty || editor != nil {
-            terminationAlert("请先完成当前连接操作或关闭编辑器，再退出 CloudMount。应用会继续管理写回队列。")
+            terminationAlert("请先等当前操作完成，或关闭编辑窗口，再退出 CloudMount。还没上传的文件会继续上传。")
             return .terminateCancel
         }
         // No live engine work can start during this synchronous main-actor check.
         if sessionIDs.isEmpty && !snapshots.values.contains(where: { $0.hasPendingWrites || [.mounted, .connecting, .draining, .recovering].contains($0.phase) }) {
             do {
                 for profile in profiles {
-                    if FileManager.default.fileExists(atPath: paths.session(profile.id).path) { throw CloudMountError.pending("仍有会话需要安全断开。") }
+                    if FileManager.default.fileExists(atPath: paths.session(profile.id).path) { throw CloudMountError.pending("还有连接没有断开。") }
                     if try CacheInspector.hasPendingWrites(in: paths.cache(profile.id)) {
-                        throw CloudMountError.pending("\(profile.name) 有待写回缓存。请挂载并完成上传后再退出。")
+                        throw CloudMountError.pending("\(profile.name) 还有文件没上传。请先连接并等上传完成，再退出。")
                     }
                 }
                 return .terminateNow
@@ -736,7 +1072,7 @@ final class AppModel: ObservableObject {
             }
         }
         quitting = true
-        activity = "正在安全退出：卸载连接并持久保存本地任务…"
+        activity = "正在退出：断开连接，并保存还没上传的修改…"
         terminationTask = Task { [weak self] in
             guard let self else { application.reply(toApplicationShouldTerminate: false); return }
             let failure = await self.drainForTermination()
@@ -781,7 +1117,7 @@ final class AppModel: ObservableObject {
     }
 
     private func drainForTermination() async -> String? {
-        guard let engine else { return engineError ?? "挂载引擎不可用，无法确认会话已安全结束。" }
+        guard let engine else { return engineError ?? "CloudMount 的后台组件不可用，无法确认连接已经安全断开。" }
         var ids = Set(await engine.activeIDs())
         for profile in profiles where await engine.hasSession(profile.id) { ids.insert(profile.id) }
         let names = Dictionary(uniqueKeysWithValues: profiles.map { ($0.id, $0.name) })
@@ -801,7 +1137,7 @@ final class AppModel: ObservableObject {
             return (mounted, failures.sorted())
         }
         if !preflight.1.isEmpty {
-            return "检测到卷被占用或会话需要处理，现有挂载仍可用。\n" + preflight.1.joined(separator: "\n")
+            return "有文件夹正在被使用，或有连接需要处理。现在的连接都还能用。\n" + preflight.1.joined(separator: "\n")
         }
         let failures = await withTaskGroup(of: String?.self, returning: [String].self) { group in
             for id in ids {
@@ -823,7 +1159,7 @@ final class AppModel: ObservableObject {
                     try await engine.restoreAfterFailedTermination(profile, secret: secret)
                     manualEjections.remove(profile.id)
                 } catch {
-                    quitFailures.append("\(profile.name) 未能恢复挂载。\(error.localizedDescription)")
+                    quitFailures.append("\(profile.name) 没能重新连上。\(error.localizedDescription)")
                 }
             }
         }
@@ -832,17 +1168,17 @@ final class AppModel: ObservableObject {
     }
 
     private func verifyTerminatedSessions(_ engine: MountEngine) async -> [String] {
-        if !(await engine.activeIDs()).isEmpty { return ["仍有活动连接，无法安全退出。"] }
+        if !(await engine.activeIDs()).isEmpty { return ["还有连接没有断开，暂时不能退出。"] }
         do {
             for profile in profiles {
-                if await engine.hasSession(profile.id) { return ["\(profile.name) 的会话尚未结束。"] }
+                if await engine.hasSession(profile.id) { return ["\(profile.name) 还没有完全断开。"] }
                 let cachePending = try CacheInspector.hasPendingWrites(in: paths.cache(profile.id))
                 let snapshot = await engine.snapshot(profile.id)
                 if cachePending || (snapshot.engineVersion < 2 && snapshot.hasPendingWrites) {
-                    return ["\(profile.name) 仍有等待上传或写回失败的文件。"]
+                    return ["\(profile.name) 还有等待上传或上传失败的文件。"]
                 }
             }
-        } catch { return ["无法确认缓存已写回。\(error.localizedDescription)"] }
+        } catch { return ["无法确认文件都已上传。\(error.localizedDescription)"] }
         return []
     }
 }

@@ -42,14 +42,14 @@ struct NativeOpenResolver: NativeOpenResolving {
     /// access. Checking the opened root's fsid also rejects an unmount fallback.
     func validateFile(_ item: NativeOpenItem) throws {
         guard nativeValidMounts([item.mount]), NativeSelection.relativePath(item.path) == item.path,
-              !item.path.isEmpty else { throw bridgeError("文件路径无效或越出挂载目录。") }
+              !item.path.isEmpty else { throw bridgeError("文件路径无效，或不在这个连接的文件夹里。") }
         var descriptor = Darwin.open(item.mount.root, O_EVTONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard descriptor >= 0 else { throw bridgeError("挂载目录不可访问，请重新挂载后打开。") }
+        guard descriptor >= 0 else { throw bridgeError("这个连接的文件夹打不开，请重新连接后再打开。") }
         defer { close(descriptor) }
         var filesystem = statfs()
         guard fstatfs(descriptor, &filesystem) == 0,
               "\(filesystem.f_fsid.val.0):\(filesystem.f_fsid.val.1)" == item.generation else {
-            throw bridgeError("连接已卸载或重新挂载，请重新选择文件。")
+            throw bridgeError("连接已断开或重新连接过，请重新选择文件。")
         }
         let components = item.path.split(separator: "/").map(String.init)
         for (index, component) in components.enumerated() {
@@ -68,7 +68,7 @@ struct NativeOpenResolver: NativeOpenResolving {
                   metadata.st_mode & S_IFMT == (directory ? S_IFDIR : S_IFREG),
                   fstatfs(descriptor, &filesystem) == 0,
                   "\(filesystem.f_fsid.val.0):\(filesystem.f_fsid.val.1)" == item.generation else {
-                throw bridgeError("打开期间文件路径或挂载已变化，请重新选择文件。")
+                throw bridgeError("打开过程中文件路径或连接发生了变化，请重新选择文件。")
             }
         }
     }
@@ -136,7 +136,7 @@ final class NativeOpenPipeline {
 
     private func checkGeneration(_ items: [NativeOpenItem]) throws {
         for item in items where resolver.generation(item.mount.root) != item.generation {
-            throw bridgeError("连接已卸载或重新挂载，已停止打开「\(item.path)」。请重新选择文件。")
+            throw bridgeError("连接已断开或重新连接过，没有打开「\(item.path)」。请重新选择文件。")
         }
     }
 
@@ -148,7 +148,7 @@ final class NativeOpenPipeline {
                 let status = try resolver.status(item)
                 guard status.mountID == item.mount.mountID, status.root == item.mount.root,
                       status.initialized else {
-                    throw bridgeError("「\(item.path)」的挂载身份或文件状态无法确认，请检查 CloudMount 连接。")
+                    throw bridgeError("无法确认「\(item.path)」所在连接或文件的状态，请检查 CloudMount 连接。")
                 }
                 // New services report complete ordinary-file bytes separately
                 // from sync badges. Old services only prove this through ready.
@@ -156,10 +156,10 @@ final class NativeOpenPipeline {
                 // An identity block pauses sync and remote reads, while the same
                 // mount keeps serving its local cache. Treat it like offline.
                 if status.identityBlocked && !complete {
-                    throw bridgeError("CloudMount 已暂停此连接的同步（SSH 目标已改变），「\(item.path)」没有完整缓存，暂时无法打开。请在 CloudMount 中恢复连接。")
+                    throw bridgeError("这个连接的同步暂停了，「\(item.path)」还没有完整下载到这台 Mac，暂时打不开。请打开 CloudMount，点“查看怎么恢复”。")
                 }
                 if !status.online && !complete {
-                    throw bridgeError("当前离线，无法确认「\(item.path)」具有完整缓存。请联网或先将文件设为离线可用。")
+                    throw bridgeError("现在没有网络，「\(item.path)」还没有完整下载到这台 Mac，暂时打不开。请联网后再试；以后可以先把它设为“断网也能用”。")
                 }
                 try resolver.validateFile(item)
                 let application: URL
@@ -247,7 +247,7 @@ enum NativeOpenCapture {
                 target = NativeSelection.local(url: url, mounts: mounts)
             } else { target = nil }
             guard let (mount, path) = target, !path.isEmpty, let identity = generation(mount.root) else {
-                return .rejected("CloudMount 文件路径或挂载不可用，请重新挂载并选择文件。")
+                return .rejected("CloudMount 文件路径或连接不可用，请重新连接并选择文件。")
             }
             let item = NativeOpenItem(mount: mount, path: path, generation: identity)
             if !files.contains(item) { files.append(item) }

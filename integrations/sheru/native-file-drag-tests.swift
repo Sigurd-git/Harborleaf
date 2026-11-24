@@ -200,11 +200,11 @@ struct NativeFileDragTests {
         try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("dirlink").path, withDestinationPath: "Deep")
         try run(plan([item("symlink")]), moved: 0, refreshed: false, error: "符号链接")
         try run(plan([item("safe.txt")], item("dirlink", directory: true)), moved: 0, refreshed: false, error: "符号链接")
-        try run(plan([item("safe.txt")]), configure: { resolver, _ in resolver.generation = "stale" }, moved: 0, refreshed: false, error: "重新挂载")
+        try run(plan([item("safe.txt")]), configure: { resolver, _ in resolver.generation = "stale" }, moved: 0, refreshed: false, error: "重新连接")
         try run(plan([item("safe.txt")]), configure: { resolver, _ in resolver.list = [] }, moved: 0, refreshed: false, error: "连接已变化")
         try run(plan([item("safe.txt")]), configure: { resolver, _ in
             resolver.statusValue = NativeOpenStatus(mountID: UUID(), root: mount.root, online: true, initialized: true, identityBlocked: false, badges: [:])
-        }, moved: 0, refreshed: false, error: "身份或状态")
+        }, moved: 0, refreshed: false, error: "连接的状态")
         try run(plan([item("safe.txt")]), configure: { resolver, _ in resolver.failPath = "safe.txt" }, moved: 0, refreshed: false, error: "invalid path")
         try create("partial1.txt"); try create("partial2.txt")
         try run(plan([item("partial1.txt"), item("partial2.txt")]), configure: { _, mover in mover.failAt = 2 }, moved: 1, refreshed: true, error: "1/2")

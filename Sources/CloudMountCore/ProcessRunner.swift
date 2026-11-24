@@ -33,8 +33,14 @@ public enum ProcessRunner {
         return result
     }
 
+    /// `isolatedEnvironment` passes exactly `environment` to the child, for tools
+    /// whose behavior must not depend on how this process was launched.
+    /// `errorProgress` receives standard error as it grows; the complete text is
+    /// still returned at exit.
     public static func run(executable: URL, arguments: [String], environment: [String: String] = [:],
-                           input: Data? = nil, seekableInput: Bool = false, timeout: TimeInterval = 30) async throws -> ProcessOutput {
+                           input: Data? = nil, seekableInput: Bool = false, timeout: TimeInterval = 30,
+                           isolatedEnvironment: Bool = false, currentDirectory: URL? = nil,
+                           errorProgress: (@Sendable (String) -> Void)? = nil) async throws -> ProcessOutput {
         let worker = Task.detached(priority: .utility) {
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
@@ -56,7 +62,8 @@ public enum ProcessRunner {
             defer { try? configInput?.close() }
             _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
             process.executableURL = executable; process.arguments = arguments
-            process.environment = cleanEnvironment(environment)
+            process.environment = isolatedEnvironment ? environment : cleanEnvironment(environment)
+            if let currentDirectory { process.currentDirectoryURL = currentDirectory }
             process.standardOutput = stdout; process.standardError = stderr
             process.standardInput = configInput ?? stdin
             try process.run()
@@ -67,7 +74,16 @@ public enum ProcessRunner {
             }
             let deadline = ProcessInfo.processInfo.systemUptime + max(0, timeout)
             var expired = false
+            let errorReader = errorProgress == nil ? nil : try? FileHandle(forReadingFrom: directory.appendingPathComponent("stderr"))
+            defer { try? errorReader?.close() }
+            var nextProgress = ProcessInfo.processInfo.systemUptime
             while process.isRunning {
+                if let errorReader, let errorProgress, ProcessInfo.processInfo.systemUptime >= nextProgress {
+                    nextProgress = ProcessInfo.processInfo.systemUptime + 0.5
+                    if let data = try? errorReader.readToEnd(), !data.isEmpty {
+                        errorProgress(String(decoding: data, as: UTF8.self))
+                    }
+                }
                 if Task.isCancelled || ProcessInfo.processInfo.systemUptime >= deadline {
                     expired = true; process.terminate()
                     let grace = ProcessInfo.processInfo.systemUptime + 1

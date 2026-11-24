@@ -100,7 +100,7 @@ public actor LegacyMountEngine {
             if Self.mounted(previous) {
                 guard previous.everMounted else { throw CloudMountError.pending("该路径存在未经确认的挂载，拒绝接管或卸载。") }
                 guard previous.fingerprint == fingerprint else {
-                    throw CloudMountError.pending("旧挂载仍存在，请恢复原远端设置后重新连接。")
+                    throw CloudMountError.pending("上一次的连接还在。请把服务器设置改回原样后重新连接。")
                 }
                 // A hard NFS client can wait forever for a dead service. Restore the same
                 // endpoint and disk-backed handles before asking the client to detach.
@@ -109,7 +109,7 @@ public actor LegacyMountEngine {
         }
         let mountPath = previous?.mountPath ?? paths.mount(profile).path
         guard resumedMount != nil || !Self.anyMount(mountPath) else {
-            throw CloudMountError.pending("挂载位置已被其他卷使用，请更改连接名称后重试。")
+            throw CloudMountError.pending("Finder 里的这个位置已经被别的磁盘占用了，请给连接换个名称再试。")
         }
         let token = try Self.token()
         let nfsPort = try resumedMount?.nfsPort ?? Self.port()
@@ -152,7 +152,7 @@ public actor LegacyMountEngine {
                    diagnostic.status != 0, !diagnostic.error.isEmpty {
                     detail = diagnostic.error + "\n" + detail
                 }
-                throw CloudMountError.engine("远端目录预检失败：\(detail)")
+                throw CloudMountError.engine("打不开服务器上的文件夹：\(detail)")
             }
             let arguments = RemoteConfiguration.serveArguments(profile: profile, paths: paths, nfsPort: record.nfsPort, rcPort: record.rcPort)
             let launchRecord = record, launchEnvironment = environment, logURL = paths.log(profile.id), journalURL = paths.session(profile.id)
@@ -191,7 +191,7 @@ public actor LegacyMountEngine {
                 try await MountUnmount.attach(mountPath: record.mountPath, port: record.nfsPort,
                                               source: "127.0.0.1:/") { Self.mounted(record) }
             }
-            runtime.record.everMounted = true; runtime.record.phase = .mounted; runtime.record.message = "已挂载"
+            runtime.record.everMounted = true; runtime.record.phase = .mounted; runtime.record.message = "已连接"
             try await record.rc.verify(pid: record.pid)
             let _: RCVFSStats = try await record.rc.call("vfs/stats")
             try save(runtime)
@@ -225,7 +225,7 @@ public actor LegacyMountEngine {
         }
         runtime.record.detachedAt = nil
         runtime.record.phase = .mounted
-        runtime.record.message = "已挂载"
+        runtime.record.message = "已连接"
         runtime.record.lastError = ""
         try save(runtime)
         return true
@@ -238,9 +238,9 @@ public actor LegacyMountEngine {
         do {
             try await unmount(runtime.record)
             runtime.record.detachedAt = runtime.record.detachedAt ?? Date()
-            runtime.record.phase = .draining; runtime.record.message = "已卸载，等待缓存写回"; try save(runtime)
+            runtime.record.phase = .draining; runtime.record.message = "已断开，正在上传剩下的修改"; try save(runtime)
             guard Self.owned(runtime.record) else {
-                throw CloudMountError.pending("服务已退出；缓存已保留，请重新连接以恢复待写数据。")
+                throw CloudMountError.pending("这个连接在后台停掉了。没上传的修改都还在，请点“重新连接”把它们传完。")
             }
             let deadline = ProcessInfo.processInfo.systemUptime + max(0, timeout)
             var clean = 0
@@ -259,7 +259,7 @@ public actor LegacyMountEngine {
                 }
                 try await Task.sleep(nanoseconds: 1_000_000_000)
             }
-            throw CloudMountError.pending("写回尚未排空或排空超时；服务和缓存已保留，可重试上传或再次断开。")
+            throw CloudMountError.pending("还有修改没上传完，所以没有断开。已下载的文件和没上传的修改都还在，可以等一会儿再点“断开连接”。")
         } catch {
             if Self.mounted(runtime.record) { runtime.record.phase = .mounted }
             else if Self.owned(runtime.record) { runtime.record.phase = .draining }
@@ -316,9 +316,9 @@ public actor LegacyMountEngine {
             try await verified(runtime)
             guard runtime.record.readOnly == false else { throw CloudMountError.invalid("只读或未知权限的连接不能批量上传。") }
             let snapshot = try await observe(runtime)
-            guard snapshot.phase == .mounted else { throw CloudMountError.pending("批量上传需要已挂载的连接。") }
+            guard snapshot.phase == .mounted else { throw CloudMountError.pending("请先点“连接”，连上后再上传。") }
             guard !snapshot.hasPendingWrites, snapshot.queue.isEmpty, try await !pendingCache(id), runtime.record.jobs.isEmpty else {
-                throw CloudMountError.pending("VFS 仍有待写数据或未完成操作，请等待写回完成后再批量上传。")
+                throw CloudMountError.pending("还有修改正在上传，请等它们传完再上传新的文件。")
             }
             let isDirectory = try await Task.detached { try source.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true }.value
             let parameters: [String: Any] = isDirectory
@@ -355,7 +355,7 @@ public actor LegacyMountEngine {
                         try await verified(runtime)
                         _ = try await observe(runtime); _ = try await pollJobs(runtime)
                     } else {
-                        throw CloudMountError.pending("旧服务已退出；挂载与缓存已保留，请重新挂载以恢复服务。")
+                        throw CloudMountError.pending("这个连接在后台停掉了。已下载的文件和没上传的修改都还在，请点“重新连接”。")
                     }
                 } catch { fail(runtime, error) }
             } catch {
@@ -403,7 +403,7 @@ public actor LegacyMountEngine {
             let status: RCJobStatus = try await runtime.record.rc.call("job/status", parameters: ["jobid": id])
             if status.finished {
                 runtime.record.jobs.removeAll { $0 == id }; try save(runtime)
-                guard status.success else { throw CloudMountError.engine("远端操作失败：\(status.error)") }
+                guard status.success else { throw CloudMountError.engine("服务器没有完成这个操作：\(status.error)") }
                 if let output = status.output, let result = output.result, let failure = result.values.first(where: { $0 != "OK" }) {
                     throw CloudMountError.engine("目录刷新失败：\(failure)")
                 }
@@ -417,7 +417,7 @@ public actor LegacyMountEngine {
             let status: RCJobStatus = try await runtime.record.rc.call("job/status", parameters: ["jobid": id])
             if status.finished {
                 runtime.record.jobs.removeAll { $0 == id }
-                if !status.success { runtime.record.lastError = "远端操作失败：\(status.error)"; runtime.record.message = runtime.record.lastError }
+                if !status.success { runtime.record.lastError = "服务器没有完成这个操作：\(status.error)"; runtime.record.message = runtime.record.lastError }
                 try save(runtime)
             }
         }

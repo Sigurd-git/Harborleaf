@@ -42,7 +42,7 @@ def run_case(kind: str, files: int, output: Path, delay_ms: int = 0,
              cpu_profile: bool = False, directory_ttl: int = 1, pause_save: bool = False,
              online_only: bool = False, remote_deadline: int = 180,
              rtt_ms: int = 0, service_binary: Path | None = None,
-             check_binary: Path | None = None) -> dict:
+             check_binary: Path | None = None, followups: bool = False) -> dict:
     if rtt_ms and kind != "sftp":
         raise ValueError("TCP RTT validation currently supports SFTP only")
     work = ROOT / ".test-work" / "offline" / f"{kind}-{uuid.uuid4().hex[:10]}"
@@ -162,7 +162,7 @@ def run_case(kind: str, files: int, output: Path, delay_ms: int = 0,
                      "directory_ttl_seconds": directory_ttl,
                      "save_mode": "paused-diagnostic" if pause_save else "live",
                      "remote_deadline_seconds": remote_deadline,
-                     "phases_requested": ["online"] if online_only else ["online", "offline", "resume"],
+                     "phases_requested": ["online"] if online_only else ["online", "offline", "resume"] + (["followups"] if followups else []),
                      "host_load_average_start": os.getloadavg(),
                      "work": str(work), "phases": {}}
     try:
@@ -239,6 +239,8 @@ def main() -> None:
     parser.add_argument("--cold-files", type=int, default=0)
     parser.add_argument("--cpu-profile", action="store_true")
     parser.add_argument("--pause-save", action="store_true", help="Diagnostic only: pause background sync during local saves")
+    parser.add_argument("--followups", action="store_true",
+                        help="After resume, also clear an identical conflict copy and save a merged text on the real mount")
     parser.add_argument("--online-only", action="store_true", help="Performance diagnostics only; does not certify offline/restart behavior")
     parser.add_argument("--remote-deadline", type=int, choices=range(1, 3601), default=180,
                         metavar="1..3600", help="Functional settlement window; does not relax performance gates")
@@ -255,7 +257,8 @@ def main() -> None:
         reports.append(run_case(kind, args.files, per_case, args.delay_ms,
                                 args.rate_kib, args.ignore_conditions, args.cold_files,
                                 args.cpu_profile, args.directory_ttl, args.pause_save, args.online_only,
-                                args.remote_deadline, args.rtt_ms, args.service_binary, args.check_binary))
+                                args.remote_deadline, args.rtt_ms, args.service_binary, args.check_binary,
+                                args.followups))
     args.output.write_text(json.dumps(reports, indent=2, ensure_ascii=False) + "\n")
     if not all(report["passed"] for report in reports):
         raise SystemExit(1)

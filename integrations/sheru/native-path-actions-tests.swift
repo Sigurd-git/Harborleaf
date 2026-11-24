@@ -308,8 +308,8 @@ struct NativePathActionsTests {
         }, success: true)
         try run(items: crossItems, configure: { resolver, _ in
             resolver.current.append(second); resolver.identities[second.root] = "stale"
-        }, success: false, error: "重新挂载")
-        try run(configure: { resolver, _ in resolver.identities = [:] }, success: false, error: "卸载")
+        }, success: false, error: "重新连接")
+        try run(configure: { resolver, _ in resolver.identities = [:] }, success: false, error: "断开")
         try run(configure: { resolver, _ in resolver.current = [] }, success: false, error: "连接已变化")
         try run(configure: { resolver, _ in resolver.failMounts = true }, success: false, error: "CLI failure")
         try run(configure: { resolver, _ in resolver.failStatus = true }, success: false, error: "status failure")
@@ -318,7 +318,7 @@ struct NativePathActionsTests {
                 resolver.value = NativeOpenStatus(mountID: mismatch == 0 ? UUID() : mount.mountID,
                     root: mismatch == 1 ? "/tmp/wrong" : mount.root, online: true,
                     initialized: mismatch != 2, identityBlocked: false, badges: [:])
-            }, success: false, error: "身份或状态")
+            }, success: false, error: "连接的状态")
         }
         // Copy Path and Reveal in Finder only use the local mount path, so a
         // paused SSH identity does not block them.
@@ -329,8 +329,8 @@ struct NativePathActionsTests {
             }, success: true)
         }
         try run(configure: { resolver, _ in resolver.failMetadataAt = 2 }, success: false, error: "unsafe metadata")
-        try run(configure: { resolver, _ in resolver.afterMetadata = { resolver.identities = [mount.root: "g2"] } }, success: false, error: "重新挂载")
-        try run(configure: { resolver, _ in resolver.onMainGeneration = { resolver.identities = [:] } }, success: false, error: "卸载")
+        try run(configure: { resolver, _ in resolver.afterMetadata = { resolver.identities = [mount.root: "g2"] } }, success: false, error: "重新连接")
+        try run(configure: { resolver, _ in resolver.onMainGeneration = { resolver.identities = [:] } }, success: false, error: "断开")
         try run(current: { false }, success: false, error: "选择已变化")
         try run(configure: { _, output in output.fail = true }, success: false, error: "output failure")
 

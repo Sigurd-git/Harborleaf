@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"strings"
 	"sync"
 
 	"github.com/Sigurd-git/cloudmount/engine/internal/remote"
@@ -19,16 +20,36 @@ var (
 	ErrRebindPendingWrites     = errors.New("shared directory recovery cannot preserve unsynchronized changes safely")
 	ErrRebindContentMismatch   = errors.New("shared directory does not match the cached paths and bytes")
 	ErrRebindInsufficientCache = errors.New("shared directory recovery requires nonempty cached content")
+	// A directory that lost most of the cached paths no longer resembles the
+	// cached one. It stays a content mismatch for callers that only test that.
+	ErrRebindMostlyMissing = fmt.Errorf("%w: most cached paths are gone", ErrRebindContentMismatch)
+
+	errRebindChangedDuringCheck = fmt.Errorf("%w: remote changed during verification", ErrRebindContentMismatch)
+	errRebindLocalCache         = fmt.Errorf("%w: local cache is not readable", ErrRebindContentMismatch)
 )
+
+// RebindMismatchError names the cached path that disproved the candidate. The
+// path is relative to the shared directory and Reason is a fixed code; neither
+// carries SSH configuration or remote diagnostics.
+type RebindMismatchError struct {
+	Path   string
+	Reason string
+}
+
+func (e *RebindMismatchError) Error() string { return ErrRebindContentMismatch.Error() }
+func (e *RebindMismatchError) Unwrap() error { return ErrRebindContentMismatch }
 
 // SharedDirectoryVerification counts only bytes actually compared with the
 // candidate. Sparse holes and uncached files never count as verified content.
 // RemoteUpdatedFiles counts cached files whose remote version changed after
 // the cached baseline; their old bytes are dropped instead of being trusted.
+// RemoteRemovedItems counts cached files and folders that the candidate no
+// longer has; they leave the local namespace exactly as a refresh would.
 type SharedDirectoryVerification struct {
 	VerifiedFiles      int   `json:"verifiedFiles"`
 	VerifiedBytes      int64 `json:"verifiedBytes"`
 	RemoteUpdatedFiles int   `json:"remoteUpdatedFiles"`
+	RemoteRemovedItems int   `json:"remoteRemovedItems"`
 }
 
 // RebindSharedDirectory is an explicit, offline maintenance operation. The
@@ -158,20 +179,91 @@ func (s *Store) RebindSharedDirectory(ctx context.Context, factory func(context.
 	if !root.Exists || !root.IsDir {
 		return result, ErrRebindContentMismatch
 	}
+	// A live shared directory also loses entries while sync is paused. Folders
+	// are resolved first, parents before children, so nothing below a removed
+	// folder is requested from the candidate at all.
+	gone := map[int64]bool{}
+	goneFolders := map[string]bool{}
+	var resultMu sync.Mutex
+	levels := map[int][]sharedVerificationTarget{}
+	deepest := 0
+	for _, target := range targets {
+		if target.node.Dir && target.node.ID != 1 {
+			depth := strings.Count(target.name, "/")
+			levels[depth] = append(levels[depth], target)
+			deepest = max(deepest, depth)
+		}
+	}
+	for depth := 0; depth <= deepest; depth++ {
+		// Folders below a removed folder are settled before this level's
+		// lookups start; from then on only the lookups touch the two maps.
+		var asked []sharedVerificationTarget
+		for _, target := range levels[depth] {
+			if goneFolders[sharedParent(target.name)] {
+				gone[target.node.ID], goneFolders[target.name] = true, true
+			} else {
+				asked = append(asked, target)
+			}
+		}
+		folders, folderContext := errgroup.WithContext(ctx)
+		folders.SetLimit(8)
+		for _, target := range asked {
+			if folderContext.Err() != nil {
+				break
+			}
+			folders.Go(func() error {
+				version, err := candidate.Stat(folderContext, target.name)
+				if err != nil && !missingRemoteEntry(err) {
+					return err
+				}
+				if err != nil || !version.Exists || !version.IsDir {
+					resultMu.Lock()
+					gone[target.node.ID], goneFolders[target.name] = true, true
+					resultMu.Unlock()
+				}
+				return nil
+			})
+		}
+		if err := folders.Wait(); err != nil {
+			return result, err
+		}
+	}
+	var files []sharedVerificationTarget
+	for _, target := range targets {
+		if target.node.Dir {
+			continue
+		}
+		if goneFolders[sharedParent(target.name)] {
+			gone[target.node.ID] = true
+			continue
+		}
+		files = append(files, target)
+	}
 	group, verificationContext := errgroup.WithContext(ctx)
 	group.SetLimit(8)
-	var resultMu sync.Mutex
 	var updated []sharedRemoteUpdate
-	for _, target := range targets {
+	for _, target := range files {
 		if verificationContext.Err() != nil {
 			break
 		}
 		group.Go(func() error {
-			verified, remoteVersion, err := verifySharedTarget(verificationContext, candidate, target)
+			verified, remoteVersion, missing, err := verifySharedTarget(verificationContext, candidate, target)
 			if err != nil {
+				if errors.Is(err, ErrRebindContentMismatch) {
+					reason := "different_content"
+					if errors.Is(err, errRebindChangedDuringCheck) {
+						reason = "changed_during_check"
+					} else if errors.Is(err, errRebindLocalCache) {
+						reason = "local_cache"
+					}
+					return &RebindMismatchError{Path: target.name, Reason: reason}
+				}
 				return err
 			}
 			resultMu.Lock()
+			if missing {
+				gone[target.node.ID] = true
+			}
 			if remoteVersion != nil {
 				updated = append(updated, sharedRemoteUpdate{id: target.node.ID, content: target.content, version: *remoteVersion})
 				// Report only files whose cached bytes are dropped; uncached
@@ -197,9 +289,36 @@ func (s *Store) RebindSharedDirectory(ctx context.Context, factory func(context.
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
+	// Removed entries are ordinary directory changes only while the cache still
+	// mostly describes the candidate. Verified bytes remain the positive proof.
+	if entries := len(targets) - 1; len(gone)*2 > entries {
+		return result, ErrRebindMostlyMissing
+	}
 	if result.VerifiedBytes == 0 {
 		return result, ErrRebindInsufficientCache
 	}
+	// A refresh never removes a conflict copy or the folders that hold one;
+	// such entries stay local even when the candidate no longer has them.
+	parents := make(map[int64]int64, len(nodes))
+	for _, node := range nodes {
+		parents[node.ID] = node.Parent
+	}
+	protected := map[int64]bool{}
+	for _, node := range nodes {
+		if !node.Conflict {
+			continue
+		}
+		for id := node.ID; id != 0 && !protected[id]; id = parents[id] {
+			protected[id] = true
+		}
+	}
+	var removed []int64
+	for id := range gone {
+		if !protected[id] {
+			removed = append(removed, id)
+		}
+	}
+	result.RemoteRemovedItems = len(removed)
 	if err := ctx.Err(); err != nil {
 		return result, err
 	}
@@ -236,6 +355,18 @@ func (s *Store) RebindSharedDirectory(ctx context.Context, factory func(context.
 			return result, err
 		}
 	}
+	// Same tombstone a directory refresh writes for a clean entry that the
+	// remote listing no longer contains. Every descendant is in the set too.
+	// Their cached bytes are released as well: recovery can remove many
+	// entries at once, and unreachable content would still count as used.
+	for _, id := range removed {
+		if _, err = tx.ExecContext(ctx, `UPDATE nodes SET deleted=1,complete=dir WHERE id=?`, id); err != nil {
+			return result, err
+		}
+		if _, err = tx.ExecContext(ctx, `DELETE FROM ranges WHERE node=?`, id); err != nil {
+			return result, err
+		}
+	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM directory_sync`); err != nil {
 		return result, err
 	}
@@ -249,8 +380,16 @@ func (s *Store) RebindSharedDirectory(ctx context.Context, factory func(context.
 			log.Printf("共享目录恢复后未能删除过期缓存 node=%d", update.id)
 		}
 	}
+	for _, id := range removed {
+		if err := os.Remove(s.content(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			log.Printf("共享目录恢复后未能删除已移除项目的缓存 node=%d", id)
+		}
+	}
 	if result.RemoteUpdatedFiles > 0 {
 		log.Printf("共享目录恢复：远端已更新 %d 个已缓存文件，旧缓存已作废并将重新下载", result.RemoteUpdatedFiles)
+	}
+	if result.RemoteRemovedItems > 0 {
+		log.Printf("共享目录恢复：远端已删除 %d 个已缓存项目，本机目录已同步移除", result.RemoteRemovedItems)
 	}
 	s.runtimeIdentityBlocked = false
 	s.identityEpoch++
@@ -275,48 +414,49 @@ type sharedRemoteUpdate struct {
 // verifySharedTarget returns a non-nil version when the remote file replaced
 // the cached baseline. Such a file proves nothing about the directory, but it
 // is also not evidence of a different directory: with no pending local writes
-// a normal refresh would discard the same cached bytes. Missing paths, type
-// changes and bytes that differ under an unchanged version still fail.
-func verifySharedTarget(ctx context.Context, candidate remote.Backend, target sharedVerificationTarget) (SharedDirectoryVerification, *remote.Version, error) {
+// a normal refresh would discard the same cached bytes. The same holds for a
+// path the candidate no longer has, or now has with the other type, which is
+// reported as missing. Bytes that differ under an unchanged version still fail.
+func verifySharedTarget(ctx context.Context, candidate remote.Backend, target sharedVerificationTarget) (SharedDirectoryVerification, *remote.Version, bool, error) {
 	var result SharedDirectoryVerification
 	if err := ctx.Err(); err != nil {
-		return result, nil, err
+		return result, nil, false, err
 	}
 	node := target.node
 	before, err := candidate.Stat(ctx, target.name)
 	if err != nil {
 		if missingRemoteEntry(err) {
-			return result, nil, ErrRebindContentMismatch
+			return result, nil, true, nil
 		}
-		return result, nil, err
+		return result, nil, false, err
 	}
 	if !before.Exists || before.IsDir != node.Dir {
-		return result, nil, ErrRebindContentMismatch
+		return result, nil, true, nil
 	}
 	if node.Dir {
-		return result, nil, nil
+		return result, nil, false, nil
 	}
 	if node.Base.Exists && !node.Base.IsDir && !sameVersion(node.Base, before) {
-		return result, &before, nil
+		return result, &before, false, nil
 	}
 	if node.Size < 0 || before.Size != node.Size {
-		return result, nil, ErrRebindContentMismatch
+		return result, nil, false, ErrRebindContentMismatch
 	}
 	if !node.Complete && (!node.Base.Exists || node.Base.Size != before.Size || !sameVersion(node.Base, before)) {
-		return result, nil, ErrRebindContentMismatch
+		return result, nil, false, ErrRebindContentMismatch
 	}
 	if len(target.spans) > 0 {
 		file, err := os.Open(target.content)
 		// Empty files need no materialized cache file, but still get remote
 		// zero-byte reads and metadata verification. They provide no byte proof.
 		if err != nil && !(node.Complete && node.Size == 0 && errors.Is(err, os.ErrNotExist)) {
-			return result, nil, ErrRebindContentMismatch
+			return result, nil, false, errRebindLocalCache
 		}
 		if file != nil {
 			info, statErr := file.Stat()
 			if statErr != nil || !info.Mode().IsRegular() || (node.Complete && info.Size() != node.Size) {
 				file.Close()
-				return result, nil, ErrRebindContentMismatch
+				return result, nil, false, errRebindLocalCache
 			}
 		}
 		var verified int64
@@ -331,19 +471,33 @@ func verifySharedTarget(ctx context.Context, candidate remote.Backend, target sh
 			err = errors.Join(err, file.Close())
 		}
 		if err != nil {
-			return result, nil, err
+			if missingRemoteEntry(err) {
+				// Removed between the first Stat and the read.
+				return SharedDirectoryVerification{}, nil, true, nil
+			}
+			return result, nil, false, err
 		}
 		result.VerifiedFiles = 1
 		result.VerifiedBytes = verified
 	}
 	after, err := candidate.Stat(ctx, target.name)
 	if err != nil {
-		return result, nil, err
+		if missingRemoteEntry(err) {
+			return SharedDirectoryVerification{}, nil, true, nil
+		}
+		return result, nil, false, err
 	}
 	if before != after {
-		return result, nil, ErrRebindContentMismatch
+		return result, nil, false, errRebindChangedDuringCheck
 	}
-	return result, nil, nil
+	return result, nil, false, nil
+}
+
+func sharedParent(name string) string {
+	if index := strings.LastIndexByte(name, '/'); index >= 0 {
+		return name[:index]
+	}
+	return ""
 }
 
 type sharedContextReader struct {
@@ -402,7 +556,7 @@ func compareSharedRange(ctx context.Context, candidate remote.Backend, name stri
 			return err
 		}
 		if before != current {
-			return ErrRebindContentMismatch
+			return errRebindChangedDuringCheck
 		}
 	}
 	err = reader.Close()

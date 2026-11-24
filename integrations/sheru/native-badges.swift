@@ -14,13 +14,13 @@ final class NativeBadgeView: NSView {
 
     static func appearance(_ state: String) -> (symbol: String, label: String, color: NSColor) {
         switch state {
-        case "online": return ("icloud", "仅在线", .systemTeal)
-        case "ready": return ("checkmark.circle.fill", "已离线可用", .systemGreen)
+        case "online": return ("icloud", "还没下载，打开时再下载", .systemTeal)
+        case "ready": return ("checkmark.circle.fill", "已下载，断网也能用", .systemGreen)
         case "downloading": return ("arrow.down.circle.fill", "正在下载", .systemBlue)
-        case "pending": return ("arrow.triangle.2.circlepath", "同步中或等待同步", .systemBlue)
-        case "conflict": return ("exclamationmark.triangle.fill", "同步冲突", .systemOrange)
-        case "error": return ("xmark.octagon.fill", "同步错误", .systemRed)
-        default: return ("questionmark.circle", "同步状态未就绪", .secondaryLabelColor)
+        case "pending": return ("arrow.triangle.2.circlepath", "正在上传或等待上传", .systemBlue)
+        case "conflict": return ("exclamationmark.triangle.fill", "两边都改过，等你选择", .systemOrange)
+        case "error": return ("xmark.octagon.fill", "上传出了问题", .systemRed)
+        default: return ("questionmark.circle", "还不清楚同步状态", .secondaryLabelColor)
         }
     }
 

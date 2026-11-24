@@ -6,9 +6,9 @@ enum FinderAction: String, Codable, CaseIterable {
 
     var title: String {
         switch self {
-        case .pin: return "使离线可用"
-        case .unpin: return "仅在线"
-        case .evict: return "释放本地空间"
+        case .pin: return "下载到这台 Mac，断网也能用"
+        case .unpin: return "不再保留在这台 Mac"
+        case .evict: return "腾出这台 Mac 的空间"
         case .sync: return "立即同步"
         case .delete: return "永久删除…"
         }
@@ -40,7 +40,7 @@ enum FinderCommandQueue {
         guard !command.paths.isEmpty, command.paths.count <= maximumPaths,
               command.paths.allSatisfy({ FinderSnapshot.normalizedPath($0) == $0 }) else {
             throw NSError(domain: "CloudMountFinder", code: 1,
-                          userInfo: [NSLocalizedDescriptionKey: "请选择 1 至 256 个挂载目录内的项目"])
+                          userInfo: [NSLocalizedDescriptionKey: "请选择 CloudMount 文件夹里的项目，一次最多 256 个"])
         }
         let directory = container.appendingPathComponent("Commands", isDirectory: true)
         if mkdir(directory.path, 0o700) != 0 && errno != EEXIST { throw posixError() }

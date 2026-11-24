@@ -25,7 +25,7 @@ enum NativeCreateAtomic {
         guard fstat(descriptor, &metadata) == 0, metadata.st_mode & S_IFMT == S_IFDIR,
               fstatfs(descriptor, &filesystem) == 0,
               "\(filesystem.f_fsid.val.0):\(filesystem.f_fsid.val.1)" == generation else {
-            throw bridgeError("新建目标目录或挂载身份已变化，已停止创建。")
+            throw bridgeError("要新建的位置或连接已经变化，没有创建。")
         }
         return metadata
     }
@@ -68,7 +68,7 @@ enum NativeCreateAtomic {
         for number in 1...limit {
             let candidate = name(base, number: number, directory: directory)
             guard candidate.utf8.count <= 255 else { throw bridgeError("新建名称超过文件系统长度限制。") }
-            guard isCurrent() else { throw bridgeError("目录导航或挂载已变化，已取消新建。") }
+            guard isCurrent() else { throw bridgeError("当前文件夹或连接已经变化，已取消新建。") }
             // Rewalk to detect a renamed/replaced parent as well as remounts.
             // The actual mutation is relative to the held directory descriptor.
             let current = try parent(item)
@@ -149,7 +149,7 @@ final class NativeCreatePipeline {
                 let status = try self.resolver.status(target.mount)
                 guard status.mountID == target.mount.mountID, status.root == target.mount.root,
                       status.initialized, !status.identityBlocked else {
-                    throw bridgeError("CloudMount 挂载身份或状态无法确认，已停止新建。")
+                    throw bridgeError("无法确认 CloudMount 连接的状态，没有新建。")
                 }
                 try self.check(target)
                 _ = try self.resolver.create(action, in: target) {
@@ -172,7 +172,7 @@ final class NativeCreatePipeline {
 
     private func check(_ target: NativeOpenItem) throws {
         guard resolver.generations()[target.mount.root] == target.generation else {
-            throw bridgeError("CloudMount 已卸载或重新挂载，已停止新建。")
+            throw bridgeError("CloudMount 连接已断开或重新连接过，没有新建。")
         }
     }
     private func finish() { busy = false; didFinish?() }

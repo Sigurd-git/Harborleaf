@@ -17,9 +17,9 @@ public enum FileIntegrationError: String, Error, LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .invalidRequest: return "请求格式或操作无效。"
-        case .invalidPath: return "路径必须位于已知挂载目录内，不能包含绝对路径、.、.. 或越界符号链接；不能删除根目录。"
-        case .invalidSession: return "会话的所有者、权限、挂载路径或服务身份校验失败。"
-        case .unavailable: return "本机文件服务不可用，请确认连接已挂载。"
+        case .invalidPath: return "只能操作 CloudMount 文件夹里面的项目，而且不能删除整个连接的文件夹。"
+        case .invalidSession: return "没能确认这个连接的状态。请在 CloudMount 里断开后重新连接。"
+        case .unavailable: return "这个连接现在没有连上。请在 CloudMount 里点“连接”。"
         case .collision: return "操作未完成：目标已存在或服务拒绝操作。恢复不会覆盖已有文件。"
         case .needsNetwork: return "该目录尚未完整枚举，需要联网确认内容后才能执行操作。"
         case .busy: return "项目正在使用或同步，请稍后重试。"

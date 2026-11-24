@@ -83,13 +83,13 @@ public struct ConnectionProfile: Codable, Identifiable, Equatable, Sendable {
     public func validate(requireHostTrust: Bool = true) throws {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw CloudMountError.invalid("请输入连接名称。") }
         if let mountName, !mountName.isEmpty, !NFSExportName.isValid(mountName) {
-            throw CloudMountError.invalid("挂载名称只能包含文字、数字、空格、下划线和短横线，不能以空格开头或结尾，且不能超过 255 字节。")
+            throw CloudMountError.invalid("Finder 中的名称只能包含文字、数字、空格、下划线和短横线，不能以空格开头或结尾，也不能太长（最多 255 字节）。")
         }
         if let localMountPath, !localMountPath.isEmpty { try MountPathSafety.validateSyntax(expandedPath(localMountPath)) }
         guard !remotePath.contains("\0"), !remotePath.contains("\n"), !remotePath.contains("\r") else {
-            throw CloudMountError.invalid("远端目录不能包含换行或空字符。")
+            throw CloudMountError.invalid("服务器上的文件夹不能包含换行或空字符。")
         }
-        guard (1...1024).contains(cacheGiB), (1...3600).contains(directoryCacheSeconds) else { throw CloudMountError.invalid("缓存大小或目录缓存时间超出范围。") }
+        guard (1...1024).contains(cacheGiB), (1...3600).contains(directoryCacheSeconds) else { throw CloudMountError.invalid("空间上限或文件列表的更新间隔超出了允许的范围。") }
         if usesOpenSSH {
             try openSSH!.validate()
             return
@@ -101,9 +101,9 @@ public struct ConnectionProfile: Codable, Identifiable, Equatable, Sendable {
         let allowed = kind == .webdav ? ["https", "http"] : [kind.rawValue]
         guard allowed.contains(scheme) else { throw CloudMountError.invalid("服务器地址的协议与所选类型不一致。") }
         if let port = url.port, !(1...65535).contains(port) { throw CloudMountError.invalid("端口必须在 1 到 65535 之间。") }
-        if kind != .webdav && !["", "/"].contains(url.path) { throw CloudMountError.invalid("FTP / SFTP 的目录请填在远端目录输入框中。") }
+        if kind != .webdav && !["", "/"].contains(url.path) { throw CloudMountError.invalid("FTP / SFTP 的文件夹请填在“服务器上的文件夹”里，“服务器地址”里只填地址。") }
         guard !remotePath.contains("\0"), !remotePath.contains("\n"), !endpoint.contains("\n"), !username.contains("\n") else { throw CloudMountError.invalid("连接参数不能包含换行或空字符。") }
-        guard (1...1024).contains(cacheGiB), (1...3600).contains(directoryCacheSeconds) else { throw CloudMountError.invalid("缓存大小或目录缓存时间超出范围。") }
+        guard (1...1024).contains(cacheGiB), (1...3600).contains(directoryCacheSeconds) else { throw CloudMountError.invalid("空间上限或文件列表的更新间隔超出了允许的范围。") }
         if kind == .sftp {
             guard !username.isEmpty else { throw CloudMountError.invalid("SFTP 需要用户名。") }
             if !privateKeyPath.isEmpty && !FileManager.default.fileExists(atPath: expandedPath(privateKeyPath)) { throw CloudMountError.invalid("找不到 SSH 私钥文件。") }
@@ -126,8 +126,8 @@ public enum MountPhase: String, Codable, Sendable {
     case disconnected, connecting, mounted, draining, recovering, failed
     public var title: String {
         switch self {
-        case .disconnected: return "未连接"; case .connecting: return "连接中"; case .mounted: return "已挂载"
-        case .draining: return "等待写回"; case .recovering: return "恢复中"; case .failed: return "需要处理"
+        case .disconnected: return "未连接"; case .connecting: return "连接中"; case .mounted: return "已连接"
+        case .draining: return "正在上传剩下的修改"; case .recovering: return "恢复中"; case .failed: return "需要处理"
         }
     }
 }
@@ -250,7 +250,7 @@ public struct MountSnapshot: Codable, Sendable {
 
     public var statusTitle: String {
         guard phase == .mounted else { return phase.title }
-        if identityBlocked { return "SSH 目标已改变" }
+        if identityBlocked { return "同步已暂停" }
         if lastSaveFailedAt != nil { return "最近保存未完成" }
         if actionableTransfers > 0 || conflicts > 0 || outOfSpace { return "需要处理" }
         if paused { return "已暂停上传" }

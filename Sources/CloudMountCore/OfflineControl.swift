@@ -155,7 +155,7 @@ struct OfflineControl: Sendable {
             }
             if (response as? HTTPURLResponse)?.statusCode == 409 {
                 switch (try? JSONDecoder().decode(ControlError.self, from: data))?.code {
-                case "identity_changed": throw CloudMountError.invalid("SSH 目标仍与缓存身份不同。恢复原 SSH 配置后重试；若只是更换计算节点，请使用“验证原共享目录”。")
+                case "identity_changed": throw CloudMountError.invalid("SSH 设置和上次连接时仍然不一样，所以还不能继续同步。如果只是换了计算节点、文件夹还是原来那个，请选“核对并恢复同步”。")
                 case "exists": throw FileIntegrationError.collision
                 case "needs_network": throw FileIntegrationError.needsNetwork
                 case "busy": throw FileIntegrationError.busy

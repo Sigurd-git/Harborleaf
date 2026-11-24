@@ -385,8 +385,8 @@ private final class CreateConcurrentResults {
             $0.value = NativeOpenStatus(mountID: fixture.mount.mountID, root: fixture.mount.root,
                 online: false, initialized: true, identityBlocked: false, badges: [:])
         })
-        try run("unmounted generation", error: "卸载", configure: { $0.identities = [:] })
-        try run("remounted generation", error: "重新挂载", configure: { $0.identities[fixture.mount.root] = "changed" })
+        try run("unmounted generation", error: "断开", configure: { $0.identities = [:] })
+        try run("remounted generation", error: "重新连接", configure: { $0.identities[fixture.mount.root] = "changed" })
         try run("mount removed", error: "连接", configure: { $0.registered = [] })
         try run("mount now read-only", error: "读写", configure: {
             $0.registered = [NativeMount(mountID: fixture.mount.mountID, root: fixture.mount.root, readOnly: true, state: "mounted")]
@@ -397,13 +397,13 @@ private final class CreateConcurrentResults {
         try run("mount CLI fails", error: "mounts failure", configure: { $0.failMounts = true })
         try run("status CLI fails", error: "status failure", configure: { $0.failStatus = true })
         for mismatch in 0..<4 {
-            try run("status mismatch \(mismatch)", error: "身份或状态", configure: {
+            try run("status mismatch \(mismatch)", error: "连接的状态", configure: {
                 $0.value = NativeOpenStatus(mountID: mismatch == 0 ? UUID() : fixture.mount.mountID,
                     root: mismatch == 1 ? fixture.root.appendingPathComponent("wrong-root").path : fixture.mount.root,
                     online: true, initialized: mismatch != 2, identityBlocked: mismatch == 3, badges: [:])
             })
         }
-        try run("remount during status", error: "重新挂载", configure: { resolver in
+        try run("remount during status", error: "重新连接", configure: { resolver in
             resolver.afterStatus = { resolver.identities = [:] }
         })
         try run("atomic create error", createCalls: 1, error: "create failure", configure: { $0.failCreate = true })

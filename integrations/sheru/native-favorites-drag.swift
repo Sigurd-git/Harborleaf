@@ -73,18 +73,18 @@ enum NativeFavoritesDragDirectory {
               selection.paths.allSatisfy({ NativeSelection.relativePath($0) == $0 }),
               generation(selection.mount.root) == selection.generation else { throw bridgeError("拖放连接已变化，请重新拖动文件夹。") }
         var root = Darwin.open("/", O_EVTONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard root >= 0 else { throw bridgeError("无法验证挂载目录。") }
+        guard root >= 0 else { throw bridgeError("无法确认这个连接的文件夹。") }
         defer { close(root) }
         for component in selection.mount.root.split(separator: "/").map(String.init) {
             let next = openat(root, component, O_EVTONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-            guard next >= 0 else { throw bridgeError("挂载路径包含符号链接或目录不可访问。") }
+            guard next >= 0 else { throw bridgeError("连接的文件夹路径里有替身（符号链接），或者打不开。") }
             close(root); root = next
         }
         func matches(_ descriptor: Int32) -> Bool {
             var filesystem = statfs()
             return fstatfs(descriptor, &filesystem) == 0 && "\(filesystem.f_fsid.val.0):\(filesystem.f_fsid.val.1)" == selection.generation
         }
-        guard matches(root) else { throw bridgeError("连接已卸载或重新挂载。") }
+        guard matches(root) else { throw bridgeError("连接已断开或重新连接过。") }
         for path in selection.paths {
             var descriptor = dup(root)
             guard descriptor >= 0 else { throw bridgeError("无法验证文件夹。") }
@@ -93,7 +93,7 @@ enum NativeFavoritesDragDirectory {
                 let next = openat(descriptor, component, O_EVTONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
                 guard next >= 0 else { throw bridgeError("收藏仅接受可访问的文件夹，路径不能包含符号链接。") }
                 close(descriptor); descriptor = next
-                guard matches(descriptor) else { throw bridgeError("文件夹已越出当前挂载。") }
+                guard matches(descriptor) else { throw bridgeError("这个文件夹不在当前连接里。") }
             }
         }
         guard generation(selection.mount.root) == selection.generation else { throw bridgeError("拖放期间连接已变化，请重新拖动文件夹。") }

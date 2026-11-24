@@ -241,7 +241,7 @@ final class NativeFileDragPipeline {
                 for mount in [plan.destination.mount] + plan.sources.map(\.mount) where checked.insert(mount.mountID).inserted {
                     let status = try self.resolver.status(mount)
                     guard status.mountID == mount.mountID, status.root == mount.root,
-                          status.initialized, !status.identityBlocked else { throw bridgeError("CloudMount 挂载身份或状态无法确认。") }
+                          status.initialized, !status.identityBlocked else { throw bridgeError("无法确认 CloudMount 连接的状态。") }
                 }
                 try self.resolver.validate(plan.destination)
                 for source in plan.sources { try self.resolver.validate(NativeFileDragMover.sourceForValidation(source, copy: plan.copy)) }
@@ -281,7 +281,7 @@ final class NativeFileDragPipeline {
         let expected = [plan.destination] + plan.sources
         let current = resolver.generations()
         guard expected.allSatisfy({ current[$0.mount.root] == $0.generation }) else {
-            throw bridgeError("CloudMount 已卸载或重新挂载，请重新拖动项目。")
+            throw bridgeError("CloudMount 连接已断开或重新连接过，请重新拖动项目。")
         }
     }
 }

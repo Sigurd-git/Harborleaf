@@ -167,7 +167,7 @@ final class MountConfigurationTests: XCTestCase {
         let store = ProfileStore(paths: fixture.paths)
         let first = ConnectionProfile(name: "Same", endpoint: "https://example.invalid")
         var second = ConnectionProfile(name: "Same", endpoint: "https://example.invalid")
-        XCTAssertThrowsError(try store.save([first, second])) { XCTAssertTrue($0.localizedDescription.contains("冲突")) }
+        XCTAssertThrowsError(try store.save([first, second])) { XCTAssertTrue($0.localizedDescription.contains("在 Finder 中的位置相同")) }
         second.mountName = "same"
         XCTAssertThrowsError(try store.save([first, second]))
         second.mountName = "Separate"

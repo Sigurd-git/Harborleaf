@@ -374,7 +374,7 @@ public actor MountEngine {
         do {
             try await unmount(runtime.record)
             runtime.record.phase = .draining
-            runtime.record.message = "已卸载，正在持久化本地队列"
+            runtime.record.message = "已断开，正在保存还没上传的修改"
             try save(runtime)
             if runtime.record.owned {
                 try await runtime.record.control.action(OfflineAction(action: "flush"))
@@ -437,23 +437,24 @@ public actor MountEngine {
     /// Explicit recovery for a shared directory reached through a replacement
     /// SSH node. Verification owns the unmounted store and never replays writes.
     @discardableResult
-    public func rebindSharedDirectory(_ profile: ConnectionProfile) async throws -> SharedDirectoryVerification {
+    public func rebindSharedDirectory(_ profile: ConnectionProfile,
+                                      progress: (@Sendable (SharedDirectoryVerification.Progress) -> Void)? = nil) async throws -> SharedDirectoryVerification {
         try profile.validate()
         guard disconnects[profile.id] == nil, busy.insert(profile.id).inserted else {
-            throw CloudMountError.pending("连接仍在执行操作。")
+            throw CloudMountError.pending("这个连接正在忙别的事，请稍等片刻再试。")
         }
         defer { busy.remove(profile.id); startMonitor() }
         try await waitForObservation(profile.id)
         guard profile.usesOpenSSH, let binary = offlineBinaryURL,
               let runtime = offline[profile.id], runtime.record.owned else {
-            throw CloudMountError.unavailable("请先挂载使用本机 SSH 的离线连接，再验证原共享目录。")
+            throw CloudMountError.unavailable("请先点“连接”连上它，再核对并恢复同步。")
         }
         let status = try await runtime.record.control.status()
         guard status.initialized, status.identityBlocked else {
-            throw CloudMountError.invalid("只有因远端身份变化而暂停的连接需要此操作。")
+            throw CloudMountError.invalid("这个连接的同步没有暂停，不需要核对。")
         }
         guard status.queued == 0, status.uploading == 0, status.errors == 0, status.conflicts == 0 else {
-            throw CloudMountError.pending("存在未同步修改或冲突。请在恢复选项中处理冲突，或将未同步修改导出到本机。")
+            throw CloudMountError.pending("这台 Mac 上还有没同步的修改或没处理的冲突。请先处理冲突，或把未同步的修改导出到本机，然后再核对。")
         }
         let mountPath = runtime.record.mountPath
         try await disconnectOwned(profile.id, timeout: 120, alreadyReserved: true)
@@ -469,7 +470,8 @@ public actor MountEngine {
                 remote: remote)
             let result = try await ProcessRunner.run(executable: binary, arguments: ["--rebind-shared-directory"],
                 environment: Self.childEnvironment(profile),
-                input: JSONEncoder().encode(configuration), seekableInput: true, timeout: 1800)
+                input: JSONEncoder().encode(configuration), seekableInput: true, timeout: 1800,
+                errorProgress: Self.progressReader(progress))
             verification = try SharedDirectoryVerification.check(result)
         } catch { verificationError = error }
         // Even a failed check returns the unchanged offline cache to its original
@@ -480,16 +482,23 @@ public actor MountEngine {
             failures.removeValue(forKey: profile.id)
         } catch {
             if verificationError != nil {
-                throw CloudMountError.engine("共享目录恢复未确认，缓存已保留；重新挂载也未完成，请点击挂载后核对身份状态。")
+                throw CloudMountError.engine("这次没有恢复同步，重新连接也没有成功。已下载的文件都还在，请点“连接”后再看一下状态。")
             }
-            throw CloudMountError.engine("文件内容已核验，缓存身份已更新；重新挂载未完成：\(error.localizedDescription)。请点击挂载重试。")
+            throw CloudMountError.engine("文件已经核对无误，同步设置也已更新，只是重新连接没有成功：\(error.localizedDescription)。请点“连接”再试一次。")
         }
         if let verificationError { throw verificationError }
         if offline[profile.id]?.value.identityBlocked == true {
-            throw CloudMountError.engine("文件核验后 SSH 配置再次改变，同步已继续保持暂停。请确认节点稳定后重试。")
+            throw CloudMountError.engine("核对完成后 SSH 设置又变了一次，所以同步仍然暂停。请等节点稳定下来再试。")
         }
-        guard let verification else { throw CloudMountError.engine("未取得共享目录的核验结果。") }
+        guard let verification else { throw CloudMountError.engine("没有拿到核对结果，请再试一次。") }
         return verification
+    }
+
+    private static func progressReader(_ report: (@Sendable (SharedDirectoryVerification.Progress) -> Void)?) -> (@Sendable (String) -> Void)? {
+        guard let report else { return nil }
+        return { text in
+            if let latest = SharedDirectoryVerification.Progress.latest(in: text) { report(latest) }
+        }
     }
 
     public func testConnection(_ profile: ConnectionProfile, secret: ConnectionSecret) async throws {
@@ -511,7 +520,7 @@ public actor MountEngine {
         defer { busy.remove(id) }
         try await waitForObservation(id)
         guard let runtime = offline[id], runtime.record.owned else {
-            throw CloudMountError.unavailable("请先挂载连接，再从离线存储导出。")
+            throw CloudMountError.unavailable("请先点“连接”，连上后再保存到这台 Mac。")
         }
         guard !LegacyMountEngine.mountLocations().contains(where: {
             $0.filesystem == "nfs" && MountPathSafety.isSameOrDescendant(parent.path, of: $0.path)
@@ -560,7 +569,7 @@ public actor MountEngine {
         try MountPathSafety.validateSyntax(mountPath)
         guard (previous == nil && legacyMountPath == nil || paths.validSessionMountPath(mountPath, id: profile.id)),
               previous != nil || !LegacyMountEngine.anyMount(mountPath) else {
-            throw CloudMountError.pending("挂载位置已被使用，拒绝启动离线服务。")
+            throw CloudMountError.pending("Finder 里的这个位置已经被占用了，所以没有连接。请在“编辑连接”的高级选项里换一个位置。")
         }
         let nfsPort = try previous?.nfsPort ?? LegacyMountEngine.port()
         var controlPort = try previous?.controlPort ?? LegacyMountEngine.port()
@@ -632,7 +641,7 @@ public actor MountEngine {
                 if runtime.record.migrationPending {
                     throw CloudMountError.engine("离线服务未完成初始目录基线。旧缓存已保留，请查看日志后重试迁移。")
                 }
-                throw CloudMountError.engine("离线服务等待初始目录超时。请测试连接并检查远端目录后重试。")
+                throw CloudMountError.engine("等了很久也没能读到服务器上的文件夹。请在“编辑连接”里点“测试连接”，确认服务器上的文件夹没填错，然后再试。")
             }
             // Initialized stores remain mountable without a network preflight.
             if !LegacyMountEngine.mounted(mountPath, exportName: record.exportName) {

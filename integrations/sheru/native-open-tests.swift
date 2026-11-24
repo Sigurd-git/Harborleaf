@@ -172,24 +172,24 @@ struct NativeOpenTests {
         for badge in ["ready", "online", "pending", "conflict", "error", "downloading"] {
             try run(status(badge: badge, cached: [item.path: true]), expectedLaunches: 1)
         }
-        try run(status(badge: "ready", cached: [item.path: false]), expectedLaunches: 0, errorContains: "完整缓存")
-        try run(status(badge: "ready", cached: [:]), expectedLaunches: 0, errorContains: "完整缓存")
-        try run(status(badge: "online"), expectedLaunches: 0, errorContains: "当前离线")
+        try run(status(badge: "ready", cached: [item.path: false]), expectedLaunches: 0, errorContains: "完整下载到这台 Mac")
+        try run(status(badge: "ready", cached: [:]), expectedLaunches: 0, errorContains: "完整下载到这台 Mac")
+        try run(status(badge: "online"), expectedLaunches: 0, errorContains: "现在没有网络")
         try run(status(online: true, badge: "online", cached: [item.path: false]), expectedLaunches: 1)
-        try run(status(root: "/different"), expectedLaunches: 0, errorContains: "挂载身份")
-        try run(status(mountID: UUID()), expectedLaunches: 0, errorContains: "挂载身份")
-        try run(status(initialized: false), expectedLaunches: 0, errorContains: "挂载身份")
+        try run(status(root: "/different"), expectedLaunches: 0, errorContains: "所在连接或文件的状态")
+        try run(status(mountID: UUID()), expectedLaunches: 0, errorContains: "所在连接或文件的状态")
+        try run(status(initialized: false), expectedLaunches: 0, errorContains: "所在连接或文件的状态")
         // An identity block pauses sync, but complete cached bytes stay usable.
         try run(status(blocked: true), expectedLaunches: 1)
         try run(status(badge: "downloading", cached: [item.path: true], blocked: true), expectedLaunches: 1)
         try run(status(online: true, badge: "downloading", cached: [item.path: false], blocked: true),
-                expectedLaunches: 0, errorContains: "SSH 目标已改变")
-        try run(status(badge: "online", blocked: true), expectedLaunches: 0, errorContains: "SSH 目标已改变")
-        try run(status(), mutate: { r, _ in r.identity = nil }, expectedLaunches: 0, errorContains: "卸载")
+                expectedLaunches: 0, errorContains: "同步暂停了")
+        try run(status(badge: "online", blocked: true), expectedLaunches: 0, errorContains: "同步暂停了")
+        try run(status(), mutate: { r, _ in r.identity = nil }, expectedLaunches: 0, errorContains: "断开")
         try run(status(), mutate: { r, _ in r.failFile = true }, expectedLaunches: 0, errorContains: "普通文件")
         try run(status(), mutate: { r, _ in r.failApplication = true }, expectedLaunches: 0, errorContains: "默认打开应用")
-        try run(status(), mutate: { r, _ in r.afterApplication = { r.identity = "g2" } }, expectedLaunches: 0, errorContains: "重新挂载")
-        try run(status(), mutate: { r, l in l.beforeCompletion = { r.identity = "g2" } }, expectedLaunches: 1, errorContains: "重新挂载")
+        try run(status(), mutate: { r, _ in r.afterApplication = { r.identity = "g2" } }, expectedLaunches: 0, errorContains: "重新连接")
+        try run(status(), mutate: { r, l in l.beforeCompletion = { r.identity = "g2" } }, expectedLaunches: 1, errorContains: "重新连接")
         try run(status(), mutate: { _, l in l.failure = bridgeError("mock app unavailable") }, expectedLaunches: 1, errorContains: "mock app unavailable")
 
         let textItem = NativeOpenItem(mount: mount, path: "linked resource.txt", generation: "g1")
@@ -236,7 +236,7 @@ struct NativeOpenTests {
             resolver.identity = "g2"
             launcher.completions[0](nil)
             try wait { finished }
-            try check(launcher.calls.count == 1 && errors.first?.contains("重新挂载") == true, "remount during first app prevents all remaining app launches")
+            try check(launcher.calls.count == 1 && errors.first?.contains("重新连接") == true, "remount during first app prevents all remaining app launches")
         }
         do {
             let resolver = MockResolver(status(badge: "pending", cached: [item.path: true])), launcher = MockLauncher()
@@ -245,7 +245,7 @@ struct NativeOpenTests {
             pipeline.didFinish = { finished = true }
             pipeline.submit([item, textItem])
             try wait { finished }
-            try check(launcher.calls.isEmpty && errors.first?.contains("完整缓存") == true, "one unavailable file stops entire selection before any app opens")
+            try check(launcher.calls.isEmpty && errors.first?.contains("完整下载到这台 Mac") == true, "one unavailable file stops entire selection before any app opens")
         }
 
         // Exercise the real metadata-only resolver on disposable local fixtures.

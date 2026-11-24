@@ -459,20 +459,20 @@ struct NativePreviewTests {
         try validate(status(badge: "ready"))
         try validate(status(online: true, cached: [first.path: false]))
         try validate(status(online: true), items: [first, second])
-        try validate(status(badge: "ready", cached: [:]), expected: "完整缓存")
-        try validate(status(cached: [first.path: false]), expected: "完整缓存")
-        try validate(status(), expected: "完整缓存")
-        try validate(status(online: true, id: UUID()), expected: "挂载身份")
-        try validate(status(online: true, root: "/wrong"), expected: "挂载身份")
+        try validate(status(badge: "ready", cached: [:]), expected: "完整下载到这台 Mac")
+        try validate(status(cached: [first.path: false]), expected: "完整下载到这台 Mac")
+        try validate(status(), expected: "完整下载到这台 Mac")
+        try validate(status(online: true, id: UUID()), expected: "所在的连接")
+        try validate(status(online: true, root: "/wrong"), expected: "所在的连接")
         // Identity-blocked mounts preview complete cached files only.
         try validate(status(badge: "ready", blocked: true))
         try validate(status(badge: "downloading", cached: [first.path: true], blocked: true))
-        try validate(status(online: true, cached: [first.path: false], blocked: true), expected: "SSH 目标已改变")
-        try validate(status(online: true, blocked: true), expected: "SSH 目标已改变")
-        try validate(status(online: true, initialized: false), expected: "挂载身份")
-        try validate(status(online: true), setup: { $0.identity = nil }, expected: "重新挂载")
-        try validate(status(online: true), setup: { r in r.afterStatus = { r.identity = "g2" } }, expected: "重新挂载")
-        try validate(status(online: true), setup: { r in r.afterFile = { r.identity = "g2" } }, expected: "重新挂载")
+        try validate(status(online: true, cached: [first.path: false], blocked: true), expected: "同步暂停了")
+        try validate(status(online: true, blocked: true), expected: "同步暂停了")
+        try validate(status(online: true, initialized: false), expected: "所在的连接")
+        try validate(status(online: true), setup: { $0.identity = nil }, expected: "重新连接")
+        try validate(status(online: true), setup: { r in r.afterStatus = { r.identity = "g2" } }, expected: "重新连接")
+        try validate(status(online: true), setup: { r in r.afterFile = { r.identity = "g2" } }, expected: "重新连接")
         try validate(status(online: true), setup: { $0.fileError = bridgeError("文件不存在") }, expected: "文件不存在")
         try validate(status(online: true), setup: { $0.statusError = bridgeError("服务不可用") }, expected: "服务不可用")
         try validate(status(online: true), items: [], expected: "选择无效")
@@ -483,7 +483,7 @@ struct NativePreviewTests {
         var verified = false, identityError: Error?
         identityCheck.identity([first]) { identityError = $0; verified = true }
         try wait { verified }
-        try check(identityError?.localizedDescription.contains("重新挂载") == true && identityResolver.statusCalls == 0,
+        try check(identityError?.localizedDescription.contains("重新连接") == true && identityResolver.statusCalls == 0,
                   "preview completion rechecks identity without content or application access")
         if !captureRegressions.isEmpty {
             print("Native preview: \(checks) checks passed; \(captureRegressions.count) capture regressions failed; no Quick Look panel, GUI or application opened")

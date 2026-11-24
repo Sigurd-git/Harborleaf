@@ -100,7 +100,7 @@ final class OfflineEngineTests: XCTestCase {
         XCTAssertEqual(snapshot.missingPins, ["sample"])
         snapshot.identityBlocked = true
         snapshot.paused = true
-        XCTAssertEqual(snapshot.statusTitle, "SSH 目标已改变")
+        XCTAssertEqual(snapshot.statusTitle, "同步已暂停")
     }
 
     func testStartupDiagnosticUsesApprovedCodesAndCurrentLogSegment() throws {
@@ -329,7 +329,7 @@ final class OfflineEngineTests: XCTestCase {
             try await control.action(OfflineAction(action: "resume"))
             XCTFail("identity block must be reported")
         } catch {
-            XCTAssertTrue(error.localizedDescription.contains("验证原共享目录"))
+            XCTAssertTrue(error.localizedDescription.contains("核对并恢复同步"))
             XCTAssertFalse(error.localizedDescription.contains("private SSH"))
         }
         XCTAssertEqual(recorder.requests.last?.timeoutInterval, 30)

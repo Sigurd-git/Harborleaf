@@ -117,7 +117,7 @@ final class NativeNavigation {
               let mount = Self.mount(for: protectedLocation, mounts: mounts),
               let generationID = generations[mount.root],
               Self.identitiesMatch([mount.root: generationID], current: nativeMountGenerations()) else {
-            Self.notice("目标连接已卸载或状态已变化，未执行粘贴。请重新挂载并打开目标目录。", window: window)
+            Self.notice("目标连接已断开或状态已变化，没有粘贴。请重新连接并打开目标文件夹。", window: window)
             return true
         }
         Self.logger.notice("Paste captured deferred=\(oldRoot != location, privacy: .public)")
