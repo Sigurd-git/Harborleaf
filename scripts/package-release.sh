@@ -68,7 +68,7 @@ cat > "$stage/安装与迁移.md" <<INSTRUCTIONS
 
 $provenance
 
-先安全推出旧连接并退出应用，保留旧版与连接的数据备份，再把 CloudMount.app 拖入「应用程序」。
+先在旧应用里断开每个连接（0.2.16 和更早的版本里，这个按钮叫「安全推出」）并退出应用，保留旧版与连接的数据备份，再把 CloudMount.app 拖入「应用程序」。
 
 [首次使用与迁移](Documentation/docs/guide.md) · [按提示排错](Documentation/docs/troubleshooting.md) · [更新日志](Documentation/CHANGELOG.md)
 
