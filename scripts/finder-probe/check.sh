@@ -5,7 +5,9 @@ output="$repo/.build/finder-validation"
 mkdir -p "$output"
 arch="${CLOUDMOUNT_ARCH:-$(uname -m)}"
 sdk=$(/usr/bin/xcrun --sdk macosx --show-sdk-path)
-target="$arch-apple-macosx${CLOUDMOUNT_MIN_MACOS:-14.0}"
+# The compile fixture below has no LSMinimumSystemVersion for build-finder.sh to read.
+export CLOUDMOUNT_MIN_MACOS="${CLOUDMOUNT_MIN_MACOS:-14.0}"
+target="$arch-apple-macosx$CLOUDMOUNT_MIN_MACOS"
 for script in "$repo/scripts/build-finder.sh" "$repo/scripts/finder-probe/"*.sh; do
   bash -n "$script"
 done
