@@ -39,6 +39,6 @@ bash scripts/package-release.sh --notarize
 
 `--notarize` 会把 App 的暂存 ZIP 和签名 DMG 发送给 Apple，等待接受并附加公证票据。ZIP 中的 App 带自身票据。脚本核对 Developer ID 团队、时间戳、hardened runtime、provisioning profile 和 Gatekeeper 结果。为正式成品保留每次公证的提交 ID。App Group 决定 Finder 扩展能否与应用共享状态，须在干净的账户上验证实际菜单动作。[Apple 分发签名](https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac) · [Apple 公证说明](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
 
-GitHub Actions 生成候选包。正式 Release 草稿上传签名包及 `SHA256SUMS.txt` 后，从草稿重新下载并核对哈希。保留下载隔离标记，在声明的最低系统上安装。记录安装、首次挂载、Finder 右键、离线内容就绪及暂停和继续同步后的字节核对。验证期间保持宿主 Mac 联网。Sheru 使用适配版本另验应用内预览和打开。
+GitHub Actions 生成候选包。正式 Release 草稿上传签名包及 `SHA256SUMS.txt` 后，从草稿重新下载并核对哈希。保留下载隔离标记，在声明的最低系统上安装。记录安装、首次挂载、Finder 右键、离线内容就绪及暂停和继续同步后的字节核对。验证期间保持宿主 Mac 联网。
 
 回退测试使用独立连接。在旧版停止服务后，备份应用、连接配置、数据库、WAL、缓存、冲突副本与待写回队列。记录文件哈希、固定规则和操作 ID，升级后恢复备份，再逐项复核。迁移和回退应都使用测试连接，正式连接的数据保留位置可查阅迁移说明。[迁移与数据备份](migration-0.2.md)

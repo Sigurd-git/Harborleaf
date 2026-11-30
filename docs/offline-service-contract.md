@@ -20,7 +20,7 @@ NFS 文件句柄包含持久 volumeID 与节点 ID，内容版本更新和目录
 
 0.2.15 起，身份阻止期间 `resolve` 接受 `keepBoth` 和 `keepRemote`：二者只记录决定，不访问远端；`keepLocal` 会排队上传，仍要求连接可写且未被阻止，只读存储返回 EROFS。恢复核验时，远端版本晚于缓存基线、且没有本地未同步修改的文件按普通目录刷新处理：采用新基线、删除旧缓存字节，固定规则随后重新下载；这些文件不计入已核验字节。已上传过的冲突副本可以保留，从未上传的冲突副本仍返回 `pending_writes`。路径缺失、类型变化，以及版本未变而字节不同，仍返回 `content_mismatch`。成功 stdout 增加 `remoteUpdatedFiles`。
 
-身份阻止只暂停同步和远端读取，NFS 继续提供完整缓存。Sheru 桥接据此对完整缓存的文件允许打开、Quick Look、缩略图、Copy Path 和 Reveal in Finder；没有完整缓存的文件提示 SSH 目标已改变。新建、拖入、移动和复制等写入仍在身份阻止时拒绝。
+身份阻止只暂停同步和远端读取，NFS 继续提供完整缓存。新建、拖入、移动和复制等写入仍在身份阻止时拒绝。
 
 ## 永久删除（0.2.1 build 5）
 
@@ -34,13 +34,13 @@ NFS 文件句柄包含持久 volumeID 与节点 ID，内容版本更新和目录
 
 `POST /v1/watch` 仍需 Bearer 令牌，接受 `{paths:[相对路径]}`，限制 256 项与 64 KiB JSON，同一服务最多 16 条状态流。响应为逐行 JSON：首次 `reset:true` 包含当前选中路径，随后发送变更 `badges`、`removed`、单调 `revision`、服务 PID 与 volumeID，以及在线、暂停、空间和队列标志；空闲每 15 秒心跳。写入 SQL 事件触发唤醒，2 秒本地补查捕获不经过 SQL 的状态变化。此接口不访问远端，不枚举挂载目录，路径缺失不会沿用旧的成功状态。
 
-`cloudmountctl --watch` 接受每行一个命令：`watch` 携带 `subscription`、`mountID`、`paths`；`unwatch` 携带 `subscription`；`refresh` 刷新会话与内核挂载身份；`close` 关闭全部订阅并退出。每行最多 64 KiB。它只提供状态读取，不接受删除等写操作；替换订阅先取消旧流，断线或挂载代次改变立即失效缓存。Sheru 共用一个自有进程，在不可见时取消文件订阅；一次性操作继续使用既有接口。
+`cloudmountctl --watch` 接受每行一个命令：`watch` 携带 `subscription`、`mountID`、`paths`；`unwatch` 携带 `subscription`；`refresh` 刷新会话与内核挂载身份；`close` 关闭全部订阅并退出。每行最多 64 KiB。它只提供状态读取，不接受删除等写操作；替换订阅先取消旧流，断线或挂载代次改变立即失效缓存。一次性操作继续使用既有接口。
 
 WebDAV `directory_sync` 表将目录节点、原路径及 RFC 6578 token 一起持久化。事务只在完整解析、校验且未跳过受保护本地变更时推进 token。失效 token 重取基线，不支持 REPORT 的目录回退 `List`，目录重命名后不复用旧路径 token。
 
 ## 文件打开的完整缓存状态（0.2.8）
 
-`GET /v1/status` 的可选 `cached` 字段为相对路径到布尔值的映射，仅包含未删除的普通文件。值来自持久节点的 `complete` 状态，与是否固定、pending/conflict/error 徽标独立；目录不被当作完整文件。此查询不读取内容，也不访问远端。CLI `status.result.cached` 按请求的 `paths` 过滤并校验相对路径；旧服务缺失字段时不伪造完整性。Sheru 的离线打开以完整缓存为准，因此未同步的本地编辑仍可重新打开。
+`GET /v1/status` 的可选 `cached` 字段为相对路径到布尔值的映射，仅包含未删除的普通文件。值来自持久节点的 `complete` 状态，与是否固定、pending/conflict/error 徽标独立；目录不被当作完整文件。此查询不读取内容，也不访问远端。CLI `status.result.cached` 按请求的 `paths` 过滤并校验相对路径；旧服务缺失字段时不伪造完整性。
 
 ## 全队列诊断与离线准备进度
 

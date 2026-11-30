@@ -33,7 +33,6 @@ CloudMount 把 WebDAV、FTP / FTPS 和 SFTP 服务器挂载成 Finder 里的文�
 - 把文件或文件夹设为「使离线可用」后，内容下载到本机并长期保留。断网时可以打开、编辑、新建、重命名和删除，修改先保存在本机，联网后自动同步。
 - 本地和服务器同时改了同一个文件时，两个版本都会保留。服务器版本留在原路径，本机修改另存为同目录下的 `文件名 (CloudMount 冲突 …)` 副本。
 - Finder 右键菜单提供「使离线可用」「仅在线」「释放本地空间」「立即同步」和「永久删除…」，文件旁显示离线和同步状态图标。
-- 可选的 Sheru 文件管理器集成，详见指南的 [Sheru 一节](docs/guide.md#sheru)。
 - 删除一律是永久删除，CloudMount 不提供回收站。
 
 ## 从源码构建
@@ -60,5 +59,4 @@ bash scripts/build-app.sh
 | [更新日志](CHANGELOG.md) | 各版本的变化、验收环境和已知限制 |
 | 本文件 | 版本状态和入口 |
 | [技术索引](https://github.com/Sigurd-git/cloudmount/blob/main/docs/technical-index.md) | 实现概览、协议与服务契约、历版验收记录、开发者测试命令 |
-| [Sheru 集成说明](https://github.com/Sigurd-git/cloudmount/blob/main/integrations/sheru/README.md) | 连接器与原生桥接的构建、安装和回退 |
 | [第三方许可证清单](https://github.com/Sigurd-git/cloudmount/blob/main/docs/third-party-licenses.md) | 许可证文本同时随应用安装在 `CloudMount.app/Contents/Resources/ThirdPartyLicenses` |

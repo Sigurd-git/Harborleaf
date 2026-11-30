@@ -585,7 +585,7 @@ private struct ConnectionDetail: View {
                     }
                 }
             }.disabled(snapshot.phase != .mounted || model.isBusy(profile.id))
-            Text("在 Finder 或 Sheru 原生视图中选中文件或文件夹，右键可执行相同操作；文件旁的状态图标会显示离线和同步状态。")
+            Text("在 Finder 中选中文件或文件夹，右键可执行相同操作；文件旁的状态图标会显示离线和同步状态。")
                 .font(.caption).foregroundStyle(.secondary).wrappingDescription()
             if !snapshot.conditionalWrites {
                 Text("此连接使用上传前版本检查，检查与提交之间仍有竞争窗口。出现冲突时，原路径保留远端版本，本地修改保存为同目录冲突副本。")

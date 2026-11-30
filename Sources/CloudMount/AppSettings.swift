@@ -13,10 +13,6 @@ final class AppSettings: ObservableObject {
     @Published private(set) var notifications = UserDefaults.standard.bool(forKey: "notificationsEnabled")
     @Published private(set) var notificationAuthorization: UNAuthorizationStatus?
     @Published private(set) var message = ""
-    @Published private(set) var sheruCompatibility: SheruCompatibilityResult?
-    @Published private(set) var sheruChecking = false
-    @Published private(set) var sheruRestoring = false
-    @Published private(set) var sheruMessage = ""
     private var activationObserver: AnyCancellable?
 
     init() {
@@ -49,25 +45,6 @@ final class AppSettings: ObservableObject {
     func refresh() async {
         refreshLoginStatus()
         notificationAuthorization = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
-    }
-
-    func refreshSheru() async {
-        guard !sheruChecking, !sheruRestoring else { return }
-        sheruChecking = true
-        defer { sheruChecking = false }
-        sheruCompatibility = await SheruCompatibility.inspect()
-    }
-
-    func restoreSheru() async {
-        guard !sheruRestoring, !sheruChecking, sheruCompatibility?.canRestore == true else { return }
-        sheruRestoring = true
-        sheruMessage = ""
-        do {
-            let result = try await SheruCompatibility.restoreOfficialBackup()
-            sheruMessage = "已恢复官方 Sheru。" + (result.preservedApplication.map { "原应用已保留在 \($0.path)" } ?? "")
-        } catch { sheruMessage = error.localizedDescription }
-        sheruRestoring = false
-        await refreshSheru()
     }
 
     func setLogin(_ enabled: Bool) async {
@@ -119,7 +96,6 @@ final class AppSettings: ObservableObject {
 
 struct SettingsView: View {
     @ObservedObject var settings: AppSettings
-    @State private var confirmingSheruRestore = false
     var body: some View {
         ScrollView { Form {
             Toggle("登录时启动 CloudMount", isOn: Binding(get: { settings.launchAtLogin }, set: { enabled in Task { await settings.setLogin(enabled) } }))
@@ -134,43 +110,7 @@ struct SettingsView: View {
             if settings.loginNeedsApproval { Text("登录启动仍需系统批准。").font(.caption).foregroundStyle(.orange) }
             if settings.loginNeedsApproval { Button("打开登录项设置") { SMAppService.openSystemSettingsLoginItems() } }
             if !settings.message.isEmpty { Text(settings.message).foregroundStyle(.orange).textSelection(.enabled) }
-            Divider().padding(.vertical, 8)
-            Text("Sheru 原生模式兼容").font(.headline)
-            if let compatibility = settings.sheruCompatibility {
-                Label(sheruTitle(compatibility.state), systemImage: compatibility.state == .loaded ? "checkmark.circle.fill" : "info.circle")
-                    .foregroundStyle(compatibility.state == .loaded ? Color.green : Color.secondary)
-                Text(compatibility.detail).font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-            } else {
-                Text("正在检查应用版本、桥接签名与进程载入状态").font(.caption).foregroundStyle(.secondary)
-            }
-            HStack {
-                Button(settings.sheruChecking ? "正在检查" : "重新检查兼容状态") { Task { await settings.refreshSheru() } }
-                    .disabled(settings.sheruChecking || settings.sheruRestoring)
-                Button(settings.sheruRestoring ? "正在恢复" : "恢复官方 Sheru 备份") { confirmingSheruRestore = true }
-                    .disabled(settings.sheruCompatibility?.canRestore != true || settings.sheruChecking || settings.sheruRestoring)
-            }.fixedSize()
-            Text("恢复前请正常退出 Sheru。恢复会关闭 CloudMount 在 Sheru 中的菜单与状态图标；当前应用副本会保留，连接数据不变。").font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if !settings.sheruMessage.isEmpty {
-                Text(settings.sheruMessage).font(.caption).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-            }
         }.padding(24) }.frame(width: 590, height: 540)
-            .task { await settings.refresh(); await settings.refreshSheru() }
-            .alert("恢复官方 Sheru 备份？", isPresented: $confirmingSheruRestore) {
-                Button("取消", role: .cancel) {}
-                Button("恢复官方备份") { Task { await settings.restoreSheru() } }
-            } message: {
-                Text("将验证官方备份并恢复 Sheru 0.1.17。当前应用会保留在 Applications 下，CloudMount 的连接和离线文件不受影响。")
-            }
-    }
-
-    private func sheruTitle(_ state: SheruCompatibilityState) -> String {
-        switch state {
-        case .loaded: return "桥接已载入"
-        case .installedNotRunning: return "桥接已安装，等待 Sheru 启动"
-        case .missing: return "未安装 Sheru"
-        case .unsupported: return "兼容状态需要处理"
-        }
+            .task { await settings.refresh() }
     }
 }

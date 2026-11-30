@@ -33,7 +33,6 @@ go vet ./...
 cd ..
 uv run python scripts/validate-offline.py --kind all --files 32 --cold-files 32
 swift run cloudmount-ssh-check --offline-engine --many-small-files
-bash scripts/test-sheru-native.sh
 ```
 
 ## 接口与契约
@@ -43,7 +42,7 @@ bash scripts/test-sheru-native.sh
 | [离线服务契约](offline-service-contract.md) | 服务的控制接口、状态字段、身份恢复和永久删除 |
 | [remote 契约](../Engine/internal/remote/README.md) | 各协议后端的版本检查、提交和能力约定 |
 | [NFS 服务说明](../Engine/internal/nfsserver/README.md) | 本地 NFS 服务的实现约定 |
-| [Sheru 集成说明](../integrations/sheru/README.md) | 连接器、原生桥接、`cloudmountctl` 的请求格式和回退 |
+| Sheru 集成（已移除） | 0.2.17 之后不再维护，完整源码与说明保留在 [`archive/sheru` 分支](https://github.com/Sigurd-git/cloudmount/tree/archive/sheru/integrations/sheru) |
 
 ## 安全、数据与迁移
 

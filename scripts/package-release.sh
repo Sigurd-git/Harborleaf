@@ -44,8 +44,6 @@ version=$(/usr/bin/plutil -extract version raw release.json)
 build=$(/usr/bin/plutil -extract build raw release.json)
 minimum=$(/usr/bin/plutil -extract minimum_macos raw release.json)
 arch=$(/usr/bin/plutil -extract architecture raw "$manifest")
-sheru_app=$(/usr/bin/plutil -extract sheru.app_version raw release.json)
-sheru_bridge=$(/usr/bin/plutil -extract sheru.bridge_version raw release.json)
 base="CloudMount-$version-$arch"
 if [[ "$mode" == local ]]; then
   base="$base-local"
@@ -72,7 +70,6 @@ $provenance
 
 [首次使用与迁移](Documentation/docs/guide.md) · [按提示排错](Documentation/docs/troubleshooting.md) · [更新日志](Documentation/CHANGELOG.md)
 
-Finder 可独立使用。Sheru 连接器与可选桥接请参阅 [Sheru 指南](https://github.com/Sigurd-git/cloudmount/blob/main/integrations/sheru/README.md)。原生桥接 ${sheru_bridge} 对应官方 Apple Silicon Sheru ${sheru_app}。
 INSTRUCTIONS
 
 notarize() {
