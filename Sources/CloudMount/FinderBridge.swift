@@ -75,7 +75,8 @@ struct FinderState: Codable {
         let waiting = snapshot.queued + snapshot.uploading
         if waiting > 0 { parts.append("\(waiting) 项等待上传") }
         if snapshot.conflicts > 0 { parts.append("\(snapshot.conflicts) 个冲突") }
-        if waiting == 0 && snapshot.conflicts == 0 && snapshot.actionableTransfers == 0 && snapshot.online && !snapshot.paused {
+        if waiting == 0 && snapshot.conflicts == 0 && snapshot.actionableTransfers == 0 && snapshot.online && !snapshot.paused &&
+            !snapshot.outOfSpace && snapshot.lastSaveFailedAt == nil && !snapshot.identityBlocked {
             parts.append("全部已同步")
         }
         return parts.joined(separator: " · ")
