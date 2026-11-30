@@ -83,9 +83,13 @@ enum UIPreviewRenderer {
         var offline = ready; offline.online = false; offline.queued = 2
         offline.transferItems = Array(uploading.transferItems.suffix(2))
         var full = ready; full.outOfSpace = true; full.spaceShortfallBytes = 1_288_490_188
+        var downloading = ready; downloading.pinTotal = 10; downloading.pinReady = 8
+        downloading.missingPins = ["figures/Fig2_draft.ai", "data/session03.h5"]
+        var nothingKept = ready; nothingKept.pinTotal = 0; nothingKept.pinReady = 0
         let failed = MountSnapshot(phase: .failed, message: "连不上服务器。请检查网络，或确认在“终端”里用同一个 SSH 别名能连上。", engineVersion: 2)
         let states: [(String, MountSnapshot, Int)] = [
             ("ready", ready, 0), ("ready-cleaned", ready, 2), ("uploading", uploading, 0), ("offline", offline, 0), ("space", full, 0),
+            ("downloading", downloading, 0), ("nothing-kept", nothingKept, 0),
             ("disconnected", MountSnapshot(phase: .disconnected, engineVersion: 2), 0), ("failed", failed, 0)
         ]
         for (name, snapshot, cleaned) in states {
