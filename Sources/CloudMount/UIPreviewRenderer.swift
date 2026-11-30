@@ -23,16 +23,20 @@ enum UIPreviewRenderer {
                 try render(RecoveryPanel(model: model, profile: profile), size: CGSize(width: 720, height: 600),
                            to: output.appendingPathComponent("recovery-\(scene.name).png"))
                 if ["paused", "advice", "recovered"].contains(scene.name) {
-                    try render(MainView(model: model), size: CGSize(width: 1160, height: 790),
+                    try render(MainView(model: model), size: CGSize(width: 1040, height: 720),
                                to: output.appendingPathComponent("main-\(scene.name).png"))
                 }
             }
             try renderWholeApp(profile, output: output)
             let settings = AppSettings()
-            try render(SettingsView(settings: settings), size: CGSize(width: 590, height: 640), to: output.appendingPathComponent("settings-ai-off.png"))
+            let pane = CGSize(width: 580, height: 540)
+            try render(SettingsView(settings: settings), size: pane, to: output.appendingPathComponent("settings-general.png"))
+            try render(SettingsView(settings: settings, pane: .sheru), size: pane, to: output.appendingPathComponent("settings-sheru.png"), settle: 4)
             let enabled = settings.aiAdvice
+            settings.setAIAdvice(false)
+            try render(SettingsView(settings: settings, pane: .conflicts), size: pane, to: output.appendingPathComponent("settings-ai-off.png"))
             settings.setAIAdvice(true)
-            try render(SettingsView(settings: settings), size: CGSize(width: 590, height: 640),
+            try render(SettingsView(settings: settings, pane: .conflicts), size: pane,
                        to: output.appendingPathComponent("settings-ai-on.png"), settle: 12)
             settings.setAIAdvice(enabled)
             print("Rendered UI previews to \(output.path)")
@@ -46,7 +50,7 @@ enum UIPreviewRenderer {
     /// The screens outside the recovery panel: first run, the connection form,
     /// each state of the connection page, and the merge preview.
     private static func renderWholeApp(_ profile: ConnectionProfile, output: URL) throws {
-        let window = CGSize(width: 1160, height: 790)
+        let window = CGSize(width: 1040, height: 720)
         for page in WelcomeGuide.pages.indices {
             try render(WelcomeGuide(page: page, start: {}, close: {}), size: CGSize(width: 520, height: 430),
                        to: output.appendingPathComponent("welcome-\(page + 1).png"))
@@ -84,6 +88,25 @@ enum UIPreviewRenderer {
             try render(MainView(model: model), size: window, to: output.appendingPathComponent("main-\(name).png"))
         }
 
+        // Several connections in different states: the sidebar and the menu bar panel.
+        let nas = ConnectionProfile(id: UUID(), name: "家里的 NAS", kind: .webdav, endpoint: "https://nas.example/dav/")
+        let archive = ConnectionProfile(id: UUID(), name: "旧项目归档", kind: .ftp, endpoint: "ftp://files.example:21", readOnly: true)
+        var transferring = uploading
+        transferring.speed = 2_411_724; transferring.bytesTransferred = 148_897_792
+        transferring.transferItems = [
+            transfer("7f1c0c1e-0000-4a11-9000-000000000011", "figures/Fig2_draft.ai", state: "uploading", bytes: 31_457_280, total: 52_428_800),
+            transfer("7f1c0c1e-0000-4a11-9000-000000000012", "notes/meeting-11-28.md", state: "queued", bytes: 0, total: 18_240),
+            transfer("7f1c0c1e-0000-4a11-9000-000000000013", "data/session03.h5", state: "retry", bytes: 0, total: 734_003_200)
+        ]
+        let several = AppModel(previewProfiles: [profile, nas, archive],
+                               snapshots: [profile.id: transferring, nas.id: full, archive.id: MountSnapshot(phase: .disconnected, engineVersion: 2)])
+        several.previewForget(archive.id)
+        several.previewSet(advice: [:])
+        try render(MainView(model: several), size: window, to: output.appendingPathComponent("main-several.png"))
+        try render(MenuBarPanel(model: several), size: CGSize(width: 360, height: 300), to: output.appendingPathComponent("menubar.png"))
+        try render(MenuBarPanel(model: AppModel(previewProfiles: [], snapshots: [:])), size: CGSize(width: 360, height: 170),
+                   to: output.appendingPathComponent("menubar-empty.png"))
+
         let item = conflict("92a85ddc-4da0-4a11-9000-000000000002", "notes/methods.md", serverSize: 18_240, mineSize: 18_911,
                             serverTime: 1_795_390_000, mineTime: 1_795_410_000)
         var conflicted = ready; conflicted.conflicts = 1; conflicted.transferItems = [item]
@@ -119,6 +142,10 @@ enum UIPreviewRenderer {
         try render(RecoveryPanel(model: model, profile: profile), size: CGSize(width: 720, height: 600),
                    to: output.appendingPathComponent("recovery-merge-offered.png"))
         model.settings.setAIAdvice(enabled)
+    }
+
+    private static func transfer(_ id: String, _ path: String, state: String, bytes: Int64, total: Int64) -> OfflineTransfer {
+        OfflineTransfer(id: id, path: path, kind: "upload", state: state, bytes: bytes, total: total, tries: 1)
     }
 
     private struct Scene {

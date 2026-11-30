@@ -66,22 +66,22 @@ struct ProfileEditor: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Image(systemName: "externaldrive.badge.icloud")
-                    .font(.system(size: 28)).foregroundStyle(Theme.accent)
-                VStack(alignment: .leading, spacing: 4) {
+                IconTile(symbol: Theme.icon(profile.kind), size: 40)
+                VStack(alignment: .leading, spacing: 3) {
                     Text(draft.original == nil ? "新建连接" : "编辑连接").font(.title2.bold())
-                    Text(profile.usesOpenSSH ? "账号和密钥沿用这台 Mac 已有的 SSH 设置" : "密码保存在 macOS 钥匙串里，只有这台 Mac 能读取")
+                    Label(profile.usesOpenSSH ? "账号和密钥沿用这台 Mac 已有的 SSH 设置" : "密码保存在 macOS 钥匙串里，只有这台 Mac 能读取",
+                          systemImage: "lock.fill")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-            }.padding(24)
+            }.padding(.horizontal, 24).padding(.vertical, 18)
             Divider()
             Form {
                 Section("连接到哪里") {
                     TextField("名称", text: $profile.name, prompt: Text("自己起一个，例如：实验室文件"))
                     Picker("服务器类型", selection: $profile.kind) {
                         ForEach(RemoteProtocol.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }.disabled(draft.identityLocked || disabled)
+                    }.pickerStyle(.segmented).disabled(draft.identityLocked || disabled)
                     if profile.kind == .sftp {
                         Picker("登录方式", selection: usesOpenSSH) {
                             Text("这台 Mac 已有的 SSH 设置").tag(true)
@@ -206,9 +206,9 @@ struct ProfileEditor: View {
             .disabled(saving || testing || model.quitting)
             Divider()
             if let testResult {
-                Label(testResult, systemImage: testSucceeded ? "checkmark.circle" : "exclamationmark.triangle")
-                    .font(.callout).foregroundStyle(testSucceeded ? Theme.accent : Color.orange)
-                    .wrappingDescription().padding(.horizontal, 20).padding(.top, 12)
+                Notice(testResult, symbol: testSucceeded ? "checkmark.circle.fill" : "exclamationmark.triangle.fill",
+                       color: testSucceeded ? Theme.accent : Color.orange)
+                    .padding(.horizontal, 20).padding(.top, 12)
             }
             HStack {
                 if saving { ProgressView().controlSize(.small); Text("正在保存…").foregroundStyle(.secondary) }
@@ -323,13 +323,17 @@ private struct HostTrustConfirmation: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Label("这是你要连的服务器吗？", systemImage: "checkmark.shield").font(.title2.bold()).foregroundStyle(Theme.accent)
-            Text(verification.endpoint).font(.headline).textSelection(.enabled)
+            HStack(spacing: 12) {
+                SymbolDisc(symbol: "checkmark.shield", size: 44)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("这是你要连的服务器吗？").font(.title2.bold())
+                    Text(verification.endpoint).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+            }
             Text("下面是这台服务器的“指纹”，相当于它的身份证号。请和服务器管理员给你的指纹对一下：完全一样，再点“信任这台服务器”。对不上或拿不准时请点“取消”。")
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Text(verification.fingerprints).font(.system(.body, design: .monospaced))
-                .textSelection(.enabled).padding(16).frame(maxWidth: .infinity, alignment: .leading)
-                .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+                .textSelection(.enabled).inset(padding: 16)
             HStack {
                 Button("取消", action: cancel).keyboardShortcut(.cancelAction)
                 Spacer()

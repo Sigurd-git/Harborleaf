@@ -16,7 +16,8 @@ struct RecoveryPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .center, spacing: 12) {
+                SymbolDisc(symbol: titleSymbol, size: 40, color: titleColor)
                 Text(title).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -33,8 +34,7 @@ struct RecoveryPanel: View {
                         }
                         if snapshot.conflicts > 0 { conflicts(snapshot) }
                         if !snapshot.identityBlocked, snapshot.conflicts == 0, model.recoveryResults[profile.id] == nil {
-                            Label("这个连接现在没有需要你处理的事情。", systemImage: "checkmark.circle")
-                                .foregroundStyle(.secondary)
+                            Notice("这个连接现在没有需要你处理的事情。", symbol: "checkmark.circle.fill", color: Theme.accent)
                         }
                     } else {
                         Text("正在读取连接状态…").foregroundStyle(.secondary)
@@ -48,8 +48,9 @@ struct RecoveryPanel: View {
                 }
                 Spacer()
                 Button { model.showTroubleshooting() } label: { Label("查看帮助", systemImage: "questionmark.circle") }
+                    .buttonStyle(.link)
             }
-        }.padding(24).frame(width: 720, height: 600)
+        }.padding(24).frame(width: 720, height: 600).tint(Theme.accent)
         .confirmationDialog("核对并恢复“\(profile.name)”的同步？", isPresented: $confirmingDirectory, titleVisibility: .visible) {
             Button("开始核对") { Task { await model.perform(.rebindSharedDirectory, id: profile.id) } }
             Button("取消", role: .cancel) {}
@@ -78,14 +79,25 @@ struct RecoveryPanel: View {
         return "“\(profile.name)”一切正常"
     }
 
+    private var titleSymbol: String {
+        guard let snapshot else { return "hourglass" }
+        if snapshot.identityBlocked { return "pause.fill" }
+        return snapshot.conflicts > 0 ? "arrow.triangle.branch" : "checkmark"
+    }
+
+    private var titleColor: Color {
+        guard let snapshot else { return .secondary }
+        return snapshot.identityBlocked || snapshot.conflicts > 0 ? .orange : Theme.accent
+    }
+
     private var pausedExplanation: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(profile.usesOpenSSH
                  ? "CloudMount 发现这次连到的服务器地址和上次不一样，比如换了一个计算节点。为了不把文件存到错误的地方，它先暂停了同步。"
                  : "CloudMount 发现这个连接的服务器设置和上次不一样。为了不把文件存到错误的地方，它先暂停了同步。")
-            Label("你的文件是安全的：已经下载的文件照常可以打开，只是新的修改暂时不会上传。", systemImage: "checkmark.shield")
-                .foregroundStyle(Theme.accent)
-        }.font(.callout).fixedSize(horizontal: false, vertical: true)
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
+            Notice("你的文件是安全的：已经下载的文件照常可以打开，只是新的修改暂时不会上传。", symbol: "checkmark.shield.fill", color: Theme.accent)
+        }
     }
 
     private func checklist(_ snapshot: MountSnapshot) -> some View {
@@ -97,7 +109,7 @@ struct RecoveryPanel: View {
             fact(waiting == 0, waiting == 0 ? "没有还没上传的修改" : "有 \(waiting) 项修改还没上传，恢复同步后会继续")
             if snapshot.conflicts > 0 { fact(false, "有 \(snapshot.conflicts) 个文件两边都改过，等你在下面选择") }
             if notReady > 0 { fact(false, "有 \(notReady) 项“离线可用”的内容还没下载完，恢复同步后会继续") }
-        }.font(.callout)
+        }.font(.callout).inset(padding: 14)
     }
 
     private func fact(_ good: Bool, _ text: String) -> some View {
@@ -142,10 +154,10 @@ struct RecoveryPanel: View {
 
     private func recovered(_ outcome: RecoveryOutcome) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label(Self.headline(outcome), systemImage: "checkmark.circle.fill").font(.headline).foregroundStyle(.green)
+            Label(Self.headline(outcome), systemImage: "checkmark.circle.fill").font(.headline).foregroundStyle(Theme.accent)
             Text(Self.summary(outcome.report)).font(.callout).fixedSize(horizontal: false, vertical: true)
         }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+            .background(Theme.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     /// Says when it happened: the result stays on screen for a while afterwards.
@@ -175,12 +187,10 @@ struct RecoveryPanel: View {
                     Spacer()
                     Button("全部按建议处理…") { batch = ready; confirmingAll = true }.buttonStyle(.borderedProminent)
                         .disabled(busy || snapshot.phase != .mounted)
-                }.padding(12).background(Theme.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+                }.padding(12).background(Theme.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
             ForEach(items) { item in
-                ConflictDetails(model: model, profile: profile, snapshot: snapshot, item: item)
-                    .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
+                ConflictDetails(model: model, profile: profile, snapshot: snapshot, item: item).card(padding: 14)
             }
             if items.count < snapshot.conflicts {
                 Text("这里先显示 \(items.count) 个，共 \(snapshot.conflicts) 个。处理完这些后，其余的会接着出现。")
@@ -204,14 +214,11 @@ private struct ChoiceCard: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
-            Image(systemName: symbol).font(.title2).foregroundStyle(Theme.accent).frame(width: 30)
+            SymbolDisc(symbol: symbol, size: 34)
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     Text(title).font(.callout.weight(.semibold))
-                    if recommended {
-                        Text("最常见").font(.caption2.weight(.semibold)).padding(.horizontal, 7).padding(.vertical, 2)
-                            .background(Theme.accent.opacity(0.15), in: Capsule()).foregroundStyle(Theme.accent)
-                    }
+                    if recommended { Chip(text: "最常见", color: Theme.accent) }
                 }
                 Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if let blocked {
@@ -226,8 +233,9 @@ private struct ChoiceCard: View {
             }
             Spacer(minLength: 0)
         }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(recommended ? Theme.accent.opacity(0.5) : Color.secondary.opacity(0.2)))
+            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
+                .strokeBorder(recommended ? Theme.accent.opacity(0.55) : Theme.hairline, lineWidth: recommended ? 1.5 : 1))
     }
 }
 
@@ -261,7 +269,7 @@ struct ConflictDetails: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 10) {
-                Image(systemName: item.isDirectory ? "folder" : "doc").font(.title3).foregroundStyle(Theme.accent).frame(width: 22)
+                SymbolDisc(symbol: item.isDirectory ? "folder" : "doc", size: 32)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(fileName).font(.callout.weight(.semibold)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     Text(folder.isEmpty ? "在这个连接的最外层" : "在“\(folder)”文件夹里").font(.caption).foregroundStyle(.secondary)
@@ -272,12 +280,16 @@ struct ConflictDetails: View {
                     }
                 }
             }
-            version("server.rack", "服务器上的版本", item.conflictOriginal,
-                    note: "就在原来的位置", newer: newer(item.conflictOriginal, than: item.conflictCopy))
-            if let copy = item.conflictCopy {
-                version("laptopcomputer", "这台 Mac 上的版本", copy,
-                        note: "已另存为旁边的副本：" + (copy.path as NSString).lastPathComponent, newer: newer(copy, than: item.conflictOriginal))
+            // The two versions side by side, so they can be compared at a glance.
+            HStack(alignment: .top, spacing: 8) {
+                version("server.rack", "服务器上的版本", item.conflictOriginal,
+                        note: "就在原来的位置", newer: newer(item.conflictOriginal, than: item.conflictCopy))
+                if let copy = item.conflictCopy {
+                    version("laptopcomputer", "这台 Mac 上的版本", copy,
+                            note: "已另存为旁边的副本：" + (copy.path as NSString).lastPathComponent, newer: newer(copy, than: item.conflictOriginal))
+                }
             }
+            .fixedSize(horizontal: false, vertical: true)
             adviceView
             HStack(spacing: 8) {
                 Button(isDelete ? "保留服务器上的文件" : "用服务器上的版本") { resolve("keepRemote") }
@@ -339,15 +351,12 @@ struct ConflictDetails: View {
 
     private func version(_ symbol: String, _ label: String, _ version: OfflineTransfer.Version?,
                          note: String, newer: Bool) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: symbol).foregroundStyle(.secondary).frame(width: 22)
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: symbol).foregroundStyle(.secondary).frame(width: 20)
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(label).font(.callout.weight(.medium))
-                    if newer {
-                        Text("改得更晚").font(.caption2).padding(.horizontal, 6).padding(.vertical, 1)
-                            .background(.quaternary, in: Capsule())
-                    }
+                    if newer { Chip(text: "改得更晚", color: Theme.accent) }
                 }
                 if let version, !version.isDirectory {
                     Text([DisplayFormat.bytes(version.size),
@@ -358,7 +367,10 @@ struct ConflictDetails: View {
                 Text(note).font(.caption).foregroundStyle(.secondary)
                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
+            Spacer(minLength: 0)
         }
+        .padding(10).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     @ViewBuilder private var adviceView: some View {
@@ -408,8 +420,7 @@ struct ConflictDetails: View {
                 Label((fromAI.map { "\($0.title) 的建议：" } ?? "建议：") + choiceTitle(advice.recommendation),
                       systemImage: fromAI == nil ? "equal.circle" : "sparkles")
                     .font(.callout.weight(.semibold)).foregroundStyle(Theme.accent)
-                Text(confidenceTitle(advice.confidence)).font(.caption2).padding(.horizontal, 6).padding(.vertical, 1)
-                    .background(.quaternary, in: Capsule())
+                Chip(text: confidenceTitle(advice.confidence))
             }
             Text(advice.summary).font(.callout).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             ForEach(Array(advice.reasons.enumerated()), id: \.offset) { _, reason in
@@ -429,8 +440,8 @@ struct ConflictDetails: View {
             Text(fromAI == nil ? "由 CloudMount 在这台 Mac 上比较得出，没有发送任何内容。"
                  : "AI 的判断可能出错。你点“同意”之后才会处理；不同意就用下面的按钮自己选。")
                 .font(.caption2).foregroundStyle(.tertiary).fixedSize(horizontal: false, vertical: true)
-        }.padding(10).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
+        }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private func choiceTitle(_ choice: ConflictAdvice.Choice) -> String {
@@ -474,7 +485,8 @@ struct MergePreview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
+            HStack(spacing: 12) {
+                SymbolDisc(symbol: "arrow.triangle.merge", size: 40)
                 Text("合并“\(fileName)”的两个版本").font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button("取消") { model.discardMerge(item.id); close() }.keyboardShortcut(.cancelAction)
@@ -482,7 +494,7 @@ struct MergePreview: View {
             switch model.merges[item.id] {
             case .ready(let merge): ready(merge)
             case .failed(let message):
-                Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                Notice(message, symbol: "exclamationmark.triangle.fill", color: .orange)
                 Button("再试一次") { model.discardMerge(item.id); model.requestMerge(item, connectionID: profile.id) }
                 Spacer()
             case .loading, .none:
@@ -515,7 +527,7 @@ struct MergePreview: View {
             }.foregroundStyle(.secondary)
         }
         if merge.missingFromServerCount + merge.missingFromMineCount == 0 {
-            Label("两个版本里的每一行，都能在合并结果里找到。", systemImage: "checkmark.circle").font(.callout).foregroundStyle(Theme.accent)
+            Notice("两个版本里的每一行，都能在合并结果里找到。", symbol: "checkmark.circle.fill", color: Theme.accent)
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 Label("合并结果里少了一些原有的行：服务器上的版本 \(merge.missingFromServerCount) 行，这台 Mac 上的版本 \(merge.missingFromMineCount) 行。请看一下是不是你想要的。",
@@ -528,14 +540,14 @@ struct MergePreview: View {
                         }.frame(maxWidth: .infinity, alignment: .leading)
                     }.frame(maxHeight: 110)
                 }.font(.callout)
-            }.padding(10).background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+            }.padding(12).background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         Text("合并结果（保存前不会改动任何文件）").font(.caption).foregroundStyle(.secondary)
         ScrollView {
             Text(merge.text).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .topLeading).padding(12)
-        }.background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.quaternary))
+        }.background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.hairline))
         HStack {
             Text("AI 的合并可能出错，请先读一遍。").font(.caption).foregroundStyle(.tertiary)
             Spacer()

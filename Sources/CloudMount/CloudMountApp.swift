@@ -43,7 +43,7 @@ struct CloudMountApp: App {
                     model.start()
                 }
         }
-        .defaultSize(width: 1160, height: 790)
+        .defaultSize(width: 1040, height: 720)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("新建连接…") { model.newProfile() }.keyboardShortcut("n")
@@ -76,121 +76,166 @@ struct CloudMountApp: App {
     }
 }
 
-private struct MenuBarPanel: View {
+/// The panel under the menu bar icon: every connection with its state and the
+/// two or three things most often done with it, without opening the window.
+struct MenuBarPanel: View {
     @ObservedObject var model: AppModel
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Image(systemName: "externaldrive.badge.icloud").font(.title2).foregroundStyle(Theme.accent)
-                VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                IconTile(symbol: "externaldrive.badge.icloud", size: 30)
+                VStack(alignment: .leading, spacing: 1) {
                     Text("CloudMount").font(.headline)
                     Text("\(model.mountedCount) 个已连接 · \(model.pendingCount) 个文件等待或正在上传")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
             }
-            if let notice = model.notice {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(notice.title).font(.callout.weight(.semibold))
-                    Text(notice.message).font(.caption).lineLimit(6).textSelection(.enabled)
-                    HStack {
-                        Button("查看详情") {
-                            openWindow(id: "main")
-                            NSApp.activate(ignoringOtherApps: true)
-                        }
-                        Spacer()
-                        Button("知道了") { model.notice = nil }
-                    }.controlSize(.small)
-                }.foregroundStyle(.orange).padding(12)
-                    .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+            .padding(.horizontal, 14).padding(.vertical, 12)
+            Divider()
+            VStack(alignment: .leading, spacing: 10) {
+                notices
+                connections
             }
-            if let notice = model.finderNotice {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(notice.title).font(.callout.weight(.semibold))
-                    Text(notice.message).font(.caption).lineLimit(6)
-                    HStack {
-                        if let id = notice.connectionID {
-                            Button("查看连接") {
-                                model.selection = id
-                                openWindow(id: "main")
-                                NSApp.activate(ignoringOtherApps: true)
-                            }
-                            if let path = notice.filePath {
-                                Button("在 Finder 中显示") { model.revealFiles([path], connectionID: id) }
-                            }
-                        }
-                        Spacer()
-                        Button("知道了") { model.finderNotice = nil }
-                    }.controlSize(.small)
-                }.padding(12).background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-            }
-            if let fatal = model.fatalError {
-                Text(fatal).font(.callout).foregroundStyle(.orange)
-            } else if model.booting || model.quitting {
-                HStack { ProgressView().controlSize(.small); Text(model.activity).font(.caption) }
-            } else if model.profiles.isEmpty {
-                Text("还没有连接。点“管理连接”添加一个，服务器上的文件就会出现在 Finder 里。")
-                    .font(.callout).foregroundStyle(.secondary)
-            } else {
-                ScrollView {
-                    VStack(spacing: 12) {
-                        ForEach(model.profiles) { profile in
-                            connection(profile)
-                            if profile.id != model.profiles.last?.id { Divider() }
-                        }
-                    }
-                }.frame(maxHeight: 340)
-            }
+            .padding(10)
             Divider()
             HStack {
-                Button("管理连接") {
-                    openWindow(id: "main")
-                    NSApp.activate(ignoringOtherApps: true)
-                }
+                Button { showWindow() } label: { Label("管理连接", systemImage: "macwindow") }
                 Spacer()
                 Button(model.quitting ? "正在退出…" : "退出") { NSApp.terminate(nil) }.disabled(model.quitting)
             }
-        }.padding(18).frame(width: 370).tint(Theme.accent)
+            .buttonStyle(.borderless).labelStyle(.titleAndIcon)
+            .padding(.horizontal, 14).padding(.vertical, 10)
+        }
+        .frame(width: 360).tint(Theme.accent)
     }
 
-    private func connection(_ profile: ConnectionProfile) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Circle().fill(Theme.color(model.snapshots[profile.id])).frame(width: 7, height: 7)
-                Text(profile.name).font(.callout.weight(.medium)).lineLimit(1)
-                Spacer()
-                if model.busyIDs.contains(profile.id) { ProgressView().controlSize(.mini) }
-                else { Text(model.snapshots[profile.id]?.statusTitle ?? "等待读取状态").font(.caption).foregroundStyle(.secondary) }
+    private func showWindow() {
+        openWindow(id: "main")
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    @ViewBuilder private var notices: some View {
+        if let notice = model.notice {
+            VStack(alignment: .leading, spacing: 6) {
+                Label(notice.title, systemImage: "exclamationmark.triangle.fill").font(.callout.weight(.semibold)).foregroundStyle(.orange)
+                Text(notice.message).font(.caption).lineLimit(6).textSelection(.enabled)
+                HStack {
+                    Button("查看详情") { showWindow() }
+                    Spacer()
+                    Button("知道了") { model.notice = nil }
+                }.controlSize(.small)
             }
-            if let snapshot = model.snapshots[profile.id] {
-                Text("等待上传 \(snapshot.queued) · 正在上传 \(snapshot.uploading) · 需要你处理 \(snapshot.conflicts + snapshot.actionableTransfers)")
-                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                if snapshot.identityBlocked || snapshot.conflicts > 0 {
-                    Button(snapshot.identityBlocked ? "查看怎么恢复" : "去选择留哪个版本") {
-                        model.selection = profile.id
-                        model.recoveryID = profile.id
-                        openWindow(id: "main")
-                        NSApp.activate(ignoringOtherApps: true)
-                    }.controlSize(.small)
-                }
-            }
-            HStack(spacing: 10) {
-                if model.canConnect(profile.id) {
-                    Button(model.isReconnection(profile.id) ? "重新连接" : "连接") {
-                        Task { await model.perform(.connect, id: profile.id) }
+            .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        if let notice = model.finderNotice {
+            VStack(alignment: .leading, spacing: 6) {
+                Label(notice.title, systemImage: "exclamationmark.triangle.fill").font(.callout.weight(.semibold)).foregroundStyle(.orange)
+                Text(notice.message).font(.caption).lineLimit(6)
+                HStack {
+                    if let id = notice.connectionID {
+                        Button("查看连接") {
+                            model.selection = id
+                            showWindow()
+                        }
+                        if let path = notice.filePath {
+                            Button("在 Finder 中显示") { model.revealFiles([path], connectionID: id) }
+                        }
                     }
+                    Spacer()
+                    Button("知道了") { model.finderNotice = nil }
+                }.controlSize(.small)
+            }
+            .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+    }
+
+    @ViewBuilder private var connections: some View {
+        if let fatal = model.fatalError {
+            Label(fatal, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange).padding(6)
+        } else if model.booting || model.quitting {
+            HStack(spacing: 8) { ProgressView().controlSize(.small); Text(model.activity).font(.callout) }.padding(6)
+        } else if model.profiles.isEmpty {
+            Text("还没有连接。点“管理连接”添加一个，服务器上的文件就会出现在 Finder 里。")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(6)
+        } else if model.profiles.count > 5 {
+            ScrollView { rows }.frame(height: 340)
+        } else {
+            rows
+        }
+    }
+
+    private var rows: some View {
+        VStack(spacing: 2) {
+            ForEach(model.profiles) { profile in MenuBarRow(model: model, profile: profile, showWindow: showWindow) }
+        }
+    }
+}
+
+private struct MenuBarRow: View {
+    @ObservedObject var model: AppModel
+    let profile: ConnectionProfile
+    let showWindow: () -> Void
+    @State private var hovering = false
+
+    private var snapshot: MountSnapshot? { model.snapshots[profile.id] }
+
+    /// The state, then only the counts that are not zero.
+    private var status: String {
+        if let label = model.busyLabels[profile.id] { return label }
+        guard let snapshot else { return "等待读取状态" }
+        var parts = [snapshot.statusTitle]
+        if snapshot.queued > 0 { parts.append("等待上传 \(snapshot.queued)") }
+        if snapshot.uploading > 0 { parts.append("正在上传 \(snapshot.uploading)") }
+        let attention = snapshot.conflicts + snapshot.actionableTransfers
+        if attention > 0 { parts.append("需要你处理 \(attention)") }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                IconTile(symbol: Theme.icon(profile.kind), size: 28, color: Theme.color(snapshot))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(profile.name).font(.callout.weight(.medium)).lineLimit(1)
+                    Text(status).font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Button("打开文件夹") { model.openFinder(profile.id) }
-                    .disabled(model.snapshots[profile.id]?.phase != .mounted || model.isBusy(profile.id))
-                Button("断开") { Task { await model.perform(.disconnect, id: profile.id) } }
-                    .disabled(!model.hasConnection(profile.id) || model.isBusy(profile.id))
-                Spacer()
-            }.controlSize(.small)
-            if let label = model.busyLabels[profile.id] {
-                Text(label).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                Spacer(minLength: 4)
+                if model.busyIDs.contains(profile.id) { ProgressView().controlSize(.small) } else { buttons }
+            }
+            if let snapshot, snapshot.identityBlocked || snapshot.conflicts > 0 {
+                Button(snapshot.identityBlocked ? "查看怎么恢复" : "去选择留哪个版本") {
+                    model.selection = profile.id
+                    model.recoveryID = profile.id
+                    showWindow()
+                }
+                .controlSize(.small).padding(.leading, 38)
             }
         }
+        .padding(.horizontal, 8).padding(.vertical, 7)
+        .background(hovering ? Color.primary.opacity(0.06) : Color.clear, in: RoundedRectangle(cornerRadius: Theme.rowRadius, style: .continuous))
+        .onHover { hovering = $0 }
+    }
+
+    @ViewBuilder private var buttons: some View {
+        HStack(spacing: 6) {
+            if model.canConnect(profile.id) {
+                Button(model.isReconnection(profile.id) ? "重新连接" : "连接") {
+                    Task { await model.perform(.connect, id: profile.id) }
+                }.buttonStyle(.borderedProminent)
+            }
+            if snapshot?.phase == .mounted {
+                Button("打开文件夹") { model.openFinder(profile.id) }.disabled(model.isBusy(profile.id))
+            }
+            if model.hasConnection(profile.id) {
+                Button("断开") { Task { await model.perform(.disconnect, id: profile.id) } }.disabled(model.isBusy(profile.id))
+            }
+        }
+        .controlSize(.small)
     }
 }

@@ -13,10 +13,10 @@ struct WelcomeGuide: View {
     }
 
     static let pages: [(symbol: String, title: String, text: String, hint: String)] = [
-        ("plus.circle", "添加一个连接",
+        ("plus", "添加一个连接",
          "告诉 CloudMount 你的服务器在哪里、用哪个账号登录。只需要填一次。",
          "不知道该填什么？把这个窗口给发你账号的人看，请对方帮你填。"),
-        ("link.circle", "点“连接”",
+        ("link", "点“连接”",
          "连上以后，服务器上的文件会出现在 Finder 里，看起来就是一个普通的文件夹。",
          "屏幕顶部菜单栏里的小图标也能连接和断开，不用每次打开这个窗口。"),
         ("folder", "像平常一样使用",
@@ -26,29 +26,42 @@ struct WelcomeGuide: View {
 
     var body: some View {
         let current = Self.pages[page], last = page == Self.pages.count - 1
-        VStack(spacing: 22) {
-            HStack(spacing: 8) {
-                ForEach(Self.pages.indices, id: \.self) { index in
-                    Capsule().fill(index == page ? Theme.accent : Color.secondary.opacity(0.25)).frame(width: index == page ? 28 : 8, height: 8)
-                }
+        VStack(spacing: 0) {
+            VStack(spacing: 14) {
+                IconTile(symbol: current.symbol, size: 84)
+                    .shadow(color: Theme.accent.opacity(0.35), radius: 14, y: 6)
+                    .padding(.bottom, 8)
+                Text("第 \(page + 1) 步，共 \(Self.pages.count) 步").font(.caption.weight(.medium)).foregroundStyle(Theme.accent)
+                Text(current.title).font(.system(size: 26, weight: .bold))
+                Text(current.text).font(.title3).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                Text(current.hint).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Image(systemName: current.symbol).font(.system(size: 54, weight: .light)).foregroundStyle(Theme.accent).frame(height: 70)
-            Text("第 \(page + 1) 步，共 \(Self.pages.count) 步").font(.caption).foregroundStyle(.secondary)
-            Text(current.title).font(.system(size: 26, weight: .semibold))
-            Text(current.text).font(.title3).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-            Text(current.hint).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 40).padding(.top, 40)
+            .id(page)
+            .transition(.opacity)
             Spacer(minLength: 0)
-            HStack {
-                Button("以后再看", action: close).keyboardShortcut(.cancelAction)
-                Spacer()
-                if page > 0 { Button("上一步") { page -= 1 } }
-                if last {
-                    Button("添加第一个连接", action: start).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-                } else {
-                    Button("下一步") { page += 1 }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+            ZStack {
+                HStack(spacing: 8) {
+                    ForEach(Self.pages.indices, id: \.self) { index in
+                        Capsule().fill(index == page ? Theme.accent : Color.secondary.opacity(0.25)).frame(width: index == page ? 22 : 8, height: 8)
+                    }
                 }
-            }.controlSize(.large)
-        }.padding(32).frame(width: 520, height: 430).tint(Theme.accent)
+                HStack {
+                    Button("以后再看", action: close).keyboardShortcut(.cancelAction)
+                    Spacer()
+                    if page > 0 { Button("上一步") { withAnimation(.easeInOut(duration: 0.2)) { page -= 1 } } }
+                    if last {
+                        Button("添加第一个连接", action: start).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    } else {
+                        Button("下一步") { withAnimation(.easeInOut(duration: 0.2)) { page += 1 } }
+                            .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    }
+                }
+                .controlSize(.large)
+            }
+            .padding(24)
+        }
+        .frame(width: 520, height: 430).tint(Theme.accent)
     }
 }
