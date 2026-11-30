@@ -27,8 +27,17 @@ enum FinderBadge: String, Codable, CaseIterable {
 /// The entire host-to-extension contract. Values in UserDefaults must be Data,
 /// not a JSON string or a property-list dictionary. No mount or credential access.
 struct FinderSnapshot: Codable, Equatable {
+    /// A host that has not refreshed the snapshot for this long is treated as
+    /// not running: old badges must not keep claiming files are up to date.
+    static let staleAfter: TimeInterval = 60
+
     var roots: [String]
     var badges: [String: String]
+    /// Seconds since 1970 of the host's last publish. Absent from older hosts,
+    /// which are then never considered stale.
+    var publishedAt: Double? = nil
+    /// One short, already localized status line per mounted root.
+    var summaries: [String: String]? = nil
 
     static let empty = FinderSnapshot(roots: [], badges: [:])
 
@@ -41,7 +50,30 @@ struct FinderSnapshot: Codable, Equatable {
                   let badge = badges[path], FinderBadge(rawValue: badge) != nil else { continue }
             normalizedBadges[normalizedPath] = badge
         }
-        return FinderSnapshot(roots: normalizedRoots, badges: normalizedBadges)
+        var normalizedSummaries: [String: String] = [:]
+        for (path, text) in summaries ?? [:] {
+            guard let root = Self.normalizedPath(path), normalizedRoots.contains(root),
+                  !text.isEmpty, text.count <= 120, !text.contains(where: \.isNewline) else { continue }
+            normalizedSummaries[root] = text
+        }
+        return FinderSnapshot(roots: normalizedRoots, badges: normalizedBadges, publishedAt: publishedAt,
+                              summaries: normalizedSummaries.isEmpty ? nil : normalizedSummaries)
+    }
+
+    /// A clock set backwards must not make a live host look stale forever, so
+    /// only a publish time in the past counts.
+    func isStale(now: Date = Date()) -> Bool {
+        guard let publishedAt else { return false }
+        return now.timeIntervalSince1970 - publishedAt > Self.staleAfter
+    }
+
+    /// The line shown at the top of the Finder menu for the current selection.
+    func statusLine(for paths: [String], stale: Bool) -> String? {
+        if stale { return "CloudMount 没有在运行，状态可能不是最新的" }
+        guard paths.count == 1, let path = paths.first else { return nil }
+        if roots.contains(path), let summary = summaries?[path] { return summary }
+        guard let badge = badges[path].flatMap(FinderBadge.init(rawValue:)) else { return nil }
+        return "当前状态：" + badge.label
     }
 
     func contains(_ path: String) -> Bool {

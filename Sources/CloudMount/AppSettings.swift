@@ -110,6 +110,8 @@ struct SettingsView: View {
             if settings.loginNeedsApproval { Text("登录启动仍需系统批准。").font(.caption).foregroundStyle(.orange) }
             if settings.loginNeedsApproval { Button("打开登录项设置") { SMAppService.openSystemSettingsLoginItems() } }
             if !settings.message.isEmpty { Text(settings.message).foregroundStyle(.orange).textSelection(.enabled) }
+            Divider().padding(.vertical, 8)
+            FinderExtensionStatus()
         }.padding(24) }.frame(width: 590, height: 540)
             .task { await settings.refresh() }
     }

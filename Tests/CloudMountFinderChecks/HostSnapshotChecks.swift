@@ -12,8 +12,17 @@ enum HostSnapshotChecks {
         ], engineVersion: 2)]
         let state = FinderState.make(snapshots)
         try require(state.roots == [root], "host roots normalize before joining")
-        try require(state.badges == [root: "ready", root + "/nested/file%name.txt": "online",
-                                    root + "/nested/pending.txt": "pending"], "host filters escaped/invalid badge paths")
+        try require(state.badges == [root: "pending", root + "/nested/file%name.txt": "online",
+                                    root + "/nested/pending.txt": "pending"], "host filters escaped/invalid badge paths; a waiting upload marks its enclosing root")
+        let rolled = FinderState.rolledUp([root: "ready", root + "/a": "online", root + "/a/b": "ready",
+                                           root + "/a/b/c.txt": "error", root + "/a/d.txt": "pending",
+                                           root + "/e": "conflict", root + "/e/f.txt": "pending",
+                                           root + "/g": "ready", root + "/g/h.txt": "ready"], root: root)
+        try require(rolled[root] == "conflict" && rolled[root + "/a"] == "error" && rolled[root + "/a/b"] == "error" &&
+                    rolled[root + "/e"] == "conflict" && rolled[root + "/g"] == "ready" && rolled[root + "-outside"] == nil,
+                    "folders show the most serious unsynced state inside them; fully synced folders keep theirs")
+        try require(state.summaries?[root]?.isEmpty == false && state.publishedAt == nil,
+                    "each root carries a status line; pure state has no timestamp")
         let filtered = FinderState.make([
             UUID(): MountSnapshot(phase: .disconnected, mountPath: root, engineVersion: 2),
             UUID(): MountSnapshot(phase: .mounted, mountPath: root, engineVersion: 1),
@@ -34,11 +43,26 @@ enum HostSnapshotChecks {
         let directory = container.appendingPathComponent("Commands")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let bridge = FinderBridge(defaults: defaults, container: container)
-        bridge.publish(snapshots)
-        try require(defaults.data(forKey: "finderSnapshot") == first, "publisher writes actual JSON Data")
+        func published() throws -> (FinderState, Data) {
+            let data = defaults.data(forKey: "finderSnapshot") ?? Data()
+            var value = try JSONDecoder().decode(FinderState.self, from: data)
+            let time = value.publishedAt
+            value.publishedAt = nil
+            try require(time != nil, "published snapshot is timestamped")
+            return (value, try encoder.encode(value))
+        }
+        let start = Date()
+        bridge.publish(snapshots, now: start)
+        try require(try published().1 == first, "publisher writes actual JSON Data")
+        let written = defaults.data(forKey: "finderSnapshot")
+        bridge.publish(snapshots, now: start.addingTimeInterval(FinderBridge.heartbeat - 1))
+        try require(defaults.data(forKey: "finderSnapshot") == written, "unchanged state is not rewritten before the heartbeat is due")
+        bridge.publish(snapshots, now: start.addingTimeInterval(FinderBridge.heartbeat))
+        try require(defaults.data(forKey: "finderSnapshot") != written && (try published().1) == first,
+                    "heartbeat refreshes the timestamp of unchanged state")
         defaults.removeObject(forKey: "finderSnapshot")
-        bridge.publish(snapshots)
-        try require(defaults.data(forKey: "finderSnapshot") == first, "publisher repairs a removed shared snapshot even without state changes")
+        bridge.publish(snapshots, now: start.addingTimeInterval(FinderBridge.heartbeat + 1))
+        try require(try published().1 == first, "publisher repairs a removed shared snapshot even without state changes")
         bridge.publish([:])
         let revoked = try JSONDecoder().decode(FinderState.self, from: defaults.data(forKey: "finderSnapshot")!)
         try require(revoked.roots.isEmpty && revoked.badges.isEmpty, "unmount publishes empty authority and badge set")

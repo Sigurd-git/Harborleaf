@@ -5,6 +5,9 @@ import Foundation
 struct FinderState: Codable {
     var roots: [String]
     var badges: [String: String]
+    /// Set only when publishing, so that equal mount states compare equal.
+    var publishedAt: Double? = nil
+    var summaries: [String: String]? = nil
 
     // Match FinderSnapshot's lexical contract without touching the mount.
     static func normalizedPath(_ path: String) -> String? {
@@ -21,21 +24,61 @@ struct FinderState: Codable {
 
     static func make(_ snapshots: [UUID: MountSnapshot]) -> FinderState {
         var state = FinderState(roots: [], badges: [:])
+        var summaries: [String: String] = [:]
         let validBadges = Set(["ready", "downloading", "online", "pending", "conflict", "error"])
         for id in snapshots.keys.sorted(by: { $0.uuidString < $1.uuidString }) {
             guard let snapshot = snapshots[id], snapshot.engineVersion >= 2, snapshot.phase == .mounted,
                   let root = normalizedPath(snapshot.mountPath), root != "/" else { continue }
             state.roots.append(root)
+            summaries[root] = summary(snapshot)
+            var badges: [String: String] = [:]
             for relative in snapshot.badges.keys.sorted() {
                 guard !relative.hasPrefix("/"), !relative.split(separator: "/").contains(".."),
                       let badge = snapshot.badges[relative], validBadges.contains(badge),
                       let path = normalizedPath(root + "/" + relative),
                       path == root || path.hasPrefix(root + "/") else { continue }
-                state.badges[path] = badge
+                badges[path] = badge
             }
+            state.badges.merge(rolledUp(badges, root: root)) { _, new in new }
         }
         state.roots = Array(Set(state.roots)).sorted()
+        state.summaries = summaries.isEmpty ? nil : summaries
         return state
+    }
+
+    /// A folder is only up to date when everything inside it is. The engine
+    /// reports each item's own state, so carry waiting uploads, failures and
+    /// conflicts up to every enclosing folder that Finder can show.
+    static func rolledUp(_ badges: [String: String], root: String) -> [String: String] {
+        let rank = ["pending": 1, "error": 2, "conflict": 3]
+        var result = badges
+        for (path, badge) in badges {
+            guard let own = rank[badge] else { continue }
+            var current = path
+            while current != root, let slash = current.lastIndex(of: "/") {
+                current = String(current[..<slash])
+                guard current.count >= root.count else { break }
+                // Folders the engine has not reported get no invented badge.
+                if let existing = result[current] {
+                    // An equal or worse state already covers the folders above.
+                    if rank[existing] ?? 0 >= own { break }
+                    result[current] = badge
+                }
+            }
+        }
+        return result
+    }
+
+    /// The connection's state in one line, for the Finder menu.
+    static func summary(_ snapshot: MountSnapshot) -> String {
+        var parts = [snapshot.statusTitle]
+        let waiting = snapshot.queued + snapshot.uploading
+        if waiting > 0 { parts.append("\(waiting) 项等待上传") }
+        if snapshot.conflicts > 0 { parts.append("\(snapshot.conflicts) 个冲突") }
+        if waiting == 0 && snapshot.conflicts == 0 && snapshot.actionableTransfers == 0 && snapshot.online && !snapshot.paused {
+            parts.append("全部已同步")
+        }
+        return parts.joined(separator: " · ")
     }
 }
 
@@ -62,6 +105,10 @@ final class FinderBridge {
     private let defaults: UserDefaults?
     private(set) var container: URL?
     private var lastData: Data?
+    private var lastWritten: Data?
+    private var lastPublished = Date.distantPast
+    /// The extension treats a snapshot older than a minute as a stopped app.
+    nonisolated static let heartbeat: TimeInterval = 10
 
     init(defaults: UserDefaults? = UserDefaults(suiteName: FinderBridge.group),
          container: URL? = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: FinderBridge.group)) {
@@ -69,13 +116,20 @@ final class FinderBridge {
         self.container = container
     }
 
-    func publish(_ snapshots: [UUID: MountSnapshot]) {
-        let state = FinderState.make(snapshots)
+    func publish(_ snapshots: [UUID: MountSnapshot], now: Date = Date()) {
+        var state = FinderState.make(snapshots)
         let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
-        guard let defaults, let data = try? encoder.encode(state),
-              data != lastData || defaults.data(forKey: "finderSnapshot") != data else { return }
+        // Compare without the timestamp; rewrite unchanged state only as a
+        // heartbeat, or when the shared value was removed or altered.
+        guard let defaults, let content = try? encoder.encode(state) else { return }
+        let due = now.timeIntervalSince(lastPublished) >= Self.heartbeat
+        guard content != lastData || due || defaults.data(forKey: "finderSnapshot") != lastWritten else { return }
+        state.publishedAt = now.timeIntervalSince1970
+        guard let data = try? encoder.encode(state) else { return }
         defaults.set(data, forKey: "finderSnapshot")
-        lastData = data
+        lastData = content
+        lastWritten = data
+        lastPublished = now
     }
 
     func commands() -> [(URL, FinderCommand)] {

@@ -26,6 +26,24 @@ enum FinderChecks {
         let changed = FinderSnapshot(roots: [], badges: [:])
         try require(changed.selectedPaths(selected.map { URL(fileURLWithPath: $0) }).isEmpty,
                     "removed roots revoke menu authority")
+        let legacy = try JSONDecoder().decode(FinderSnapshot.self, from: Data(#"{"roots":["/example/CloudMount"],"badges":{}}"#.utf8))
+        try require(legacy.publishedAt == nil && !legacy.isStale(), "snapshot from an older host is never treated as stale")
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        var timed = FinderSnapshot(roots: [root], badges: [root + "/ready.txt": "ready"],
+                                   publishedAt: now.timeIntervalSince1970 - FinderSnapshot.staleAfter + 1,
+                                   summaries: [root: "已挂载 · 全部已同步", "/elsewhere": "x", root + "/": "ignored\nline"]).normalized()
+        try require(!timed.isStale(now: now) && timed.summaries == [root: "已挂载 · 全部已同步"],
+                    "fresh snapshot keeps only single-line summaries of its own roots")
+        try require(timed.statusLine(for: [root], stale: false) == "已挂载 · 全部已同步" &&
+                    timed.statusLine(for: [root + "/ready.txt"], stale: false) == "当前状态：" + FinderBadge.ready.label &&
+                    timed.statusLine(for: [root + "/missing"], stale: false) == nil &&
+                    timed.statusLine(for: [root, root + "/ready.txt"], stale: false) == nil,
+                    "menu status line covers one connection or one item")
+        timed.publishedAt = now.timeIntervalSince1970 - FinderSnapshot.staleAfter - 1
+        try require(timed.isStale(now: now) && timed.statusLine(for: [root + "/ready.txt"], stale: true)?.contains("没有在运行") == true,
+                    "a host that stopped publishing is reported instead of an outdated state")
+        timed.publishedAt = now.timeIntervalSince1970 + 3600
+        try require(!timed.isStale(now: now), "a clock set backwards does not mark a live host stale")
         let data = try JSONEncoder().encode(snapshot)
         try require(try JSONDecoder().decode(FinderSnapshot.self, from: data) == snapshot, "snapshot Codable roundtrip")
         let decoder = JSONDecoder()
