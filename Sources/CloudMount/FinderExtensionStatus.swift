@@ -18,6 +18,10 @@ struct FinderExtensionStatus: View {
             }
             Text("启用后，文件和文件夹图标上会显示是否已下载、是否还在等待上传；文件夹里有内容没同步完时，文件夹本身也会标出来。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if enabled {
+                Text("已启用却看不到图标时，通常是别的访达扩展（例如 iRightMenu Pro）占用了图标，在扩展管理里关闭它即可。右键菜单顶部始终会显示当前状态。")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
         }
         // The switch lives in System Settings; re-read it when the user returns.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
