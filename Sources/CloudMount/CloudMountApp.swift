@@ -199,13 +199,23 @@ private struct MenuBarRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                IconTile(symbol: Theme.icon(profile.kind), size: 28, color: Theme.color(snapshot))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(profile.name).font(.callout.weight(.medium)).lineLimit(1)
-                    Text(status).font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                // The name and state open this connection's page in the main window.
+                Button {
+                    model.selection = profile.id
+                    showWindow()
+                } label: {
+                    HStack(spacing: 10) {
+                        IconTile(symbol: Theme.icon(profile.kind), size: 28, color: Theme.color(snapshot))
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(profile.name).font(.callout.weight(.medium)).lineLimit(1)
+                            Text(status).font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(2)
+                                .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 4)
+                    }
+                    .contentShape(Rectangle())
                 }
-                Spacer(minLength: 4)
+                .buttonStyle(.plain).help("在主窗口查看这个连接")
                 if model.busyIDs.contains(profile.id) { ProgressView().controlSize(.small) } else { buttons }
             }
             if let snapshot, snapshot.identityBlocked || snapshot.conflicts > 0 {

@@ -133,7 +133,7 @@ struct ConnectionDetail: View {
             return StatusLook(symbol: "hourglass", color: .orange, title: model.busyLabels[profile.id] ?? "正在处理…", detail: "请稍等。", button: nil)
         case .failed:
             let message = snapshot?.message ?? ""
-            return StatusLook(symbol: "exclamationmark.triangle.fill", color: .orange, title: "没有连上",
+            return StatusLook(symbol: "exclamationmark.triangle.fill", color: .red, title: "没有连上",
                               detail: message.isEmpty ? "请点“重新连接”再试一次；还是不行的话，点下面的“查看帮助”。" : message,
                               button: model.canConnect(id) ? ("重新连接", connect) : nil)
         case .connect:
@@ -196,13 +196,6 @@ struct ConnectionDetail: View {
                 Text(look.title).font(.title3.weight(.semibold)).wrappingDescription()
                 if !look.detail.isEmpty {
                     Text(look.detail).font(.callout).foregroundStyle(.secondary).wrappingDescription()
-                }
-                if step == .failed {
-                    HStack(spacing: 14) {
-                        Button("查看日志", action: logs)
-                        Button("查看帮助") { model.showTroubleshooting() }
-                    }
-                    .buttonStyle(.link).font(.callout).padding(.top, 2)
                 }
             }
             if let button = look.button {
