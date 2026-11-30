@@ -228,35 +228,41 @@ private struct OnboardingView: View {
     ]
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 30) {
-                VStack(spacing: 14) {
-                    IconTile(symbol: "externaldrive.badge.icloud", size: 76)
-                        .shadow(color: Theme.accent.opacity(0.35), radius: 14, y: 6)
-                    Text("让服务器上的文件，出现在 Finder 里").font(.system(size: 28, weight: .bold))
-                        .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                    Text("只要三步：添加一个连接，点“连接”，然后像平常一样在 Finder 里打开和修改文件。修改会自动上传。")
-                        .font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 560)
-                    Button("看一遍使用引导") { model.showingGuide = true }.buttonStyle(.link)
-                }
-                VStack(spacing: 14) {
-                    Text("你的服务器是哪一种？").font(.headline)
-                    HStack(alignment: .top, spacing: 14) {
-                        ForEach(RemoteProtocol.allCases, id: \.self) { kind in
-                            Button { model.newProfile(kind: kind) } label: { choice(kind) }
-                                .buttonStyle(CardButtonStyle()).disabled(model.blocked)
-                        }
-                    }
-                    Label("不确定选哪种？问一下给你账号的人。关掉这个窗口后，CloudMount 仍在屏幕顶部的菜单栏里。", systemImage: "questionmark.circle")
-                        .font(.caption).foregroundStyle(.secondary).padding(.top, 4)
-                }
-                if let error = model.engineError {
-                    Notice(error, symbol: "exclamationmark.triangle.fill", color: .orange)
-                }
+        GeometryReader { viewport in
+            ScrollView {
+                page.frame(maxWidth: .infinity, minHeight: viewport.size.height)
             }
-            .padding(40).frame(maxWidth: 820).frame(maxWidth: .infinity)
         }
+    }
+
+    private var page: some View {
+        VStack(spacing: 30) {
+            VStack(spacing: 14) {
+                IconTile(symbol: "externaldrive.badge.icloud", size: 76)
+                    .shadow(color: Theme.accent.opacity(0.35), radius: 14, y: 6)
+                Text("让服务器上的文件，出现在 Finder 里").font(.system(size: 28, weight: .bold))
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                Text("只要三步：添加一个连接，点“连接”，然后像平常一样在 Finder 里打开和修改文件。修改会自动上传。")
+                    .font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 560)
+                Button("看一遍使用引导") { model.showingGuide = true }.buttonStyle(.link)
+            }
+            VStack(spacing: 14) {
+                Text("你的服务器是哪一种？").font(.headline)
+                HStack(alignment: .top, spacing: 14) {
+                    ForEach(RemoteProtocol.allCases, id: \.self) { kind in
+                        Button { model.newProfile(kind: kind) } label: { choice(kind) }
+                            .buttonStyle(CardButtonStyle()).disabled(model.blocked)
+                    }
+                }
+                Label("不确定选哪种？问一下给你账号的人。关掉这个窗口后，CloudMount 仍在屏幕顶部的菜单栏里。", systemImage: "questionmark.circle")
+                    .font(.caption).foregroundStyle(.secondary).padding(.top, 4)
+            }
+            if let error = model.engineError {
+                Notice(error, symbol: "exclamationmark.triangle.fill", color: .orange)
+            }
+        }
+        .padding(40).frame(maxWidth: 820)
     }
 
     private func choice(_ kind: RemoteProtocol) -> some View {

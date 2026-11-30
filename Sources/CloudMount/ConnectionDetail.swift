@@ -45,7 +45,8 @@ struct ConnectionDetail: View {
                     }
                     if let measured = measuredSnapshot { stats(measured) }
                     queue
-                    if let snapshot, snapshot.engineVersion >= 2 { offline(snapshot) }
+                    // Nothing here can be used until the connection is up, so it stays out of the way.
+                    if let snapshot, snapshot.engineVersion >= 2, snapshot.phase == .mounted { offline(snapshot) }
                     if let snapshot, snapshot.engineVersion >= 2,
                        model.trashItems[profile.id]?.isEmpty == false || model.trashErrors[profile.id] != nil {
                         TrashPanel(model: model, profile: profile)
@@ -386,9 +387,13 @@ struct ConnectionDetail: View {
     }
 
     @ViewBuilder private func transferFacts(_ item: OfflineTransfer, _ snapshot: MountSnapshot) -> some View {
-        if item.total > 0 {
-            ProgressView(value: Double(min(item.bytes, item.total)), total: Double(max(1, item.total)))
+        if item.total > 0, item.bytes > 0 {
+            ProgressView(value: Double(min(item.bytes, item.total)), total: Double(item.total))
             Text("\(DisplayFormat.bytes(item.bytes)) / \(DisplayFormat.bytes(item.total)) · 已试 \(item.tries) 次")
+                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        } else if item.total > 0 {
+            // Nothing sent yet: an empty bar says less than the size does.
+            Text("\(DisplayFormat.bytes(item.total)) · 已试 \(item.tries) 次")
                 .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         }
         if let complete = snapshot.cached?[item.path], !item.isDirectory {

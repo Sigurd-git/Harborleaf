@@ -159,6 +159,8 @@ final class AppModel: ObservableObject {
     }
 
     #if DEBUG
+    private var previewing = false
+
     /// Fixture state for `UIPreviewRenderer`: no engine, instance lock or polling,
     /// and only inside the isolated validation bundle's own data folder.
     init(previewProfiles: [ConnectionProfile], snapshots: [UUID: MountSnapshot]) {
@@ -169,7 +171,7 @@ final class AppModel: ObservableObject {
         self.snapshots = snapshots
         sessionIDs = Set(snapshots.keys)
         selection = previewProfiles.first?.id
-        booting = false; storageReady = true; activity = ""
+        booting = false; storageReady = true; activity = ""; previewing = true
     }
 
     /// Drops the fixture's saved session, as for a connection that is not connected.
@@ -199,6 +201,15 @@ final class AppModel: ObservableObject {
     }
     var hasWork: Bool { blocked || !busyIDs.isEmpty }
 
+    /// Whether buttons that need the engine are offered. The rendered previews
+    /// have no engine, and should still show the buttons the real app shows.
+    private var engineAvailable: Bool {
+        #if DEBUG
+        if previewing { return true }
+        #endif
+        return engine != nil
+    }
+
     func isBusy(_ id: UUID) -> Bool { blocked || busyIDs.contains(id) }
     func isReconnection(_ id: UUID) -> Bool { sessionIDs.contains(id) && reconnectableIDs.contains(id) }
     func canEdit(_ id: UUID) -> Bool {
@@ -207,7 +218,7 @@ final class AppModel: ObservableObject {
         return true
     }
     func canConnect(_ id: UUID) -> Bool {
-        engine != nil && storageReady && editor == nil && !isBusy(id) &&
+        engineAvailable && storageReady && editor == nil && !isBusy(id) &&
             (!sessionIDs.contains(id) || reconnectableIDs.contains(id))
     }
     func hasConnection(_ id: UUID) -> Bool {
@@ -215,7 +226,7 @@ final class AppModel: ObservableObject {
     }
 
     func canUpload(_ id: UUID) -> Bool {
-        guard editor == nil, engine != nil, !isBusy(id), let profile = profiles.first(where: { $0.id == id }),
+        guard editor == nil, engineAvailable, !isBusy(id), let profile = profiles.first(where: { $0.id == id }),
               !profile.readOnly, let snapshot = snapshots[id], snapshot.phase == .mounted, !snapshot.identityBlocked else { return false }
         return snapshot.engineVersion >= 2 || (!snapshot.hasPendingWrites && snapshot.queue.isEmpty)
     }
