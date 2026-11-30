@@ -262,9 +262,12 @@ struct ConnectionDetail: View {
     }
 
     @ViewBuilder private func connectivityMessage(_ snapshot: MountSnapshot, step: Step) -> some View {
-        if snapshot.phase == .mounted, snapshot.engineVersion >= 2 {
-            // A sync paused by a changed server address is already explained above.
-            if snapshot.paused, step != .syncPaused, !snapshot.identityBlocked {
+        if snapshot.identityBlocked {
+            // A sync paused by a changed server address is already explained above;
+            // "paused" and "offline" would only repeat it in other words.
+            EmptyView()
+        } else if snapshot.phase == .mounted, snapshot.engineVersion >= 2 {
+            if snapshot.paused, step != .syncPaused {
                 Notice(profile.readOnly ? "同步已暂停。这个连接是只读的。" : "同步已暂停。已下载的文件仍可打开和保存，修改会在继续同步后上传。",
                        symbol: "pause.circle.fill", color: .secondary)
             } else if !snapshot.online, step != .offline {
@@ -414,7 +417,7 @@ struct ConnectionDetail: View {
 
     private var emptyQueue: some View {
         HStack(spacing: 12) {
-            Image(systemName: offlineQueueUnverified ? "questionmark.circle" : "checkmark.circle")
+            Image(systemName: emptyQueueSymbol)
                 .font(.title3).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 3) {
                 Text(emptyQueueTitle).font(.callout)
@@ -426,6 +429,12 @@ struct ConnectionDetail: View {
         }
         .foregroundStyle(.secondary)
         .card(padding: 14)
+    }
+
+    private var emptyQueueSymbol: String {
+        if offlineQueueUnverified { return "questionmark.circle" }
+        guard let snapshot else { return "hourglass" }
+        return snapshot.queued + snapshot.uploading > 0 ? "hourglass" : "checkmark.circle"
     }
 
     private var emptyQueueTitle: String {

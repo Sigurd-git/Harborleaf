@@ -77,10 +77,11 @@ enum UIPreviewRenderer {
         uploading.transferItems = [
             transfer("7f1c0c1e-0000-4a11-9000-000000000011", "figures/Fig2_draft.ai", state: "uploading", bytes: 31_457_280, total: 52_428_800),
             transfer("7f1c0c1e-0000-4a11-9000-000000000012", "notes/meeting-11-28.md", state: "queued", bytes: 0, total: 18_240),
-            transfer("7f1c0c1e-0000-4a11-9000-000000000013", "data/session03.h5", state: "retry", bytes: 0, total: 734_003_200),
+            transfer("7f1c0c1e-0000-4a11-9000-000000000013", "data/session03.h5", state: "queued", bytes: 0, total: 734_003_200),
             transfer("7f1c0c1e-0000-4a11-9000-000000000014", "figures/Fig3.pdf", state: "queued", bytes: 0, total: 2_411_724)
         ]
         var offline = ready; offline.online = false; offline.queued = 2
+        offline.transferItems = Array(uploading.transferItems.suffix(2))
         var full = ready; full.outOfSpace = true; full.spaceShortfallBytes = 1_288_490_188
         let failed = MountSnapshot(phase: .failed, message: "连不上服务器。请检查网络，或确认在“终端”里用同一个 SSH 别名能连上。", engineVersion: 2)
         let states: [(String, MountSnapshot, Int)] = [
