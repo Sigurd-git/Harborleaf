@@ -486,34 +486,19 @@ struct ConnectionDetail: View {
                     .disabled(unavailable)
                 }
             }
-            VStack(alignment: .leading, spacing: 10) {
+            Group {
                 if snapshot.pinTotal > 0 {
-                    pinProgress(snapshot).padding(.horizontal, 10).padding(.top, 6)
-                    Divider().padding(.horizontal, 10)
-                }
-                VStack(spacing: 2) {
-                    ActionRow(symbol: "arrow.down.circle", title: "下载到这台 Mac，断网也能用…",
-                              detail: "选择文件或文件夹。下载完成后，没有网络时也能打开和修改，联网后自动同步。") {
-                        model.chooseOfflineItems(profile.id, action: .pin)
-                    }
-                    ActionRow(symbol: "minus.circle", title: "不再保留在这台 Mac…",
-                              detail: "取消“断网也能用”。已下载的内容暂时还在，空间不够时会被自动清掉，需要时再从服务器下载。") {
-                        model.chooseOfflineItems(profile.id, action: .unpin)
-                    }
-                    ActionRow(symbol: "internaldrive", title: "腾出这台 Mac 的空间…",
-                              detail: "只删除这台 Mac 上的副本，服务器上的文件不动，需要时会重新下载。还没上传的修改、冲突副本、设为“断网也能用”的内容和正在使用的文件都不会被删。") {
-                        model.chooseOfflineItems(profile.id, action: .evict)
-                    }
-                    ActionRow(symbol: "doc.text.magnifyingglass", title: "查看某个文件的状态…",
-                              detail: "选一个文件，看它有没有完整下载到这台 Mac、是否已经同步。") {
-                        model.inspectOfflineFile(profile.id)
+                    pinProgress(snapshot)
+                } else {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.down.circle").foregroundStyle(.secondary)
+                        Text("还没有设为“断网也能用”的文件或文件夹").font(.callout).foregroundStyle(.secondary)
                     }
                 }
-                .disabled(unavailable)
             }
-            .card(padding: 6)
+            .card()
             VStack(alignment: .leading, spacing: 4) {
-                Text("在 Finder 或 Sheru 里右键点文件或文件夹，也能做同样的事。文件旁的小图标表示它是否已下载、是否已同步。")
+                Text("在 Finder 或 Sheru 里右键点文件或文件夹，选「下载到这台 Mac，断网也能用」「不再保留在这台 Mac」或「腾出这台 Mac 的空间」。文件旁的小图标表示它是否已下载、是否已同步。")
                 if !snapshot.conditionalWrites {
                     Text("这类服务器不能在上传的同时核对版本，所以 CloudMount 在上传前先检查一次。万一两边同时改了同一个文件，服务器上的版本保持不动，你的修改会另存为旁边的副本，不会丢。")
                 }

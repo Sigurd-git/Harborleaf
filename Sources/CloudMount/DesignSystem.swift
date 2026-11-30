@@ -154,41 +154,6 @@ extension SectionHeader where Trailing == EmptyView {
     init(_ title: String) { self.init(title) { EmptyView() } }
 }
 
-/// A whole row that can be clicked: a symbol, what it does, and what that means.
-struct ActionRow: View {
-    let symbol: String
-    let title: String
-    let detail: String
-    let action: () -> Void
-    @State private var hovering = false
-    @Environment(\.isEnabled) private var enabled
-
-    var body: some View {
-        Button(action: action) {
-            HStack(alignment: .center, spacing: 12) {
-                Image(systemName: symbol).font(.system(size: 17)).foregroundStyle(Theme.accent).frame(width: 26)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.callout.weight(.medium)).foregroundStyle(.primary)
-                        .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                    if !detail.isEmpty {
-                        Text(detail).font(.caption).foregroundStyle(.secondary)
-                            .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-            }
-            .padding(.horizontal, 10).padding(.vertical, 8)
-            .background(hovering && enabled ? Color.primary.opacity(0.06) : Color.clear,
-                        in: RoundedRectangle(cornerRadius: Theme.rowRadius, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: Theme.rowRadius, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .opacity(enabled ? 1 : 0.5)
-        .onHover { hovering = $0 }
-    }
-}
-
 /// A large card that is itself the button; it lifts slightly under the pointer.
 struct CardButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View { Surface(configuration: configuration) }

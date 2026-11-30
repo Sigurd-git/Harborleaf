@@ -661,40 +661,6 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func inspectOfflineFile(_ id: UUID) {
-        guard let engine, let snapshot = snapshots[id], snapshot.phase == .mounted, !snapshot.mountPath.isEmpty else { return }
-        let picker = NSOpenPanel()
-        picker.canChooseFiles = true
-        picker.canChooseDirectories = false
-        picker.directoryURL = URL(fileURLWithPath: snapshot.mountPath, isDirectory: true)
-        picker.prompt = "查看状态"
-        guard picker.runModal() == .OK, let file = picker.url else { return }
-        Task {
-            let current = await engine.snapshot(id)
-            guard current.phase == .mounted, current.mountPath == snapshot.mountPath,
-                  let path = try? FilePathSafety.relativePath(file.path, root: current.mountPath), !path.isEmpty else {
-                showError("无法查看文件状态", CloudMountError.invalid("请选择这个连接的文件夹里的文件。"))
-                return
-            }
-            let badge = current.badges[path]
-            let complete = current.cached?[path]
-            let local = complete == true || (complete == nil && badge == "ready")
-                ? "这个文件已完整下载到这台 Mac，断网也能打开。" : "这个文件还没有完整下载到这台 Mac。"
-            let sync: String
-            switch badge {
-            case "pending":
-                sync = current.identityBlocked ? "同步暂停了，这台 Mac 上的修改要等恢复同步后才会上传。" : "这台 Mac 上的修改正在等待上传。"
-            case "error": sync = "上传遇到问题，请在主窗口查看这个连接的“正在传输的文件”。"
-            case "conflict": sync = "这个文件在服务器上和这台 Mac 上都被改过，需要你选择留哪个版本。"
-            case "downloading":
-                sync = current.online && !current.paused ? "还在下载到这台 Mac。" : "下载暂停了，联网或恢复同步后会继续。"
-            case "ready", "online": sync = "已经和服务器保持一致。"
-            default: sync = "还不清楚它的同步状态。"
-            }
-            notice = AppNotice(title: file.lastPathComponent, message: local + "\n\n" + sync)
-        }
-    }
-
     private func performPathAction(_ action: ConnectionAction, id: UUID, fullPath: String) async throws {
         guard let snapshot = snapshots[id], snapshot.engineVersion >= 2, snapshot.phase == .mounted, let engine else { throw CloudMountError.unavailable("这个连接需要先重新连接一次。请点“断开连接”，再点“连接”。") }
         let root = snapshot.mountPath
