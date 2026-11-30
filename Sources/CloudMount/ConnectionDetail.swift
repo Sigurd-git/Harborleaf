@@ -490,10 +490,13 @@ struct ConnectionDetail: View {
                 if snapshot.pinTotal > 0 {
                     pinProgress(snapshot)
                 } else {
-                    HStack(spacing: 8) {
-                        Image(systemName: "arrow.down.circle").foregroundStyle(.secondary)
-                        Text("还没有设为“断网也能用”的文件或文件夹").font(.callout).foregroundStyle(.secondary)
+                    // Same layout as the empty transfer list above it.
+                    HStack(spacing: 12) {
+                        Image(systemName: "arrow.down.circle").font(.title3)
+                        Text("还没有设为“断网也能用”的文件或文件夹").font(.callout)
+                        Spacer(minLength: 0)
                     }
+                    .foregroundStyle(.secondary)
                 }
             }
             .card()
