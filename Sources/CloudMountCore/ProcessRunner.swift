@@ -37,9 +37,12 @@ public enum ProcessRunner {
     /// whose behavior must not depend on how this process was launched.
     /// `errorProgress` receives standard error as it grows; the complete text is
     /// still returned at exit.
+    /// `killTree` also stops every process the child started when the run times
+    /// out or is cancelled, for tools such as Node launchers whose real work
+    /// happens in a grandchild that would otherwise outlive the call.
     public static func run(executable: URL, arguments: [String], environment: [String: String] = [:],
                            input: Data? = nil, seekableInput: Bool = false, timeout: TimeInterval = 30,
-                           isolatedEnvironment: Bool = false, currentDirectory: URL? = nil,
+                           isolatedEnvironment: Bool = false, currentDirectory: URL? = nil, killTree: Bool = false,
                            errorProgress: (@Sendable (String) -> Void)? = nil) async throws -> ProcessOutput {
         let worker = Task.detached(priority: .utility) {
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -85,12 +88,27 @@ public enum ProcessRunner {
                     }
                 }
                 if Task.isCancelled || ProcessInfo.processInfo.systemUptime >= deadline {
-                    expired = true; process.terminate()
+                    expired = true
+                    let pid = process.processIdentifier
+                    // Listed before the child is signalled: once it exits, its
+                    // children move to launchd and can no longer be found from it.
+                    let tree = killTree ? descendants(of: [pid]) : []
+                    let ownGroup = killTree && getpgid(pid) == pid
+                    process.terminate()
+                    for child in tree { kill(child, SIGTERM) }
+                    if ownGroup { kill(-pid, SIGTERM) }
                     let grace = ProcessInfo.processInfo.systemUptime + 1
-                    while process.isRunning && ProcessInfo.processInfo.systemUptime < grace {
+                    while (process.isRunning || tree.contains(where: isAlive)) && ProcessInfo.processInfo.systemUptime < grace {
                         await pause()
                     }
-                    if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+                    if killTree {
+                        // Anything started during the grace period hangs below a survivor.
+                        let survivors = tree.filter(isAlive)
+                        let late = descendants(of: survivors + (process.isRunning ? [pid] : []))
+                        for child in Set(survivors + late) { kill(child, SIGKILL) }
+                        if ownGroup { kill(-pid, SIGKILL) }
+                    }
+                    if process.isRunning { kill(pid, SIGKILL) }
                     break
                 }
                 try? await Task.sleep(nanoseconds: 20_000_000)
@@ -109,6 +127,30 @@ public enum ProcessRunner {
         }
         return try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
     }
+    private static func isAlive(_ pid: pid_t) -> Bool { kill(pid, 0) == 0 || errno == EPERM }
+
+    /// Every process below `roots`, from one snapshot of the process table.
+    static func descendants(of roots: [pid_t]) -> [pid_t] {
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0]
+        var size = 0
+        guard sysctl(&mib, u_int(mib.count), nil, &size, nil, 0) == 0, size > 0 else { return [] }
+        // Room for processes started between the two calls.
+        size += size / 8
+        var table = [kinfo_proc](repeating: kinfo_proc(), count: size / MemoryLayout<kinfo_proc>.stride)
+        guard sysctl(&mib, u_int(mib.count), &table, &size, nil, 0) == 0 else { return [] }
+        var children: [pid_t: [pid_t]] = [:]
+        for entry in table.prefix(size / MemoryLayout<kinfo_proc>.stride) {
+            children[entry.kp_eproc.e_ppid, default: []].append(entry.kp_proc.p_pid)
+        }
+        var result: [pid_t] = [], queue = roots.filter { $0 > 1 }, seen = Set(queue)
+        while let next = queue.popLast() {
+            for child in children[next] ?? [] where child > 1 && seen.insert(child).inserted {
+                result.append(child); queue.append(child)
+            }
+        }
+        return result
+    }
+
     private static func pause() async {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.02) { continuation.resume() }

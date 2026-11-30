@@ -526,7 +526,7 @@ private struct ConnectionDetail: View {
         }
         if let cleaned = model.cleanedCopies[profile.id], cleaned > 0 {
             HStack {
-                banner("有 \(cleaned) 个文件两边改成了完全一样的内容，CloudMount 已自动处理：多余的副本放进了这台 Mac 的废纸篓。",
+                banner("有 \(cleaned) 个文件两边改成了完全一样的内容，CloudMount 已自动处理：多余的副本已从文件夹和服务器上删除，这台 Mac 的废纸篓里留有一份。",
                        systemImage: "checkmark.circle", color: Theme.accent)
                 Button("知道了") { model.cleanedCopies[profile.id] = nil }
             }

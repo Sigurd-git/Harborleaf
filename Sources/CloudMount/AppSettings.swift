@@ -21,8 +21,10 @@ final class AppSettings: ObservableObject {
     @Published private(set) var aiAdvice = UserDefaults.standard.bool(forKey: "aiAdviceEnabled")
     @Published private(set) var aiProvider = AIProvider(rawValue: UserDefaults.standard.string(forKey: "aiAdviceProvider") ?? "") ?? .claude
     @Published private(set) var aiAutomatic = UserDefaults.standard.object(forKey: "aiAdviceAutomatic") as? Bool ?? true
-    /// On unless switched off: a conflict copy identical to its original is cleared without asking.
-    @Published private(set) var autoCleanIdentical = UserDefaults.standard.object(forKey: "autoCleanIdenticalCopies") as? Bool ?? true
+    /// Off unless switched on: a conflict copy identical to its original is cleared
+    /// without asking. Clearing deletes the uploaded copy on the server too, so
+    /// it is the person's choice, not a default.
+    @Published private(set) var autoCleanIdentical = UserDefaults.standard.object(forKey: "autoCleanIdenticalCopies") as? Bool ?? false
     @Published private(set) var aiToolStates: [AIProvider: AIToolState] = [:]
     @Published private(set) var aiChecking = false
     private var aiTools: [AIProvider: AITool] = [:]
@@ -223,7 +225,7 @@ struct SettingsView: View {
         Text("文件冲突").font(.headline)
         Toggle("两个版本内容完全一样时，自动处理并清理多余的副本",
                isOn: Binding(get: { settings.autoCleanIdentical }, set: { settings.setAutoCleanIdentical($0) }))
-        Text("CloudMount 会逐字节比较两个版本。完全一样时不用你选：多余的副本先放进这台 Mac 的废纸篓，再从文件夹里移走。有任何不同都不会自动处理。")
+        Text("默认关闭。打开后，CloudMount 会逐字节比较两个版本，完全一样时不用你选：多余的副本先在这台 Mac 的废纸篓里留一份，再从文件夹里删除，服务器上的这个副本也会一起删除。共用这个文件夹的其他人将看不到它。有任何不同都不会自动处理。")
             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         Divider()
         Text("AI 冲突建议").font(.headline)

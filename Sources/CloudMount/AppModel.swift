@@ -883,7 +883,8 @@ final class AppModel: ObservableObject {
 
     /// Settles a conflict whose two versions are byte for byte the same, without
     /// asking: the redundant copy goes to the Trash, the conflict is recorded as
-    /// "use the server's version", and the copy leaves the folder. Returns false,
+    /// "use the server's version", and the copy leaves the folder (and, once
+    /// uploaded, the server). Only while the person has switched this on. Returns false,
     /// changing nothing, whenever any condition for that is not met.
     private func cleanIdenticalCopy(_ item: OfflineTransfer, basis: String, connectionID id: UUID) async -> Bool {
         guard settings.autoCleanIdentical, let engine, !isBusy(id), item.kind != "delete", !item.isDirectory,
@@ -894,13 +895,20 @@ final class AppModel: ObservableObject {
               let copyURL = ConflictEvidence.localURL(copy.path, mountPath: snapshot.mountPath),
               let current = await currentConflict(id, operationID: item.id), Self.adviceBasis(current) == basis else { return false }
         let mountPath = snapshot.mountPath
+        let kept: URL?
         do {
             // Compared again on a duplicate taken now; that duplicate is what goes to the Trash.
-            try await Task.detached(priority: .utility) { _ = try ConflictCleanup.setAside(current, mountPath: mountPath) }.value
+            kept = try await Task.detached(priority: .utility) { try ConflictCleanup.setAside(current, mountPath: mountPath) }.value
             try await engine.resolveConflict(id, operationID: item.id, resolution: "keepRemote")
         } catch { return false }
-        // Removed by name through the folder, exactly as deleting it in Finder would.
-        let removed = await Task.detached(priority: .utility) { (try? FileManager.default.removeItem(at: copyURL)) != nil }.value
+        // Removed by name through the folder, exactly as deleting it in Finder
+        // would, which also deletes the uploaded copy on the server. Only when
+        // the copy still holds the bytes now in the Trash: an edit made since the
+        // comparison stays, and the conflict simply remains resolved.
+        let removed = await Task.detached(priority: .utility) { () -> Bool in
+            guard let kept, ConflictCleanup.stillMatches(copyURL, kept: kept) else { return false }
+            return (try? FileManager.default.removeItem(at: copyURL)) != nil
+        }.value
         conflictAdvice.removeValue(forKey: item.id); adviceBasis.removeValue(forKey: item.id); conflictEvidence.removeValue(forKey: item.id)
         if removed { cleanedCopies[id, default: 0] += 1 }
         await collectSnapshots()
