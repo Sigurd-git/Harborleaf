@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import hashlib
 import json
 import platform
@@ -167,11 +168,46 @@ def require_distribution(app: Path, build: dict) -> None:
         grants = decoded.get("Entitlements", {})
         profile_groups = grants.get("com.apple.security.application-groups", [])
         bundle_id = read_plist(bundle / "Contents/Info.plist")["CFBundleIdentifier"]
+        expected_identifier = f"{signature['team']}.{bundle_id}"
         identifier = grants.get("com.apple.application-identifier") or grants.get("application-identifier")
         if (signature["team"] not in decoded.get("TeamIdentifier", [])
                 or "group.com.sigurd.cloudmount" not in profile_groups
-                or identifier != f"{signature['team']}.{bundle_id}"):
+                or identifier != expected_identifier):
             raise ValueError(f"Provisioning profile does not authorize this team and App Group: {bundle.name}")
+        expires = decoded.get("ExpirationDate")
+        if not isinstance(expires, datetime) or expires.replace(tzinfo=timezone.utc) <= datetime.now(timezone.utc):
+            raise ValueError(f"Provisioning profile has expired or has no expiration date: {bundle.name}")
+        signed = code_entitlements(bundle)
+        if (signed.get("com.apple.application-identifier") != expected_identifier
+                or signed.get("com.apple.developer.team-identifier") != signature["team"]):
+            raise ValueError(f"Signature lacks the team-scoped application identifier {expected_identifier}: {bundle.name}")
+        for key, value in signed.items():
+            if not restricted_entitlement(key):
+                continue
+            if key not in grants or not profile_grants(grants[key], value):
+                raise ValueError(f"Provisioning profile does not grant signed entitlement {key}: {bundle.name}")
+
+
+RESTRICTED_ENTITLEMENTS = {
+    "com.apple.application-identifier",
+    "com.apple.security.application-groups",
+    "keychain-access-groups",
+}
+
+
+def restricted_entitlement(key: str) -> bool:
+    return key in RESTRICTED_ENTITLEMENTS or key.startswith("com.apple.developer.")
+
+
+def profile_grants(granted, signed) -> bool:
+    """Profiles may grant wildcards such as TEAMID.* or a superset list."""
+    def allows(value) -> bool:
+        options = granted if isinstance(granted, list) else [granted]
+        return any(option == value or (isinstance(option, str) and isinstance(value, str)
+                                       and fnmatch.fnmatchcase(value, option)) for option in options)
+    if isinstance(signed, list):
+        return all(allows(item) for item in signed)
+    return allows(signed)
 
 
 def prepare_licenses(app: Path, go_binary: str, toolchain: str) -> None:

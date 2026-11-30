@@ -30,9 +30,31 @@ bash scripts/package-release.sh
 | `CLOUDMOUNT_FINDER_PROVISIONING_PROFILE` | Finder 扩展 .provisionprofile 路径 |
 | `CLOUDMOUNT_NOTARY_PROFILE` | 本机 Keychain 保存的公证配置名 |
 
+### 首次准备签名材料
+
+以下材料只保存在维护者的 Mac 和 Apple Developer 账户中。私钥、`.p12`、API 密钥和专用密码不要提交到仓库，也不要发到聊天或议题里。
+
+1. 在 [Apple Developer 账户](https://developer.apple.com/account) 的会员信息中记下 10 位 Team ID。
+2. 由账户持有人（Account Holder）在 Certificates 页面创建 Developer ID Application 证书，安装到登录钥匙串。`security find-identity -v -p codesigning` 列出的名称即 `CLOUDMOUNT_SIGN_IDENTITY`。
+3. 在 Identifiers 页面注册 App Group `group.com.sigurd.cloudmount`，再注册 App ID `com.sigurd.cloudmount` 和 `com.sigurd.cloudmount.finder`，两者都启用 App Groups 并选中该组。
+4. 在 Profiles 页面为两个 App ID 各创建一个 Developer ID 类型的 macOS provisioning profile，下载到仓库以外的目录。
+5. 在 App Store Connect 的 Users and Access › Integrations 创建 API 密钥（也可用 Apple ID 加 App 专用密码），然后在终端按提示保存一次：
+
+```sh
+xcrun notarytool store-credentials cloudmount-notary \
+  --key /path/to/AuthKey_XXXXXXXXXX.p8 --key-id XXXXXXXXXX --issuer <Issuer ID>
+```
+
+Developer ID 构建会从 provisioning profile 读出 Team ID，为主程序和 Finder 扩展写入 `com.apple.application-identifier` 与 `com.apple.developer.team-identifier`。缺少这两项时，系统可能在启动时拒绝 `group.` 前缀的 App Group，即使签名和公证均已通过。
+
+### 构建与公证
+
+`--preflight` 在本机完成全部正式包检查，包括干净的标签提交、签名、权限与 profile 一致、profile 未过期和 `syspolicy_check notary-submission`，不向 Apple 发送任何内容，也不需要公证配置。
+
 ```sh
 export CLOUDMOUNT_OUTPUT_DIR="$PWD/.test-work/release-distribution"
 bash scripts/build-app.sh
+bash scripts/package-release.sh --preflight
 bash scripts/package-release.sh --notarize
 (cd "$CLOUDMOUNT_OUTPUT_DIR" && shasum -a 256 -c SHA256SUMS.txt)
 ```

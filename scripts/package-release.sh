@@ -5,8 +5,11 @@ repo="$PWD"
 mode=local
 if [[ $# -eq 1 && "$1" == --notarize ]]; then
   mode=distribution
+elif [[ $# -eq 1 && "$1" == --preflight ]]; then
+  # Every distribution check that runs locally, stopping before anything is sent to Apple.
+  mode=preflight
 elif [[ $# -ne 0 ]]; then
-  echo "Usage: $0 [--notarize]" >&2
+  echo "Usage: $0 [--notarize | --preflight]" >&2
   exit 2
 fi
 output="${CLOUDMOUNT_OUTPUT_DIR:-$repo/dist}"
@@ -31,10 +34,12 @@ trap cleanup EXIT
 cloudmount_uv="${CLOUDMOUNT_UV:-$(command -v uv || true)}"
 cloudmount_uv="${cloudmount_uv:-$HOME/.local/bin/uv}"
 flags=()
-if [[ "$mode" == distribution ]]; then
+if [[ "$mode" != local ]]; then
   flags=(--distribution)
   : "${CLOUDMOUNT_SIGN_IDENTITY:?Set the Developer ID Application signing identity.}"
-  : "${CLOUDMOUNT_NOTARY_PROFILE:?Set the Apple notary Keychain profile name.}"
+  if [[ "$mode" == distribution ]]; then
+    : "${CLOUDMOUNT_NOTARY_PROFILE:?Set the Apple notary Keychain profile name.}"
+  fi
   [[ "$CLOUDMOUNT_SIGN_IDENTITY" != "-" ]] || { echo "Developer ID signing is required." >&2; exit 2; }
 fi
 /usr/bin/codesign --verify --deep --strict "$app"
@@ -92,6 +97,11 @@ notarize() {
     return 1
   fi
 }
+if [[ "$mode" == preflight ]]; then
+  /usr/bin/syspolicy_check notary-submission "$stage/CloudMount.app"
+  echo "Preflight passed: Developer ID signature, entitlements, provisioning profiles and notarization requirements. Nothing was sent to Apple."
+  exit 0
+fi
 if [[ "$mode" == distribution ]]; then
   /usr/bin/syspolicy_check notary-submission "$stage/CloudMount.app"
   /usr/bin/ditto -c -k --keepParent "$stage/CloudMount.app" "$lock/for-notary.zip"

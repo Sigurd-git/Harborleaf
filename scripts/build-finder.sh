@@ -70,6 +70,13 @@ echo "Compiling Finder Sync ($arch, macOS $minimum, $bundle_id)"
 if [[ -n "${CLOUDMOUNT_FINDER_PROVISIONING_PROFILE:-}" ]]; then
   cp "$CLOUDMOUNT_FINDER_PROVISIONING_PROFILE" "$staged_extension/Contents/embedded.provisionprofile"
 fi
+if [[ "$identity" != "-" && "$mode" == "" ]]; then
+  # The extension's profile authorizes the App Group only for its own team-scoped identifier.
+  : "${CLOUDMOUNT_FINDER_PROVISIONING_PROFILE:?Developer ID signing needs the Finder extension provisioning profile.}"
+  bash "$repo/scripts/team-entitlements.sh" "$extension_entitlements" \
+    "$CLOUDMOUNT_FINDER_PROVISIONING_PROFILE" "$bundle_id" "$build_directory/CloudMountFinder.entitlements"
+  extension_entitlements="$build_directory/CloudMountFinder.entitlements"
+fi
 /usr/bin/codesign --force --sign "$identity" ${sign_flags[@]+"${sign_flags[@]}"} \
   --entitlements "$extension_entitlements" "$staged_extension"
 /usr/bin/codesign --verify --strict "$staged_extension"

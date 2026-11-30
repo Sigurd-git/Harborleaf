@@ -103,8 +103,14 @@ PLIST
 
 identity="${CLOUDMOUNT_SIGN_IDENTITY:--}"
 sign_flags=()
+app_entitlements=()
 if [[ "$identity" != "-" ]]; then
   sign_flags=(--timestamp --options runtime)
+  # Developer ID builds claim the App Group through the team-scoped profile.
+  : "${CLOUDMOUNT_APP_PROVISIONING_PROFILE:?Developer ID signing needs the app provisioning profile.}"
+  bash scripts/team-entitlements.sh entitlements/CloudMountFinderHost.entitlements \
+    "$CLOUDMOUNT_APP_PROVISIONING_PROFILE" com.sigurd.cloudmount "$stage/CloudMount.entitlements"
+  app_entitlements=(--entitlements "$stage/CloudMount.entitlements")
 fi
 if [[ -n "${CLOUDMOUNT_APP_PROVISIONING_PROFILE:-}" ]]; then
   cp "$CLOUDMOUNT_APP_PROVISIONING_PROFILE" "$app/Contents/embedded.provisionprofile"
@@ -112,7 +118,8 @@ fi
 /usr/bin/codesign --force --sign "$identity" ${sign_flags[@]+"${sign_flags[@]}"} --identifier com.sigurd.cloudmount.engine "$app/Contents/Resources/rclone"
 /usr/bin/codesign --force --sign "$identity" ${sign_flags[@]+"${sign_flags[@]}"} --identifier com.sigurd.cloudmount.offline-service "$app/Contents/Resources/cloudmount-service"
 /usr/bin/codesign --force --sign "$identity" ${sign_flags[@]+"${sign_flags[@]}"} --identifier com.sigurd.cloudmount.ctl "$app/Contents/MacOS/cloudmountctl"
-/usr/bin/codesign --force --sign "$identity" ${sign_flags[@]+"${sign_flags[@]}"} "$app"
+/usr/bin/codesign --force --sign "$identity" ${sign_flags[@]+"${sign_flags[@]}"} \
+  ${app_entitlements[@]+"${app_entitlements[@]}"} "$app"
 CLOUDMOUNT_ARCH="$arch" bash scripts/build-finder.sh "$app" "$identity"
 /usr/bin/codesign --verify --deep --strict "$app"
 "$cloudmount_uv" run --locked python scripts/release-manifest.py "$app" "$stage/build-manifest.json" \
