@@ -44,6 +44,28 @@ final class RecoveryTests: XCTestCase {
         } catch { XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - start, 3) }
     }
 
+    func testProcessRunnerStopsGrandchildrenWhenAskedToKillTheTree() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let pidFile = folder.appendingPathComponent("grandchild.pid")
+        // The shell exits on SIGTERM; its background sleep would not.
+        let script = "/bin/sleep 60 & echo $! > '\(pidFile.path)'; wait"
+        do {
+            _ = try await ProcessRunner.run(executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", script],
+                                            timeout: 1, killTree: true)
+            XCTFail("The child must time out")
+        } catch {}
+        let text = try String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        let grandchild = try XCTUnwrap(pid_t(text))
+        defer { kill(grandchild, SIGKILL) }
+        let deadline = ProcessInfo.processInfo.systemUptime + 3
+        while kill(grandchild, 0) == 0 && ProcessInfo.processInfo.systemUptime < deadline {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertNotEqual(kill(grandchild, 0), 0, "The grandchild must not outlive the timed-out call")
+    }
+
     func testProcessRunnerDrainsLargeOutputWithoutPipeDeadlock() async throws {
         let result = try await ProcessRunner.run(executable: URL(fileURLWithPath: "/usr/bin/seq"), arguments: ["1", "20000"], timeout: 5)
         XCTAssertEqual(result.status, 0)

@@ -140,7 +140,8 @@ struct ProfileEditor: View {
                 } footer: {
                     if !showingAdvanced {
                         Text("高级选项一般不用改：在 Finder 里显示的名称和位置、只读、速度、占用空间上限，以及 SSH 的密钥和配置文件。")
-                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
                 if showingAdvanced {

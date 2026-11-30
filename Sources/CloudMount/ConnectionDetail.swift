@@ -247,7 +247,7 @@ struct ConnectionDetail: View {
             }
         }
         if let cleaned = model.cleanedCopies[profile.id], cleaned > 0 {
-            Notice("有 \(cleaned) 个文件两边改成了完全一样的内容，CloudMount 已自动处理：多余的副本放进了这台 Mac 的废纸篓。", symbol: "checkmark.circle.fill", color: Theme.accent) {
+            Notice("有 \(cleaned) 个文件两边改成了完全一样的内容，CloudMount 已自动处理：多余的副本已从文件夹和服务器上删除，这台 Mac 的废纸篓里留有一份。", symbol: "checkmark.circle.fill", color: Theme.accent) {
                 Button("知道了") { model.cleanedCopies[profile.id] = nil }
             }
         }
@@ -263,7 +263,8 @@ struct ConnectionDetail: View {
 
     @ViewBuilder private func connectivityMessage(_ snapshot: MountSnapshot, step: Step) -> some View {
         if snapshot.phase == .mounted, snapshot.engineVersion >= 2 {
-            if snapshot.paused, step != .syncPaused {
+            // A sync paused by a changed server address is already explained above.
+            if snapshot.paused, step != .syncPaused, !snapshot.identityBlocked {
                 Notice(profile.readOnly ? "同步已暂停。这个连接是只读的。" : "同步已暂停。已下载的文件仍可打开和保存，修改会在继续同步后上传。",
                        symbol: "pause.circle.fill", color: .secondary)
             } else if !snapshot.online, step != .offline {
@@ -416,8 +417,7 @@ struct ConnectionDetail: View {
             Image(systemName: offlineQueueUnverified ? "questionmark.circle" : "checkmark.circle")
                 .font(.title3).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 3) {
-                Text(offlineQueueUnverified ? "还不清楚有没有文件等待上传" : (snapshot == nil ? "正在读取…" : "现在没有正在传输的文件"))
-                    .font(.callout)
+                Text(emptyQueueTitle).font(.callout)
                 if offlineQueueUnverified {
                     Text("请点“连接”，连上后就能看到。").font(.caption).foregroundStyle(.secondary)
                 }
@@ -426,6 +426,13 @@ struct ConnectionDetail: View {
         }
         .foregroundStyle(.secondary)
         .card(padding: 14)
+    }
+
+    private var emptyQueueTitle: String {
+        if offlineQueueUnverified { return "还不清楚有没有文件等待上传" }
+        guard let snapshot else { return "正在读取…" }
+        // Counts can arrive a moment before the list of files does.
+        return snapshot.queued + snapshot.uploading > 0 ? "正在读取…" : "现在没有正在传输的文件"
     }
 
     private func prioritizedTransfers(_ items: [OfflineTransfer]) -> [OfflineTransfer] {

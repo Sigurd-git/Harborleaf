@@ -73,6 +73,13 @@ enum UIPreviewRenderer {
                                   pinTotal: 1615, pinReady: 1615, engineVersion: 2)
         ready.bytesUsed = 672_843_418
         var uploading = ready; uploading.queued = 3; uploading.uploading = 1
+        uploading.speed = 2_411_724; uploading.bytesTransferred = 148_897_792
+        uploading.transferItems = [
+            transfer("7f1c0c1e-0000-4a11-9000-000000000011", "figures/Fig2_draft.ai", state: "uploading", bytes: 31_457_280, total: 52_428_800),
+            transfer("7f1c0c1e-0000-4a11-9000-000000000012", "notes/meeting-11-28.md", state: "queued", bytes: 0, total: 18_240),
+            transfer("7f1c0c1e-0000-4a11-9000-000000000013", "data/session03.h5", state: "retry", bytes: 0, total: 734_003_200),
+            transfer("7f1c0c1e-0000-4a11-9000-000000000014", "figures/Fig3.pdf", state: "queued", bytes: 0, total: 2_411_724)
+        ]
         var offline = ready; offline.online = false; offline.queued = 2
         var full = ready; full.outOfSpace = true; full.spaceShortfallBytes = 1_288_490_188
         let failed = MountSnapshot(phase: .failed, message: "连不上服务器。请检查网络，或确认在“终端”里用同一个 SSH 别名能连上。", engineVersion: 2)
@@ -91,19 +98,12 @@ enum UIPreviewRenderer {
         // Several connections in different states: the sidebar and the menu bar panel.
         let nas = ConnectionProfile(id: UUID(), name: "家里的 NAS", kind: .webdav, endpoint: "https://nas.example/dav/")
         let archive = ConnectionProfile(id: UUID(), name: "旧项目归档", kind: .ftp, endpoint: "ftp://files.example:21", readOnly: true)
-        var transferring = uploading
-        transferring.speed = 2_411_724; transferring.bytesTransferred = 148_897_792
-        transferring.transferItems = [
-            transfer("7f1c0c1e-0000-4a11-9000-000000000011", "figures/Fig2_draft.ai", state: "uploading", bytes: 31_457_280, total: 52_428_800),
-            transfer("7f1c0c1e-0000-4a11-9000-000000000012", "notes/meeting-11-28.md", state: "queued", bytes: 0, total: 18_240),
-            transfer("7f1c0c1e-0000-4a11-9000-000000000013", "data/session03.h5", state: "retry", bytes: 0, total: 734_003_200)
-        ]
         let several = AppModel(previewProfiles: [profile, nas, archive],
-                               snapshots: [profile.id: transferring, nas.id: full, archive.id: MountSnapshot(phase: .disconnected, engineVersion: 2)])
+                               snapshots: [profile.id: uploading, nas.id: full, archive.id: MountSnapshot(phase: .disconnected, engineVersion: 2)])
         several.previewForget(archive.id)
         several.previewSet(advice: [:])
         try render(MainView(model: several), size: window, to: output.appendingPathComponent("main-several.png"))
-        try render(MenuBarPanel(model: several), size: CGSize(width: 360, height: 300), to: output.appendingPathComponent("menubar.png"))
+        try render(MenuBarPanel(model: several), size: CGSize(width: 360, height: 236), to: output.appendingPathComponent("menubar.png"))
         try render(MenuBarPanel(model: AppModel(previewProfiles: [], snapshots: [:])), size: CGSize(width: 360, height: 170),
                    to: output.appendingPathComponent("menubar-empty.png"))
 

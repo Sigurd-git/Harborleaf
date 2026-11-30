@@ -378,6 +378,18 @@ public enum ConflictCleanup {
         guard let kept = ConflictEvidence.digest(duplicate), let server = ConflictEvidence.digest(target.handle), kept == server else { throw differs }
         return try trash(duplicate)
     }
+
+    /// True when the file at `copy` still holds exactly the bytes that were set
+    /// aside at `kept`. Checked right before the copy is removed by name, so an
+    /// edit made after the comparison is never deleted in place of the
+    /// duplicate in the Trash.
+    public static func stillMatches(_ copy: URL, kept: URL) -> Bool {
+        guard let copySize = (try? FileManager.default.attributesOfItem(atPath: copy.path))?[.size] as? NSNumber,
+              let keptSize = (try? FileManager.default.attributesOfItem(atPath: kept.path))?[.size] as? NSNumber,
+              copySize == keptSize,
+              let now = ConflictEvidence.digest(copy), let then = ConflictEvidence.digest(kept) else { return false }
+        return now == then
+    }
 }
 
 public enum ConflictAdvisor {
@@ -586,14 +598,14 @@ public enum ConflictAdvisor {
                 output = try await ProcessRunner.run(executable: tool.executable,
                     arguments: claudeArguments(system: system, model: model, schema: schema),
                     environment: tool.environment, input: Data(user.utf8), timeout: timeout,
-                    isolatedEnvironment: true, currentDirectory: directory)
+                    isolatedEnvironment: true, currentDirectory: directory, killTree: true)
             case .chatgpt:
                 let schemaURL = directory.appendingPathComponent("schema.json")
                 try Data(schema.utf8).write(to: schemaURL, options: .atomic)
                 output = try await ProcessRunner.run(executable: tool.executable,
                     arguments: codexArguments(directory: directory, model: model),
                     environment: tool.environment, input: Data((system + "\n\n" + user).utf8), timeout: timeout,
-                    isolatedEnvironment: true, currentDirectory: directory)
+                    isolatedEnvironment: true, currentDirectory: directory, killTree: true)
             }
         } catch is CancellationError { throw CancellationError() }
         catch { throw CloudMountError.unavailable("\(provider.title) 在 \(Int(timeout)) 秒内没有回复，这次没有得到结果。请检查网络后再试。") }
@@ -892,7 +904,7 @@ public enum AIToolLocator {
            let result = try? await ProcessRunner.run(executable: URL(fileURLWithPath: shell), arguments: ["-l", "-c", "printenv PATH"],
                                                      environment: ["HOME": home, "USER": NSUserName(), "LOGNAME": NSUserName(),
                                                                    "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"],
-                                                     timeout: 8, isolatedEnvironment: true),
+                                                     timeout: 8, isolatedEnvironment: true, killTree: true),
            result.status == 0 {
             // Startup files may print banners; the search path is the last line of absolute directories.
             for line in result.output.split(whereSeparator: \.isNewline).reversed() {
@@ -940,11 +952,11 @@ public enum AIToolLocator {
         switch provider {
         case .claude:
             guard let result = try? await ProcessRunner.run(executable: tool.executable, arguments: ["auth", "status"],
-                                                            environment: tool.environment, timeout: 15, isolatedEnvironment: true) else { return .installed }
+                                                            environment: tool.environment, timeout: 15, isolatedEnvironment: true, killTree: true) else { return .installed }
             return claudeState(result.output)
         case .chatgpt:
             guard let result = try? await ProcessRunner.run(executable: tool.executable, arguments: ["login", "status"],
-                                                            environment: tool.environment, timeout: 15, isolatedEnvironment: true) else { return .installed }
+                                                            environment: tool.environment, timeout: 15, isolatedEnvironment: true, killTree: true) else { return .installed }
             return codexState(result)
         }
     }

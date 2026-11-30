@@ -21,8 +21,10 @@ final class AppSettings: ObservableObject {
     @Published private(set) var aiAdvice = UserDefaults.standard.bool(forKey: "aiAdviceEnabled")
     @Published private(set) var aiProvider = AIProvider(rawValue: UserDefaults.standard.string(forKey: "aiAdviceProvider") ?? "") ?? .claude
     @Published private(set) var aiAutomatic = UserDefaults.standard.object(forKey: "aiAdviceAutomatic") as? Bool ?? true
-    /// On unless switched off: a conflict copy identical to its original is cleared without asking.
-    @Published private(set) var autoCleanIdentical = UserDefaults.standard.object(forKey: "autoCleanIdenticalCopies") as? Bool ?? true
+    /// Off unless switched on: a conflict copy identical to its original is cleared
+    /// without asking. Clearing deletes the uploaded copy on the server too, so
+    /// it is the person's choice, not a default.
+    @Published private(set) var autoCleanIdentical = UserDefaults.standard.object(forKey: "autoCleanIdenticalCopies") as? Bool ?? false
     @Published private(set) var aiToolStates: [AIProvider: AIToolState] = [:]
     @Published private(set) var aiChecking = false
     private var aiTools: [AIProvider: AITool] = [:]
@@ -201,7 +203,7 @@ struct SettingsView: View {
     }
 
     private func note(_ text: String) -> some View {
-        Text(text).font(.caption).foregroundStyle(.secondary)
+        Text(text).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -246,7 +248,7 @@ struct SettingsView: View {
             } header: {
                 Text("文件冲突")
             } footer: {
-                note("CloudMount 会逐字节比较两个版本。完全一样时不用你选：多余的副本先放进这台 Mac 的废纸篓，再从文件夹里移走。有任何不同都不会自动处理。")
+                note("默认关闭。打开后，CloudMount 会逐字节比较两个版本，完全一样时不用你选：多余的副本先在这台 Mac 的废纸篓里留一份，再从文件夹里删除，服务器上的这个副本也会一起删除。共用这个文件夹的其他人将看不到它。有任何不同都不会自动处理。")
             }
             Section {
                 Toggle("同一个文件两边都改了时，让 AI 帮我看看该留哪个", isOn: Binding(get: { settings.aiAdvice }, set: { settings.setAIAdvice($0) }))
