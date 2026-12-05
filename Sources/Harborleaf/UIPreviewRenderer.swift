@@ -222,6 +222,7 @@ enum UIPreviewRenderer {
     /// An off-screen window draws AppKit-backed controls that `ImageRenderer` leaves blank.
     private static func render<Content: View>(_ view: Content, size: CGSize, to url: URL, settle: TimeInterval = 1.5) throws {
         let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height)
+            .harborleafLanguage(.selected)
             .background(Color(nsColor: .windowBackgroundColor)).tint(Theme.accent))
         host.frame = CGRect(origin: .zero, size: size)
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)

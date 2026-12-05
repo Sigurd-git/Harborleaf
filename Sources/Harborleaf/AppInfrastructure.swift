@@ -123,11 +123,11 @@ enum HostTrust {
 
 enum DisplayFormat {
     static func bytes(_ value: Int64) -> String {
-        // Digits for zero too: the default spells it out as a word.
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .binary
-        formatter.allowsNonnumericFormatting = false
-        return formatter.string(fromByteCount: max(0, value))
+        max(0, value).formatted(.byteCount(style: .binary, spellsOutZero: false).locale(HarborleafLanguage.selected.locale))
+    }
+    static func date(_ value: Date, date: Date.FormatStyle.DateStyle = .omitted,
+                     time: Date.FormatStyle.TimeStyle = .shortened) -> String {
+        value.formatted(Date.FormatStyle(date: date, time: time, locale: HarborleafLanguage.selected.locale))
     }
     static func speed(_ value: Double) -> String {
         guard value.isFinite, value >= 0, value < Double(Int64.max) else { return L("不可用") }

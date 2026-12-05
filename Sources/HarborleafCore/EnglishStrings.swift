@@ -3,6 +3,7 @@ enum EnglishStrings {
     static let values: [String: String] = [
         "语言": "Language",
         "跟随系统": "System Language",
+        "允许 Harborleaf 强制断开这个文件夹？": "Allow Harborleaf to force this folder to disconnect?",
         "无法打开应用锁：%1$@。请检查 %2$@ 的权限。": "Could not open the application lock: %1$@. Check the permissions for %2$@.",
         "Harborleaf 已在运行。请使用已有窗口或菜单栏图标管理连接。此窗口不会接管或停止另一个实例。": "Harborleaf is already running. Manage your connections in its existing window or menu bar panel. This window will leave the other instance running.",
         "无法取得应用锁：%1$@。": "Could not acquire the application lock: %1$@.",

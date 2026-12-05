@@ -465,7 +465,7 @@ struct ConnectionDetail: View {
         case "verify": return L("正在确认服务器是否已收到文件")
         case "retry":
             if let next = item.nextAttemptAt {
-                return L("等待自动重试 · ") + Date(timeIntervalSince1970: Double(next)).formatted(date: .omitted, time: .shortened)
+                return L("等待自动重试 · ") + DisplayFormat.date(Date(timeIntervalSince1970: Double(next)))
             }
             return L("等待自动重试")
         case "uploading": return item.total > 0 && item.bytes >= item.total ? L("正在确认服务器结果") : L("正在同步")
@@ -617,7 +617,7 @@ struct ConnectionDetail: View {
             Button { model.showTroubleshooting() } label: { Label(L("查看帮助"), systemImage: "questionmark.circle") }
             Spacer()
             if let sampled = model.sampleDates[profile.id] {
-                Text(L("状态更新于 \(sampled.formatted(date: .omitted, time: .standard))"))
+                Text(L("状态更新于 \(DisplayFormat.date(sampled, time: .standard))"))
                     .font(.caption).foregroundStyle(.tertiary)
             }
         }

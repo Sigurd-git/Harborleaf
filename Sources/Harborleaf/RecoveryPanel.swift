@@ -163,7 +163,7 @@ struct RecoveryPanel: View {
 
     /// Says when it happened: the result stays on screen for a while afterwards.
     static func headline(_ outcome: RecoveryOutcome) -> String {
-        HarborleafCore.L("同步已在 \(outcome.finishedAt.formatted(date: .omitted, time: .shortened)) 恢复")
+        HarborleafCore.L("同步已在 \(DisplayFormat.date(outcome.finishedAt)) 恢复")
     }
 
     /// Only what the check found at that moment, in the past tense. Nothing
@@ -363,7 +363,7 @@ struct ConflictDetails: View {
                 }
                 if let version, !version.isDirectory {
                     Text([DisplayFormat.bytes(version.size),
-                          version.modifiedAt > 0 ? L("修改于 ") + Date(timeIntervalSince1970: Double(version.modifiedAt)).formatted(date: .abbreviated, time: .shortened) : nil,
+                          version.modifiedAt > 0 ? L("修改于 ") + DisplayFormat.date(Date(timeIntervalSince1970: Double(version.modifiedAt)), date: .abbreviated) : nil,
                           version.complete ? nil : L("还没有完整下载到这台 Mac")].compactMap { $0 }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(.secondary)
                 }

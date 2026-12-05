@@ -1,6 +1,6 @@
 # Harborleaf on Linux
 
-[简体中文](linux.md) · [macOS user guide](guide.en.md)
+[简体中文](linux.md) · [macOS user guide](https://github.com/Sigurd-git/Harborleaf/blob/main/docs/guide.en.md)
 
 Harborleaf runs in the foreground and serves one connection over local NFSv3. Use a personal computer or isolated VM. Other local users who can reach the NFS port can request files. The management token protects only the control interface.
 

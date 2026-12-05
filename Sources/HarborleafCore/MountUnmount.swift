@@ -85,7 +85,7 @@ public enum MountUnmount {
         let result: ProcessOutput
         do {
             result = try await runner(URL(fileURLWithPath: "/usr/bin/osascript"),
-                                      ["-e", administratorScript, mountPath, String(device)], 180)
+                                      ["-e", administratorScript, mountPath, String(device), L("允许 Harborleaf 强制断开这个文件夹？")], 180)
         } catch is CancellationError { throw CancellationError() }
         catch {
             try Task.checkCancellation()
@@ -111,7 +111,7 @@ public enum MountUnmount {
         set target to quoted form of (item 1 of argv)
         set deviceID to quoted form of (item 2 of argv)
         set operation to "cd -P " & target & " && [ \"$(/usr/bin/stat -f %Ud .)\" = " & deviceID & " ] || exit 72; exec /sbin/umount -f -t nfs \"$PWD\""
-        set promptText to "允许 Harborleaf 强制断开这个文件夹？" & return & (item 1 of argv)
+        set promptText to (item 3 of argv) & return & (item 1 of argv)
         try
             do shell script operation with prompt promptText with administrator privileges
             return "unmounted"

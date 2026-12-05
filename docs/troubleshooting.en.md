@@ -1,6 +1,6 @@
 # Harborleaf troubleshooting
 
-[User guide](guide.en.md) · [简体中文](troubleshooting.md)
+[User guide](https://github.com/Sigurd-git/Harborleaf/blob/main/docs/guide.en.md) · [简体中文](troubleshooting.md)
 
 ## Connection fails
 

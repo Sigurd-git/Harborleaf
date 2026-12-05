@@ -11,7 +11,7 @@ Harborleaf 让 WebDAV、FTP / FTPS 和 SFTP 服务器上的文件夹出现在 Fi
 </p>
 
 <p align="center">
-  <a href="https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.20"><b>下载 0.2.20</b></a> ·
+  <a href="https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.21"><b>下载 0.2.21</b></a> ·
   <a href="docs/guide.md">使用指南</a> ·
   <a href="docs/linux.md">Linux 版</a> ·
   <a href="https://github.com/Sigurd-git/Harborleaf/blob/main/docs/media/harborleaf-demo.mp4">看 42 秒演示视频</a>
@@ -43,9 +43,9 @@ macOS 提供 Swift 桌面应用和 Finder 扩展。Linux 提供命令行客户�
 
 | 项目 | 状态 |
 | --- | --- |
-| 版本 | [0.2.20（build 26）预发布](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.20) |
+| 版本 | [0.2.21（build 27）预发布](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.21) |
 | 架构 | macOS 的发布目标为 Apple Silicon（arm64）。Linux 命令行在 x86_64 上构建和测试 |
-| 系统 | 二进制的部署目标为 macOS 14.0。候选版本于 2026 年 11 月 19 日在 macOS 27.0.1 上实测，macOS 14 至 26 待实机验收 |
+| 系统 | 二进制的部署目标为 macOS 14.0。GitHub Actions 使用 Apple Silicon macOS 15 验证候选安装包 |
 | 获取方式 | [GitHub Releases · 全部版本](https://github.com/Sigurd-git/Harborleaf/releases) 提供 macOS 安装包、Linux 命令行压缩包及 SHA-256 校验文件 |
 | 签名 | 本机构建和试用包使用 ad hoc 签名，未经 Apple 公证 |
 
@@ -53,11 +53,11 @@ macOS 提供 Swift 桌面应用和 Finder 扩展。Linux 提供命令行客户�
 
 ## 从哪里开始
 
-第一次使用请读 [使用指南](docs/guide.md)。它按安装、连接、确认文件已经下载完、暂停同步后编辑、继续同步后核对服务器的顺序走完全程。
+可在「设置 → 通用 → 语言」选择简体中文、English 或跟随系统。第一次使用请读 [使用指南](docs/guide.md)。它按安装、连接、确认文件已经下载完、暂停同步后编辑、继续同步后核对服务器的顺序走完全程。
 
 | 你的情况 | 入口 |
 | --- | --- |
-| 想下载安装包 | [下载当前版本（macOS / Linux）](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.20) |
+| 想下载安装包 | [下载当前版本（macOS / Linux）](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.21) |
 | 已经下载，需要安装步骤 | [macOS 安装指南](docs/guide.md#install-package) · [Linux 安装指南](docs/linux.md#install-package) |
 | 有源码，想自己构建 | [从源码构建并安装](docs/guide.md#install-source) |
 | 已经在用旧版 | [从旧版更新](docs/guide.md#update) |
