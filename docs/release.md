@@ -91,15 +91,21 @@ macOS 发行包使用 Sparkle。构建脚本从 Sparkle 官方发布页获取固
 
 ### GitHub 预发布
 
-本仓库的 GitHub Actions 标签构建从 `release.json` 读取 `preview_update_public_key`。按双平台流程生成并复核附件后，用同一把预发布私钥签署已验证的 DMG。签名使用 OpenSSL 3，私钥为 Ed25519 PEM 文件，保存在仓库外。保持仓库和对应 Release 的下载地址可以公开访问。
+预发布渠道使用 `release.json` 中的 `preview_update_public_key`。在保存原 Ed25519 PEM 私钥的维护机器上配置一次 GitHub Actions secret。请为路径指定私钥文件，私钥继续保存在仓库外。
 
 ```sh
-python3 scripts/sign-release-appcast.py --key "$HARBORLEAF_PREVIEW_SIGNING_KEY" \
-  "$dmg" "https://github.com/Sigurd-git/Harborleaf/releases/download/$tag/${dmg##*/}" \
-  build-manifest.json appcast.xml
+gh secret set HARBORLEAF_PREVIEW_SIGNING_KEY --repo Sigurd-git/Harborleaf < /path/to/existing-preview-key.pem
 ```
 
-`tag` 是发布标签，`dmg` 指向从发布草稿下载并验过 SHA-256 的安装包。在确认新版本的 DMG 已经公开可下载后，把签名的 `appcast.xml` 提交到默认分支的 `updates/macos-preview-updates/`。预发布公钥应随原密钥延续，已安装版本靠它来验证更新。
+通过 GitHub 发布已验收的预发布后，**Publish the signed macOS preview feed** 会自动将公开下载的 DMG 和构建清单与该标签的 CI 产物逐字节比对。它使用同一把密钥签署 DMG 和更新源，再将新更新源提交到默认分支。旧版 Harborleaf 根据已有公钥验证签名，再显示更新。保留原密钥并递增 `release.json` 的构建号。
+
+首次配置、回填已有 Release 或重试时，从默认分支手动运行同一工作流。选择希望用户通过应用内更新收到的已公开预发布版本。重跑会保留已经发布的更新版本或更高构建号。
+
+```sh
+gh workflow run update-preview-feed.yml --ref main -f tag=v0.2.22
+```
+
+每次发布后可以在 Actions 查看同步状态。流程需要能下载标签构建的产物，以及默认分支允许工作流提交签名的更新源。若使用 GitHub Actions 自带令牌发布 Release，请随后显式触发这个工作流。GitHub 对这个令牌引起的发布事件不会再启动其他工作流。
 
 ### 在维护者的 Mac 上发布签名 ZIP
 

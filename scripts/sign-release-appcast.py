@@ -63,8 +63,28 @@ def make_appcast(archive: Path, download: str, manifest: dict, key: Path) -> byt
     return content + SIGNATURE_BLOCK.format(signature=signature, length=len(content)).encode("ascii")
 
 
+def should_advance(appcast: Path, manifest: dict) -> bool:
+    """A queued or retried publication must never replace a newer feed."""
+    if not appcast.exists():
+        return True
+    items = XML.parse(appcast).findall("./channel/item")
+    builds = {}
+    for item in items:
+        version = item.findtext(f"{{{SPARKLE}}}version")
+        if not version or not version.isdecimal():
+            raise ValueError("The existing preview feed has an invalid build number")
+        builds[int(version)] = item.findtext(f"{{{SPARKLE}}}shortVersionString")
+    if not builds:
+        return True
+    candidate = int(manifest["build"])
+    if candidate in builds and builds[candidate] != manifest["version"]:
+        raise ValueError("Two releases share the same Sparkle build number")
+    return candidate > max(builds)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--advance", action="store_true", help="leave an equal or newer appcast in place")
     parser.add_argument("--key", type=Path, required=True, help="Ed25519 private key in PEM format")
     parser.add_argument("archive", type=Path)
     parser.add_argument("download", help="HTTPS URL that serves the archive bytes")
@@ -72,6 +92,9 @@ def main() -> None:
     parser.add_argument("appcast", type=Path)
     args = parser.parse_args()
     manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
+    if args.advance and not should_advance(args.appcast, manifest):
+        print(f"The preview feed already has build {manifest['build']} or newer.")
+        return
     args.appcast.write_bytes(make_appcast(args.archive, args.download, manifest, args.key))
 
 
