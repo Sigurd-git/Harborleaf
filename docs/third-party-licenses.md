@@ -21,6 +21,7 @@
 
 App 内以 ThirdPartyLicenses/README.md 和 manifest.json 为自包含索引；本文用于仓库核对，其相对链接只适用于仓库。
 
+macOS 应用内更新使用 Sparkle。打包时从固定版本的官方归档复制许可证到 `ThirdPartyLicenses/Sparkle-LICENSE.txt`。[Sparkle 源码与许可证](https://github.com/sparkle-project/Sparkle)
 
 ## 需单独保留的声明
 

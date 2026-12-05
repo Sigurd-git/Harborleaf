@@ -5,11 +5,13 @@ import SwiftUI
 @MainActor
 final class HarborleafAppDelegate: NSObject, NSApplicationDelegate {
     weak var model: AppModel?
+    let updater = AppUpdater()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // An unbundled `swift run` executable also needs a regular macOS activation policy.
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+        updater.start()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -45,6 +47,9 @@ struct HarborleafApp: App {
         }
         .defaultSize(width: 1040, height: 720)
         .commands {
+            CommandGroup(after: .appInfo) {
+                CheckForUpdatesButton(updater: appDelegate.updater)
+            }
             CommandGroup(replacing: .newItem) {
                 Button("新建连接…") { model.newProfile() }.keyboardShortcut("n")
                     .disabled(!model.storageReady || model.blocked)
@@ -72,7 +77,7 @@ struct HarborleafApp: App {
         }
         .menuBarExtraStyle(.window)
 
-        Settings { SettingsView(settings: model.settings) }
+        Settings { SettingsView(settings: model.settings, updater: appDelegate.updater) }
     }
 }
 

@@ -57,6 +57,27 @@ else
   provenance="此包使用 Developer ID 签名并通过 Apple 公证。"
 fi
 
+release_url=https://github.com/Sigurd-git/Harborleaf/releases
+sparkle=""
+if update_key=$(/usr/bin/plutil -extract SUPublicEDKey raw "$app/Contents/Info.plist" 2>/dev/null); then
+  signature_kind=$(/usr/bin/plutil -extract signature.kind raw "$manifest")
+  # An update from a Developer ID build is only distributed after notarization.
+  if [[ "$mode" != local || "$signature_kind" == adhoc ]]; then
+    sparkle="$lock/sparkle"
+    bash scripts/fetch-sparkle.sh "$sparkle"
+    default_account=harborleaf-updates
+    if [[ "$signature_kind" == adhoc ]]; then
+      default_account=harborleaf-preview-updates
+    fi
+    update_account="${HARBORLEAF_UPDATE_KEY_ACCOUNT:-$default_account}"
+    if ! signing_key=$("$sparkle/bin/generate_keys" --account "$update_account" -p) ||
+      [[ "$signing_key" != "$update_key" ]]; then
+      echo "The Sparkle Keychain account must match SUPublicEDKey in the built app." >&2
+      exit 2
+    fi
+  fi
+fi
+
 stage="$lock/package"
 mkdir -p "$stage/Documentation/docs"
 /usr/bin/ditto "$app" "$stage/Harborleaf.app"
@@ -121,16 +142,19 @@ if [[ "$mode" == distribution ]]; then
   /usr/sbin/spctl --assess --type open --context context:primary-signature "$dmg"
 fi
 
-verify_payload() {
-  local directory="$1" unpacked="$1/Harborleaf.app"
+verify_app() {
+  local unpacked="$1"
   /usr/bin/codesign --verify --deep --strict "$unpacked"
   "$harborleaf_uv" run --locked python scripts/release-manifest.py "$unpacked" "$manifest" \
     --verify-copy ${flags[@]+"${flags[@]}"}
-  "$harborleaf_uv" run --locked python scripts/verify-release-artifacts.py "$directory" "$manifest"
   if [[ "$mode" == distribution ]]; then
     /usr/bin/xcrun stapler validate "$unpacked"
     /usr/bin/syspolicy_check distribution "$unpacked"
   fi
+}
+verify_payload() {
+  verify_app "$1/Harborleaf.app"
+  "$harborleaf_uv" run --locked python scripts/verify-release-artifacts.py "$1" "$manifest"
 }
 mkdir "$lock/unpacked" "$mount_path"
 /usr/bin/ditto -x -k "$zip" "$lock/unpacked"
@@ -142,6 +166,18 @@ verify_payload "$mount_path"
 /usr/bin/hdiutil detach "$mount_path"
 mounted=0
 
+if [[ -n "$sparkle" ]]; then
+  updates="$lock/$base-updates"
+  update_zip="$updates/$base-update.zip"
+  mkdir "$updates" "$lock/unpacked-update"
+  /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$stage/Harborleaf.app" "$update_zip"
+  /usr/bin/ditto -x -k "$update_zip" "$lock/unpacked-update"
+  verify_app "$lock/unpacked-update/Harborleaf.app"
+  "$sparkle/bin/generate_appcast" --account "$update_account" --maximum-deltas 0 \
+    --download-url-prefix "$release_url/download/v$version/" --link "$release_url/tag/v$version" "$updates"
+  "$sparkle/bin/sign_update" --account "$update_account" --verify "$updates/appcast.xml"
+fi
+
 (
   cd "$lock"
   /usr/bin/shasum -a 256 "$base.dmg" "$base.zip" > SHA256SUMS.txt
@@ -150,5 +186,10 @@ mounted=0
 mv "$dmg" "$zip" "$lock/SHA256SUMS.txt" "$output/"
 if [[ "$mode" == distribution ]]; then
   mv "$lock/notarization.txt" "$output/$base-notarization.txt"
+fi
+if [[ -n "$sparkle" ]]; then
+  mkdir -p "$output/$base-updates"
+  mv "$update_zip" "$updates/appcast.xml" "$output/$base-updates/"
+  echo "Prepared signed in-app update: $output/$base-updates"
 fi
 echo "Packaged and verified: $output/$base.{dmg,zip}"

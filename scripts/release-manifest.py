@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import fnmatch
 import hashlib
 import json
@@ -21,6 +22,13 @@ EXECUTABLES = (
     "Resources/harborleaf-service",
     "Resources/rclone",
     "PlugIns/HarborleafFinder.appex/Contents/MacOS/HarborleafFinder",
+)
+SPARKLE = Path("Frameworks/Sparkle.framework")
+SPARKLE_HELPERS = (
+    ("Autoupdate", ""),
+    ("Updater.app", "Contents/MacOS/Updater"),
+    ("XPCServices/Downloader.xpc", "Contents/MacOS/Downloader"),
+    ("XPCServices/Installer.xpc", "Contents/MacOS/Installer"),
 )
 
 
@@ -109,6 +117,44 @@ def code_entitlements(bundle: Path) -> dict:
     return plistlib.loads(content)
 
 
+def updater_manifest(contents: Path, info: dict, architecture: str) -> dict:
+    framework = contents / SPARKLE
+    version_directory = framework / "Versions/Current"
+    host = contents / EXECUTABLES[0]
+    links = run("/usr/bin/otool", "-L", str(host))
+    load_commands = run("/usr/bin/otool", "-l", str(host))
+    if ("@rpath/Sparkle.framework/" not in links
+            or "path @executable_path/../Frameworks (offset " not in load_commands):
+        raise ValueError("Harborleaf must load Sparkle from its bundled Frameworks directory")
+
+    binaries = (framework / "Sparkle", *(version_directory / bundle / executable
+                                         for bundle, executable in SPARKLE_HELPERS))
+    for executable in binaries:
+        if architecture not in run("/usr/bin/lipo", "-archs", str(executable)).split():
+            raise ValueError(f"{executable.name} has no {architecture} slice")
+
+    settings = ("SUFeedURL", "SUPublicEDKey", "SUEnableAutomaticChecks", "SUAllowsAutomaticUpdates",
+                "SUVerifyUpdateBeforeExtraction", "SURequireSignedFeed", "SUSignedFeedFailureExpirationInterval")
+    configuration = {key: info[key] for key in settings if key in info}
+    if configuration:
+        public_key = info.get("SUPublicEDKey", "")
+        if (len(configuration) != len(settings)
+                or not info["SUFeedURL"].startswith("https://")
+                or len(base64.b64decode(public_key, validate=True)) != 32
+                or info["SUEnableAutomaticChecks"] is not True
+                or info["SUAllowsAutomaticUpdates"] is not False
+                or info["SUVerifyUpdateBeforeExtraction"] is not True
+                or info["SURequireSignedFeed"] is not True
+                or info["SUSignedFeedFailureExpirationInterval"] != 0):
+            raise ValueError("Invalid in-app update settings")
+    return {
+        "version": read_plist(framework / "Resources/Info.plist")["CFBundleShortVersionString"],
+        "binaries": {str(path.relative_to(contents)): digest(path) for path in binaries},
+        "license_sha256": digest(contents / "Resources/ThirdPartyLicenses/Sparkle-LICENSE.txt"),
+        "configuration": configuration,
+    }
+
+
 def app_manifest(app: Path, release: dict) -> dict:
     info = read_plist(app / "Contents/Info.plist")
     extension = app / "Contents/PlugIns/HarborleafFinder.appex"
@@ -145,11 +191,13 @@ def app_manifest(app: Path, release: dict) -> dict:
     finder_symbols = run("/usr/bin/xcrun", "nm", "-m", str(app / "Contents" / EXECUTABLES[-1]))
     if "external _NSExtensionMain" not in finder_symbols:
         raise ValueError("Finder extension is missing the system extension entry point")
+    architecture = architectures.pop()
     return {
         **release,
-        "architecture": architectures.pop(),
+        "architecture": architecture,
         "executables": executables,
         "signature": codesign_details(app),
+        "sparkle": updater_manifest(app / "Contents", info, architecture),
         "licensing_sha256": digest(app / "Contents/Resources/ThirdPartyLicenses/manifest.json"),
         "troubleshooting_sha256": digest(app / "Contents/Resources/troubleshooting.md"),
     }
@@ -164,6 +212,8 @@ def require_distribution(app: Path, build: dict) -> None:
         raise ValueError(f"Distribution currently requires {build['release_architecture']}")
     contents = app / "Contents"
     nested = [contents / item for item in EXECUTABLES[1:-1]]
+    framework = contents / SPARKLE
+    nested.extend([framework, *(framework / "Versions/Current" / bundle for bundle, _ in SPARKLE_HELPERS)])
     finder = contents / "PlugIns/HarborleafFinder.appex"
     signature = build["signature"]
     for code in (app, finder, *nested):

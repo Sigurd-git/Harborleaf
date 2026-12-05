@@ -152,10 +152,12 @@ struct SettingsView: View {
     enum Pane: Hashable { case general, conflicts }
 
     @ObservedObject var settings: AppSettings
+    private let updater: AppUpdater?
     @State private var pane: Pane
 
-    init(settings: AppSettings, pane: Pane = .general) {
+    init(settings: AppSettings, pane: Pane = .general, updater: AppUpdater? = nil) {
         self.settings = settings
+        self.updater = updater
         _pane = State(initialValue: pane)
     }
 
@@ -202,6 +204,7 @@ struct SettingsView: View {
                 }
             }
             Section { FinderExtensionStatus() }
+            if let updater { UpdateSettingsSection(updater: updater) }
             if !settings.message.isEmpty {
                 Section { Text(settings.message).foregroundStyle(.orange).textSelection(.enabled) }
             }

@@ -79,3 +79,27 @@ bash scripts/package-release.sh --notarize
 GitHub Actions 生成候选包。正式 Release 草稿上传签名包及 `SHA256SUMS.txt` 后，从草稿重新下载并核对哈希。保留下载隔离标记，在声明的最低系统上安装。记录安装、首次挂载、Finder 右键、离线内容就绪及暂停和继续同步后的字节核对。验证期间保持宿主 Mac 联网。
 
 回退测试使用独立连接。在旧版停止服务后，备份应用、连接配置、数据库、WAL、缓存、冲突副本与待写回队列。记录文件哈希、固定规则和操作 ID，升级后恢复备份，再逐项复核。迁移和回退应都使用测试连接，正式连接的数据保留位置可查阅迁移说明。[迁移与数据备份](migration-0.2.md)
+
+## 发布应用内更新
+
+macOS 发行包使用 Sparkle。构建脚本从 Sparkle 官方发布页获取固定版本并核对 SHA-256。构建时通过 `HARBORLEAF_UPDATE_PUBLIC_KEY` 写入该渠道的 Sparkle Ed25519 公钥后，应用才显示「检查更新…」。Sparkle 用这个公钥验证更新源和 ZIP，在解包前验签。它比较 `release.json` 中的 `build`，每次发布都要递增它，同时更新 `version` 和对应的 Git 标签。
+
+| 包 | Sparkle 钥匙串账户 | 存放 `appcast.xml` 的 GitHub Release 标签 |
+| --- | --- | --- |
+| Developer ID 签名且已公证的正式包 | `harborleaf-updates` | `macos-updates` |
+| ad hoc 签名的公开试用包 | `harborleaf-preview-updates` | `macos-preview-updates` |
+
+首次在维护者的 Mac 上准备对应渠道的密钥。下面以试用渠道为例。私钥由 Sparkle 存进当前用户的钥匙串，需要备份到安全的位置，后续版本继续使用同一把密钥。
+
+```sh
+bash scripts/fetch-sparkle.sh "$PWD/.test-work/sparkle"
+export HARBORLEAF_UPDATE_KEY_ACCOUNT=harborleaf-preview-updates
+.test-work/sparkle/bin/generate_keys --account "$HARBORLEAF_UPDATE_KEY_ACCOUNT"
+export HARBORLEAF_UPDATE_PUBLIC_KEY="$(.test-work/sparkle/bin/generate_keys --account "$HARBORLEAF_UPDATE_KEY_ACCOUNT" -p)"
+```
+
+按对应渠道构建和打包。正式包使用 `--notarize`，试用包用普通打包命令。脚本会在输出目录的 `<包名>-updates/` 下生成仅含 App 的 `*-update.zip` 和签名的 `appcast.xml`。无公钥的常规候选包继续只生成手动安装包。
+
+1. 把 `*-update.zip` 与手动安装包一起上传到版本的 GitHub Release（`v<版本>`），发布后确认 ZIP 的下载地址可用。
+2. 将 `appcast.xml` 上传到渠道对应的 Release。首次创建该 Release 时，使用固定的渠道标签并标记为预发布；之后用新文件替换同名附件。保持渠道标签和文件名不变。
+3. 用同一渠道、已启用自动更新的较早构建验证「检查更新 → 安装并重新打开」。确认已挂载的测试连接能安全断开、正在使用的卷会阻止退出、重启后的版本和 Finder 扩展正确。当前已发布的 0.2.19 用户需先手动安装一次带应用内更新的版本。

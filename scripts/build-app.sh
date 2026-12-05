@@ -34,11 +34,27 @@ build=$(/usr/bin/plutil -extract build raw release.json)
 minimum=$(/usr/bin/plutil -extract minimum_macos raw release.json)
 go_toolchain=$(/usr/bin/plutil -extract go_toolchain raw release.json)
 rclone_version=$(/usr/bin/plutil -extract version raw Vendor/rclone/manifest.json)
+identity="${HARBORLEAF_SIGN_IDENTITY:--}"
+update_key="${HARBORLEAF_UPDATE_PUBLIC_KEY:-}"
+if [[ -n "$update_key" ]]; then
+  [[ "$update_key" =~ ^[A-Za-z0-9+/]{43}=$ ]] || {
+    echo "HARBORLEAF_UPDATE_PUBLIC_KEY must be a Sparkle Ed25519 public key." >&2; exit 2;
+  }
+  [[ "$arch" == "$(/usr/bin/plutil -extract release_architecture raw release.json)" ]] || {
+    echo "In-app updates require the macOS release architecture." >&2; exit 2;
+  }
+  update_tag=macos-updates
+  if [[ "$identity" == "-" ]]; then
+    update_tag=macos-preview-updates
+  fi
+fi
 [[ $(cat Engine/third_party/rclone/VERSION) == "v$rclone_version" ]] || {
   echo "Vendored rclone version differs from Vendor/rclone/manifest.json." >&2
   exit 2
 }
 "$harborleaf_uv" run --locked python scripts/release-manifest.py --capture-inputs "$stage/build-inputs.json"
+sparkle="$stage/sparkle"
+bash scripts/fetch-sparkle.sh "$sparkle"
 
 # Explicit C and linker targets prevent a new SDK from setting the deployment minimum.
 export MACOSX_DEPLOYMENT_TARGET="$minimum"
@@ -56,11 +72,12 @@ export CGO_LDFLAGS="-mmacosx-version-min=$minimum"
 )
 
 swift_build=(/usr/bin/swift build --scratch-path "$output/.swift-build" -c release --arch "$arch")
-"${swift_build[@]}" --product Harborleaf
 "${swift_build[@]}" --product harborleafctl
+"${swift_build[@]}" --product Harborleaf -Xswiftc -F -Xswiftc "$sparkle" \
+  -Xlinker -rpath -Xlinker @executable_path/../Frameworks
 binary_dir=$("${swift_build[@]}" --show-bin-path)
 app="$stage/Harborleaf.app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks"
 cp "$binary_dir/Harborleaf" "$binary_dir/harborleafctl" "$app/Contents/MacOS/"
 cp "$stage/rclone" "$stage/harborleaf-service" "$app/Contents/Resources/"
 cp LICENSE "$app/Contents/Resources/LICENSE"
@@ -76,6 +93,9 @@ ENGINE
 cp release.json "$app/Contents/Resources/release.json"
 cp docs/troubleshooting.md "$app/Contents/Resources/troubleshooting.md"
 /usr/bin/ditto Vendor/licenses "$app/Contents/Resources/ThirdPartyLicenses"
+cp "$sparkle/LICENSE" "$app/Contents/Resources/ThirdPartyLicenses/Sparkle-LICENSE.txt"
+sparkle_framework="$app/Contents/Frameworks/Sparkle.framework"
+/usr/bin/ditto "$sparkle/Sparkle.framework" "$sparkle_framework"
 "$harborleaf_uv" run --locked python scripts/release-manifest.py --prepare-licenses "$app" \
   --go-binary "$go_binary"
 /usr/bin/swift scripts/make-icon.swift "$stage/AppIcon.iconset"
@@ -101,8 +121,18 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict></plist>
 PLIST
+if [[ -n "$update_key" ]]; then
+  info="$app/Contents/Info.plist"
+  /usr/bin/plutil -insert SUFeedURL -string \
+    "https://github.com/Sigurd-git/Harborleaf/releases/download/$update_tag/appcast.xml" "$info"
+  /usr/bin/plutil -insert SUPublicEDKey -string "$update_key" "$info"
+  /usr/bin/plutil -insert SUEnableAutomaticChecks -bool YES "$info"
+  /usr/bin/plutil -insert SUAllowsAutomaticUpdates -bool NO "$info"
+  /usr/bin/plutil -insert SUVerifyUpdateBeforeExtraction -bool YES "$info"
+  /usr/bin/plutil -insert SURequireSignedFeed -bool YES "$info"
+  /usr/bin/plutil -insert SUSignedFeedFailureExpirationInterval -integer 0 "$info"
+fi
 
-identity="${HARBORLEAF_SIGN_IDENTITY:--}"
 sign_flags=()
 app_entitlements=()
 if [[ "$identity" != "-" ]]; then
@@ -116,6 +146,13 @@ fi
 if [[ -n "${HARBORLEAF_APP_PROVISIONING_PROFILE:-}" ]]; then
   cp "$HARBORLEAF_APP_PROVISIONING_PROFILE" "$app/Contents/embedded.provisionprofile"
 fi
+# Sign from the inside out so that the framework and host seal their nested code.
+sparkle_version="$sparkle_framework/Versions/Current"
+for component in "$sparkle_version/Autoupdate" "$sparkle_version/Updater.app" "$sparkle_version"/XPCServices/*.xpc; do
+  /usr/bin/codesign --force --sign "$identity" ${sign_flags[@]+"${sign_flags[@]}"} \
+    --preserve-metadata=identifier,entitlements "$component"
+done
+/usr/bin/codesign --force --sign "$identity" ${sign_flags[@]+"${sign_flags[@]}"} "$sparkle_framework"
 /usr/bin/codesign --force --sign "$identity" ${sign_flags[@]+"${sign_flags[@]}"} --identifier com.sigurd.harborleaf.engine "$app/Contents/Resources/rclone"
 /usr/bin/codesign --force --sign "$identity" ${sign_flags[@]+"${sign_flags[@]}"} --identifier com.sigurd.harborleaf.offline-service "$app/Contents/Resources/harborleaf-service"
 /usr/bin/codesign --force --sign "$identity" ${sign_flags[@]+"${sign_flags[@]}"} --identifier com.sigurd.harborleaf.ctl "$app/Contents/MacOS/harborleafctl"

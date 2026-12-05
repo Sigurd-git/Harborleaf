@@ -4,6 +4,12 @@
 
 macOS 安装包在 Apple Silicon 上构建。各版记录的系统环境以记录正文为准。
 
+## 0.2.20（build 26）预发布
+
+- macOS 新增应用内更新。应用会自动检查已签名的新版本。也可以从 macOS 菜单栏选择「Harborleaf → 检查更新…」。确认安装后，Harborleaf 在安全退出后安装更新并重新打开。
+- 已安装 0.2.19 的用户需先手动安装一次新版。之后可在「设置 → 通用 → 软件更新」管理自动检查。
+- 同一 Release 提供 macOS arm64 的 DMG、ZIP 和 Linux x86_64 的命令行压缩包。macOS 试用包使用 ad hoc 签名，未经 Apple 公证。
+
 ## 0.2.19（build 25）预发布
 
 - 同一[发布页](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.19)提供 macOS arm64 的 DMG、ZIP 和 Linux x86_64 命令行压缩包。macOS 试用包采用 ad hoc 签名，未经 Apple 公证。
