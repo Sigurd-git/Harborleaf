@@ -1,0 +1,19 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+  <channel>
+    <title>Harborleaf</title>
+    <item>
+      <title>Harborleaf 0.2.20</title>
+      <pubDate>Sat, 05 Dec 2026 07:25:11 GMT</pubDate>
+      <sparkle:version>26</sparkle:version>
+      <sparkle:shortVersionString>0.2.20</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <enclosure url="https://github.com/Sigurd-git/Harborleaf/releases/download/v0.2.20/Harborleaf-0.2.20-arm64-local.dmg" length="52753840" type="application/octet-stream" sparkle:edSignature="NWN6LbWJr40Jqpc34oII4oKPvkmmLlXxiI45mABVbr9tK59drziQ1IQaLjFEzJ9zIYbWvAT8FPa2gv1JlRcsCg==" />
+    </item>
+  </channel>
+</rss>
+<!-- sparkle-signatures:
+edSignature: HUl1p04EFPI388E/BN82NP0WkXP50xT0uF38bgSOOMvbLhAHbDci9PD3YVaxAYCSHNtyAnncSc3GKWPvdmUJCA==
+length: 853
+-->
