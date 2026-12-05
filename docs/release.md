@@ -4,7 +4,7 @@
 
 ## 双平台 GitHub Release
 
-每个 Release 同时交付 macOS arm64 和 Linux x86_64。推送与 `release.json` 一致的 `v<版本>` 标签后，等待该标签的两项 GitHub Actions 检查通过。macOS 作业校验 DMG 和 ZIP，并演练上传故障恢复。Linux 作业在 Ubuntu 24.04 上构建 CLI，将二进制、使用指南和许可证打成 tar.gz，再用解包后的程序实际挂载、读写和卸载。
+每个 Release 同时交付 macOS arm64 和 Linux x86_64。推送与 `release.json` 一致的 `v<版本>` 标签后，等待该标签的两项 GitHub Actions 检查通过。macOS 作业校验 DMG 和 ZIP，并演练上传故障恢复。Linux 作业在 Ubuntu 24.04 上构建命令行工具并测试 GTK 桌面应用。打包后重新解压，验证桌面安装和语言设置，并用测试服务实际挂载、离线编辑、合并冲突、同步和卸载。
 
 从同一次标签运行下载 `harborleaf-candidate-arm64` 和 `harborleaf-linux-x86_64`。先用 macOS 产物中的 `SHA256SUMS.txt` 校验两份候选包，再把 DMG、ZIP 和 Linux tar.gz 放在同一目录，在其中运行以下命令生成统一校验文件：
 

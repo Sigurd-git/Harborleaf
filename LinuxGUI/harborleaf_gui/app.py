@@ -298,7 +298,8 @@ class MainWindow(Gtk.ApplicationWindow):
         controls.pack_start(self.pause_button, False, False, 0)
         self.retry_button = button(self.t("Retry Uploads"), lambda: self.file_action(connection, "retry"))
         controls.pack_start(self.retry_button, False, False, 0)
-        controls.pack_end(button(self.t("Export Pending Changes…"), lambda: self.export(connection)), False, False, 0)
+        self.export_button = button(self.t("Export Pending Changes…"), lambda: self.export(connection))
+        controls.pack_end(self.export_button, False, False, 0)
         page.pack_start(controls, False, False, 0)
         self.transfer_store = Gtk.ListStore(str, str, int)
         view = Gtk.TreeView(model=self.transfer_store)
@@ -344,6 +345,7 @@ class MainWindow(Gtk.ApplicationWindow):
         self.pause_button.set_label(self.t("Resume Sync" if snapshot.get("paused") else "Pause Sync"))
         self.pause_button.set_sensitive(active and not busy and not blocked)
         self.retry_button.set_sensitive(active and not busy and not blocked)
+        self.export_button.set_sensitive(active and not busy)
         for widget in self.file_buttons:
             widget.set_sensitive(active and not busy)
         self.file_buttons[1].set_sensitive(active and not busy and not read_only and not blocked)
@@ -655,7 +657,7 @@ class MainWindow(Gtk.ApplicationWindow):
         if selected:
             self._job(connection.id, lambda: self.service.action(connection, "export", path=selected[0]),
                       lambda receipt: self.feedback.set_text(self.t("Saved local copies to {path}.",
-                                                                    path=receipt.get("exportPath", selected[0]))))
+                                                                    path=receipt["directory"])))
 
     def verify(self, connection):
         if not self._message("Verify that this is the same shared folder?",

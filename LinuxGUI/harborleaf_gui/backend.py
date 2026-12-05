@@ -232,7 +232,7 @@ class Service:
         profile = self.credentials(connection)
         self._status(profile)
         result = self._request(profile, "action", {"action": action, **fields}, timeout=180 if action in {"import", "export", "evict"} else 30)
-        if action != "export" and not result.get("ok"):
+        if not result.get("ok"):
             raise ServiceError("action_failed")
         return result
 

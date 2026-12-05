@@ -255,6 +255,14 @@ class IsolatedDesktop(unittest.TestCase):
         self.service.action(connection, "resume")
         wait_for(lambda: not self.service.status(connection)["online"], "detect the unavailable fixture endpoint")
         self.assertEqual((self.remote / "project.txt").read_bytes(), original)
+        destination = self.root / "recovery"
+        destination.mkdir()
+        receipt = self.service.action(connection, "export", path=str(destination))
+        saved = Path(receipt["directory"])
+        self.assertEqual(saved.parent, destination)
+        manifest = json.loads((saved / "manifest.json").read_text())
+        record = next(file for file in manifest["files"] if file["path"] == "project.txt" and file["complete"])
+        self.assertEqual((saved / record["output"]).read_bytes(), local)
         if not CONTROL_ONLY:
             self.assertEqual((connection.mount / "project.txt").read_bytes(), local)
 
