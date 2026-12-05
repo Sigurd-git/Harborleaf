@@ -1,0 +1,9 @@
+[project]
+name = "harborleaf-protocol-fixtures"
+version = "0.1.0"
+description = "Independent local protocol servers for Harborleaf integration tests; not shipped in the app"
+requires-python = ">=3.11"
+dependencies = ["asyncssh>=2.20,<3", "cheroot>=10,<12", "pyftpdlib>=2,<3", "wsgidav>=4.3,<5"]
+
+[tool.uv]
+package = false

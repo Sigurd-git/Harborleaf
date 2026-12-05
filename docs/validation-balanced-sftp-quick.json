@@ -1,0 +1,54 @@
+{
+  "date" : "2026-10-14T07:26:39Z",
+  "engineVersion" : "rclone v1.75.2",
+  "machine" : "Apple Silicon macOS (local loopback)",
+  "results" : [
+    {
+      "checks" : [
+        "bad-credentials-preflight-rejected",
+        "real-nfs-mount",
+        "rc-unauthenticated-denied",
+        "mismatched-host-key-rejected",
+        "live-worker-adoption",
+        "unicode-read",
+        "large-cold-sha256",
+        "large-warm-sha256",
+        "partial-edit-sha256",
+        "temporary-file-rename-save",
+        "rename",
+        "delete",
+        "atomic-overwrite-existing-remote-sha256",
+        "32-small-files-remote-byte-verification",
+        "direct-batch-upload-remote-byte-verification",
+        "offline-write-retained",
+        "outage-retry-remote-sha256",
+        "busy-unmount-refused",
+        "dead-worker-reconnectable",
+        "dirty-cache-crash-recovery-remote-sha256",
+        "mounted-worker-crash-normal-recovery",
+        "nfs-endpoint-preserved-after-crash",
+        "mounted-restart-new-remote-file-read",
+        "safe-unmount-and-drain",
+        "readonly-direct-upload-rejected"
+      ],
+      "directBatchUploadSeconds" : 1.0612075000535697,
+      "directoryColdMilliseconds" : 7.007416686974466,
+      "directoryWarmP95Milliseconds" : 0.12204167433083057,
+      "largeFileColdMiBPerSecond" : 205.82351901471196,
+      "largeFileMiB" : 8,
+      "largeFileWarmMiBPerSecond" : 6155.819079171316,
+      "performanceMode" : "balanced",
+      "protocolName" : "SFTP",
+      "smallFileBytes" : 4096,
+      "smallFileCount" : 32,
+      "smallFileRemoteCommitSeconds" : 2.262478749966249,
+      "smallFileSaveSeconds" : 0.04097254166845232
+    }
+  ],
+  "scope" : "Independent local servers; real system NFS mounts. Warm reads include OS and VFS caches. Not a WAN benchmark or a comparison with the third-party client.",
+  "serverImplementations" : [
+    "WsgiDAV + Cheroot",
+    "pyftpdlib",
+    "AsyncSSH"
+  ]
+}

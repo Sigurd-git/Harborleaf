@@ -1,0 +1,11 @@
+{
+  "version": "1.75.2",
+  "license": "MIT",
+  "source": "https://github.com/rclone/rclone/releases/tag/v1.75.2",
+  "arm64": {
+    "sha256": "610ab7d48615135dfc60b763858b11a426a0d3d1160c1bb76fb0ae6011b02edd"
+  },
+  "amd64": {
+    "sha256": "574e1f31cf1c464e5fb0325cb66fcbdeaf1efa1802bd9b17f13c256fd74b6561"
+  }
+}

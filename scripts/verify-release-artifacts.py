@@ -1,0 +1,85 @@
+"""Verify Harborleaf package contents after opening each generated archive."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+ROOT = Path(__file__).resolve().parent.parent
+DOCUMENTS = ("README.md", "CHANGELOG.md", "docs/guide.md", "docs/troubleshooting.md", "docs/linux.md", "LICENSE")
+ENTRY = "安装与迁移.md"
+
+
+def verify_docs(root: Path) -> None:
+    allowed = (root / ENTRY, *(root / "Documentation" / item for item in DOCUMENTS))
+    for source in allowed:
+        body = source.read_text(encoding="utf-8")
+        if re.search(r"(?:/Users/|/Volumes/)[^\s/`]+/", body):
+            raise ValueError(f"Local user or volume path in {source.name}")
+        for link in re.findall(r"\[[^\]]+\]\(\s*(?:<([^>]+)>|([^\s)]+))", body):
+            target = urlsplit(next(part for part in link if part))
+            if target.scheme or not target.path:
+                continue
+            path = (source.parent / unquote(target.path)).resolve()
+            if not path.is_relative_to(root) or not path.exists():
+                raise ValueError(f"Broken local link in {source.name}: {target.path}")
+
+
+def verify(root: Path, expected_manifest: Path) -> None:
+    actual_manifest = root / "Documentation/build-manifest.json"
+    if (not actual_manifest.is_file() or
+            actual_manifest.read_bytes() != expected_manifest.read_bytes()):
+        raise ValueError("Packaged build manifest differs from generated manifest")
+    manifest = json.loads(actual_manifest.read_text())
+    resources = root / "Harborleaf.app/Contents/Resources"
+    entry = (root / ENTRY).read_text()
+    if f"Harborleaf {manifest['version']}" not in entry:
+        raise ValueError("Installation guide version differs from the app")
+    shortcut = root / "Applications"
+    if not shortcut.is_symlink() or shortcut.readlink() != Path("/Applications"):
+        raise ValueError("Expected Applications symlink")
+    for name in DOCUMENTS:
+        path = root / "Documentation" / name
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        if digest != manifest["source_files"][name]:
+            raise ValueError(f"Packaged documentation differs from build sources: {name}")
+    if (resources / "troubleshooting.md").read_bytes() != (
+            root / "Documentation/docs/troubleshooting.md").read_bytes():
+        raise ValueError("In-app troubleshooting differs from packaged guide")
+    if (resources / "LICENSE").read_bytes() != (root / "Documentation/LICENSE").read_bytes():
+        raise ValueError("In-app license differs from packaged license")
+    verify_docs(root)
+    license_paths = [name for name in manifest["source_files"] if name.startswith("Vendor/licenses/")]
+    if not license_paths:
+        raise ValueError("No third-party license sources in build")
+    for name in license_paths:
+        packaged = resources / "ThirdPartyLicenses" / name.removeprefix("Vendor/licenses/")
+        with packaged.open("rb") as source:
+            digest = hashlib.file_digest(source, "sha256").hexdigest()
+        expected = (manifest["licensing_sha256"] if name == "Vendor/licenses/manifest.json"
+                    else manifest["source_files"][name])
+        if digest != expected:
+            raise ValueError(f"Changed third-party license: {name}")
+    packaged_docs = sorted(path.relative_to(root / "Documentation").as_posix()
+                           for path in (root / "Documentation").rglob("*") if path.is_file())
+    if packaged_docs != sorted([*DOCUMENTS, "build-manifest.json"]):
+        raise ValueError("Unexpected documentation in distribution payload")
+    print("Verified installation guide, package references, app resources and third-party licenses")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("build_manifest", type=Path)
+    args = parser.parse_args()
+    try:
+        verify(args.directory.resolve(), args.build_manifest)
+    except (ValueError, OSError, KeyError) as error:
+        raise SystemExit(str(error)) from None
+
+
+if __name__ == "__main__":
+    main()

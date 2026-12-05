@@ -1,0 +1,9 @@
+{
+  "alias": "existing-host-alias",
+  "alias_anonymized": true,
+  "read_only_directory_preflight_passed": true,
+  "mux_session_confirmed": true,
+  "same_master_pid": true,
+  "remote_writes": false,
+  "directory_names_recorded": false
+}

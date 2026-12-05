@@ -1,0 +1,206 @@
+[
+  {
+    "name": "webdav-final",
+    "arguments": [
+      "--kind",
+      "webdav",
+      "--files",
+      "4096",
+      "--cold-files",
+      "32",
+      "--directory-ttl",
+      "30"
+    ],
+    "report": "docs/validation-offline-webdav-final-0.2.json",
+    "exit_code": 0,
+    "elapsed_seconds": 156.99105554202106
+  },
+  {
+    "name": "webdav-20ms",
+    "arguments": [
+      "--kind",
+      "webdav",
+      "--files",
+      "4096",
+      "--cold-files",
+      "32",
+      "--directory-ttl",
+      "30",
+      "--delay-ms",
+      "20",
+      "--online-only"
+    ],
+    "report": "docs/validation-offline-webdav-20ms-0.2.json",
+    "exit_code": 0,
+    "elapsed_seconds": 132.2177665840136
+  },
+  {
+    "name": "webdav-80ms",
+    "arguments": [
+      "--kind",
+      "webdav",
+      "--files",
+      "4096",
+      "--cold-files",
+      "32",
+      "--directory-ttl",
+      "30",
+      "--delay-ms",
+      "80",
+      "--online-only"
+    ],
+    "report": "docs/validation-offline-webdav-80ms-0.2.json",
+    "exit_code": 1,
+    "elapsed_seconds": 192.9586712080054
+  },
+  {
+    "name": "webdav-80ms",
+    "arguments": [
+      "--kind",
+      "webdav",
+      "--files",
+      "4096",
+      "--cold-files",
+      "32",
+      "--directory-ttl",
+      "30",
+      "--delay-ms",
+      "80",
+      "--online-only",
+      "--remote-deadline",
+      "600"
+    ],
+    "report": "docs/validation-offline-webdav-80ms-0.2.json",
+    "exit_code": 0,
+    "elapsed_seconds": 355.0683940839954
+  },
+  {
+    "name": "webdav-rate4096",
+    "arguments": [
+      "--kind",
+      "webdav",
+      "--files",
+      "128",
+      "--cold-files",
+      "32",
+      "--rate-kib",
+      "4096"
+    ],
+    "report": "docs/validation-offline-webdav-rate4096-0.2.json",
+    "exit_code": 0,
+    "elapsed_seconds": 43.507187417009845
+  },
+  {
+    "name": "webdav-unconditional",
+    "arguments": [
+      "--kind",
+      "webdav",
+      "--files",
+      "128",
+      "--cold-files",
+      "32",
+      "--ignore-conditions"
+    ],
+    "report": "docs/validation-offline-webdav-unconditional-0.2.json",
+    "exit_code": 0,
+    "elapsed_seconds": 15.280831457988825
+  },
+  {
+    "name": "sftp-final",
+    "arguments": [
+      "--kind",
+      "sftp",
+      "--files",
+      "4096",
+      "--cold-files",
+      "32",
+      "--directory-ttl",
+      "30"
+    ],
+    "report": "docs/validation-offline-sftp-final-0.2.json",
+    "exit_code": 1,
+    "elapsed_seconds": 192.36810779199004
+  },
+  {
+    "name": "sftp-final",
+    "arguments": [
+      "--kind",
+      "sftp",
+      "--files",
+      "4096",
+      "--cold-files",
+      "32",
+      "--directory-ttl",
+      "30",
+      "--remote-deadline",
+      "600"
+    ],
+    "report": "docs/validation-offline-sftp-final-0.2.json",
+    "exit_code": 0,
+    "elapsed_seconds": 517.7432140829624
+  },
+  {
+    "name": "sftp-20ms",
+    "arguments": [
+      "--kind",
+      "sftp",
+      "--files",
+      "512",
+      "--cold-files",
+      "32",
+      "--delay-ms",
+      "20"
+    ],
+    "report": "docs/validation-offline-sftp-20ms-0.2.json",
+    "exit_code": 0,
+    "elapsed_seconds": 144.51370383397443
+  },
+  {
+    "name": "sftp-80ms",
+    "arguments": [
+      "--kind",
+      "sftp",
+      "--files",
+      "512",
+      "--cold-files",
+      "32",
+      "--delay-ms",
+      "80"
+    ],
+    "report": "docs/validation-offline-sftp-80ms-0.2.json",
+    "exit_code": 0,
+    "elapsed_seconds": 499.00956308399327,
+    "concurrency_scope": {
+      "started_at": "2026-10-14T21:42:14.696174+00:00",
+      "scope": "Final Go/fault/OpenSSH functional checks and legacy 80ms replay overlap the SFTP 80ms injected-operation-delay case and following FTP case. Independent zero-delay and 20ms performance runs completed earlier. Overlapped cases do not establish isolated performance regressions. Release compilation also overlaps the remaining injected-delay functional cases; the engine SHA is verified unchanged.",
+      "host_load_average": [
+        6.17236328125,
+        24.66796875,
+        23.97900390625
+      ]
+    }
+  },
+  {
+    "name": "ftp-final",
+    "arguments": [
+      "--kind",
+      "ftp",
+      "--files",
+      "128",
+      "--cold-files",
+      "32"
+    ],
+    "report": "docs/validation-offline-ftp-final-0.2.json",
+    "exit_code": 0,
+    "elapsed_seconds": 19.720135917013977,
+    "concurrency_scope": {
+      "started_at": "2026-10-14T21:42:14.696174+00:00",
+      "scope": "Final Go/fault/OpenSSH functional checks and legacy 80ms replay overlap the SFTP 80ms injected-operation-delay case and following FTP case. Independent zero-delay and 20ms performance runs completed earlier. Overlapped cases do not establish isolated performance regressions. Release compilation also overlaps the remaining injected-delay functional cases; the engine SHA is verified unchanged.",
+      "host_load_average": [
+        6.17236328125,
+        24.66796875,
+        23.97900390625
+      ]
+    }
+  }
+]

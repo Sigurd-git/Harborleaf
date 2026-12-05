@@ -1,0 +1,7 @@
+{
+  "version": "0.2.19",
+  "build": "25",
+  "minimum_macos": "14.0",
+  "release_architecture": "arm64",
+  "go_toolchain": "go1.26.0"
+}

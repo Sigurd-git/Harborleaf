@@ -1,0 +1,1265 @@
+import AppKit
+import HarborleafCore
+import Combine
+import Foundation
+
+struct AppNotice: Identifiable {
+    let id = UUID()
+    let title: String
+    let message: String
+    var connectionID: UUID? = nil
+    var filePath: String? = nil
+}
+
+/// What a conflict card shows about advice for its file.
+enum ConflictAdviceState: Equatable {
+    case loading(usingAI: Bool)
+    case ready(ConflictAdvice)
+    case failed(String)
+    /// Compared on this Mac; no advice, and nothing was sent anywhere.
+    case compared(ConflictEvidence.Comparison)
+}
+
+/// What one "check and resume" run found, and when it finished. It describes a
+/// past event, so it is shown with its time and only for a while.
+struct RecoveryOutcome: Equatable {
+    var report: SharedDirectoryVerification
+    var finishedAt: Date
+    /// How long the result stays on screen unless it is dismissed sooner.
+    static let lifetime: TimeInterval = 30 * 60
+}
+
+enum ConflictMergeState: Equatable {
+    case loading
+    case ready(ConflictMerge)
+    case failed(String)
+}
+
+struct ProfileDraft: Identifiable {
+    let id = UUID()
+    let original: ConnectionProfile?
+    let profile: ConnectionProfile
+    let secret: ConnectionSecret
+    let identityLocked: Bool
+}
+
+@MainActor
+final class AppModel: ObservableObject {
+    @Published private(set) var profiles: [ConnectionProfile] = []
+    @Published var selection: UUID?
+    @Published private(set) var snapshots: [UUID: MountSnapshot] = [:]
+    @Published private(set) var sampleDates: [UUID: Date] = [:]
+    @Published private(set) var sessionIDs: Set<UUID> = []
+    @Published private(set) var reconnectableIDs: Set<UUID> = []
+    @Published private(set) var busyIDs: Set<UUID> = []
+    @Published private(set) var busyLabels: [UUID: String] = [:]
+    @Published private(set) var booting = true
+    @Published private(set) var persisting = false
+    @Published private(set) var quitting = false
+    @Published private(set) var storageReady = false
+    @Published private(set) var fatalError: String?
+    @Published private(set) var engineError: String?
+    @Published var notice: AppNotice?
+    @Published var finderNotice: AppNotice?
+    @Published var recoveryID: UUID?
+    @Published private(set) var recoveryResults: [UUID: RecoveryOutcome] = [:]
+    /// Keyed by the conflict's operation ID.
+    @Published private(set) var conflictAdvice: [String: ConflictAdviceState] = [:]
+    /// The two versions each piece of advice was based on. Advice is only
+    /// shown or carried out while both versions are still exactly those.
+    private var adviceBasis: [String: String] = [:]
+    private var adviceQueue: Task<Void, Never>?
+    /// What was read of each conflict's two versions, kept for a later merge request.
+    private var conflictEvidence: [String: ConflictEvidence] = [:]
+    /// Merged texts waiting for the person's decision, by conflict.
+    @Published private(set) var merges: [String: ConflictMergeState] = [:]
+    private var mergeSources: [String: (basis: String, evidence: ConflictEvidence)] = [:]
+    /// Identical conflict copies cleared automatically since the person last acknowledged it.
+    @Published var cleanedCopies: [UUID: Int] = [:]
+    private var automaticAdviceRequests = 0
+    private var verifyingIDs: Set<UUID> = []
+    @Published var editor: ProfileDraft?
+    @Published var deletion: ConnectionProfile?
+    /// The connection whose log is on screen.
+    @Published var logID: UUID?
+    /// The three-step introduction, shown once to someone who has no connection yet.
+    @Published var showingGuide = false
+    @Published private(set) var activity = "正在载入连接…"
+    @Published private(set) var trashItems: [UUID: [TrashItem]] = [:]
+    @Published private(set) var trashLoadingIDs: Set<UUID> = []
+    @Published private(set) var trashRestoringIDs: Set<String> = []
+    @Published private(set) var trashErrors: [UUID: String] = [:]
+
+    let paths: AppPaths
+    let settings = AppSettings()
+    private let finderBridge: FinderBridge
+    private var manualEjections: Set<UUID> = []
+    private var reconnectDates: [UUID: Date] = [:]
+    private var reconnectAttempts: [UUID: Int] = [:]
+    private var notificationKeys: [UUID: String] = [:]
+    private var notificationDates: [UUID: Date] = [:]
+    private var instanceLock: InstanceLock?
+    private var engine: MountEngine?
+    private let secrets = SecretStore()
+    private var startupTask: Task<Void, Never>?
+    private var pollTask: Task<Void, Never>?
+    private var terminationTask: Task<Void, Never>?
+    private var terminationNotice: NSAlert?
+    private var started = false
+    private var collectingSnapshots = false
+    private var processingFinderCommand = false
+    private lazy var fileIntegration = FileIntegration(paths: paths)
+
+    func refreshTrash(_ id: UUID) async {
+        guard !trashLoadingIDs.contains(id), !quitting else { return }
+        trashLoadingIDs.insert(id)
+        defer { trashLoadingIDs.remove(id) }
+        do {
+            trashItems[id] = try await fileIntegration.trashList(id)
+            trashErrors.removeValue(forKey: id)
+        } catch {
+            trashErrors[id] = error.localizedDescription
+        }
+    }
+
+    func restoreTrash(_ item: TrashItem, id: UUID) async {
+        guard !isBusy(id), !trashRestoringIDs.contains(item.id), let operationID = UUID(uuidString: item.id),
+              profiles.first(where: { $0.id == id })?.readOnly == false else { return }
+        trashRestoringIDs.insert(item.id)
+        defer { trashRestoringIDs.remove(item.id) }
+        do {
+            try await fileIntegration.restore(id, operationID: operationID)
+            trashErrors.removeValue(forKey: id)
+            await refreshTrash(id)
+            await collectSnapshots()
+        } catch {
+            trashErrors[id] = error.localizedDescription
+        }
+    }
+
+    init() {
+        paths = AppResources.applicationPaths()
+        #if DEBUG
+        if Bundle.main.bundleIdentifier == "com.sigurd.harborleaf.validation" {
+            finderBridge = FinderBridge(defaults: nil, container: paths.root)
+        } else {
+            finderBridge = FinderBridge()
+        }
+        #else
+        finderBridge = FinderBridge()
+        #endif
+        do {
+            instanceLock = try InstanceLock(paths: paths)
+            do { engine = MountEngine(binaryURL: try AppResources.rcloneURL(), offlineBinaryURL: try AppResources.offlineServiceURL(), paths: paths) }
+            catch { engineError = error.localizedDescription }
+        } catch {
+            fatalError = error.localizedDescription
+            booting = false
+        }
+    }
+
+    #if DEBUG
+    private var previewing = false
+
+    /// Fixture state for `UIPreviewRenderer`: no engine, instance lock or polling,
+    /// and only inside the isolated validation bundle's own data folder.
+    init(previewProfiles: [ConnectionProfile], snapshots: [UUID: MountSnapshot]) {
+        precondition(Bundle.main.bundleIdentifier == "com.sigurd.harborleaf.validation", "preview state needs the validation bundle")
+        paths = AppResources.applicationPaths()
+        finderBridge = FinderBridge(defaults: nil, container: paths.root)
+        profiles = previewProfiles
+        self.snapshots = snapshots
+        sessionIDs = Set(snapshots.keys)
+        selection = previewProfiles.first?.id
+        booting = false; storageReady = true; activity = ""; previewing = true
+    }
+
+    /// Drops the fixture's saved session, as for a connection that is not connected.
+    func previewForget(_ id: UUID) { sessionIDs.remove(id) }
+
+    func previewSet(advice: [String: ConflictAdviceState], recovery: [UUID: SharedDirectoryVerification] = [:], busy: [UUID: String] = [:],
+                    merges: [String: ConflictMergeState] = [:], evidence: [String: ConflictEvidence] = [:], cleaned: [UUID: Int] = [:]) {
+        self.merges = merges; conflictEvidence = evidence; cleanedCopies = cleaned
+        conflictAdvice = advice
+        for snapshot in snapshots.values {
+            for item in snapshot.transferItems where advice[item.id] != nil || evidence[item.id] != nil { adviceBasis[item.id] = Self.adviceBasis(item) }
+        }
+        recoveryResults = recovery.mapValues { RecoveryOutcome(report: $0, finishedAt: Date(timeIntervalSince1970: 1_795_455_720)) }
+        busyIDs = Set(busy.keys); busyLabels = busy
+    }
+    #endif
+
+    var selectedProfile: ConnectionProfile? { profiles.first { $0.id == selection } }
+    var blocked: Bool { booting || quitting || persisting || fatalError != nil }
+    var mountedCount: Int { snapshots.values.filter { $0.phase == .mounted }.count }
+    var pendingCount: Int { snapshots.values.reduce(0) { $0 + $1.queued + $1.uploading } }
+    var attentionCount: Int {
+        snapshots.values.reduce(0) { total, snapshot in
+            total + snapshot.conflicts + snapshot.actionableTransfers +
+                (snapshot.identityBlocked || snapshot.outOfSpace || snapshot.phase == .failed || snapshot.lastSaveFailedAt != nil ? 1 : 0)
+        }
+    }
+    var hasWork: Bool { blocked || !busyIDs.isEmpty }
+
+    /// Whether buttons that need the engine are offered. The rendered previews
+    /// have no engine, and should still show the buttons the real app shows.
+    private var engineAvailable: Bool {
+        #if DEBUG
+        if previewing { return true }
+        #endif
+        return engine != nil
+    }
+
+    func isBusy(_ id: UUID) -> Bool { blocked || busyIDs.contains(id) }
+    func isReconnection(_ id: UUID) -> Bool { sessionIDs.contains(id) && reconnectableIDs.contains(id) }
+    func canEdit(_ id: UUID) -> Bool {
+        guard storageReady, editor == nil, !isBusy(id), !sessionIDs.contains(id) else { return false }
+        if let phase = snapshots[id]?.phase { return phase == .disconnected || phase == .failed }
+        return true
+    }
+    func canConnect(_ id: UUID) -> Bool {
+        engineAvailable && storageReady && editor == nil && !isBusy(id) &&
+            (!sessionIDs.contains(id) || reconnectableIDs.contains(id))
+    }
+    func hasConnection(_ id: UUID) -> Bool {
+        sessionIDs.contains(id) || [.mounted, .connecting, .draining, .recovering].contains(snapshots[id]?.phase ?? .disconnected)
+    }
+
+    func canUpload(_ id: UUID) -> Bool {
+        guard editor == nil, engineAvailable, !isBusy(id), let profile = profiles.first(where: { $0.id == id }),
+              !profile.readOnly, let snapshot = snapshots[id], snapshot.phase == .mounted, !snapshot.identityBlocked else { return false }
+        return snapshot.engineVersion >= 2 || (!snapshot.hasPendingWrites && snapshot.queue.isEmpty)
+    }
+
+    func canRetry(_ id: UUID) -> Bool {
+        guard !isBusy(id), let snapshot = snapshots[id], snapshot.phase == .mounted,
+              !snapshot.identityBlocked, !snapshot.paused,
+              snapshot.engineVersion < 2 || snapshot.online else { return false }
+        return snapshot.queued > 0 || snapshot.actionableTransfers > 0
+    }
+
+    func testConnection(_ profile: ConnectionProfile, secret: ConnectionSecret) async throws {
+        guard let engine else { throw HarborleafError.unavailable(ConnectionDiagnosis.serviceStart.message) }
+        try await engine.testConnection(profile, secret: secret)
+    }
+
+    func chooseExport(_ id: UUID) {
+        guard !isBusy(id), let engine, snapshots[id]?.phase == .mounted else { return }
+        let picker = NSOpenPanel()
+        picker.canChooseDirectories = true
+        picker.canChooseFiles = false
+        picker.canCreateDirectories = true
+        picker.prompt = "在此导出"
+        picker.message = "选择本机磁盘上的文件夹。Harborleaf 会新建子文件夹存放可恢复的文件和清单。"
+        guard picker.runModal() == .OK, let folder = picker.url else { return }
+        guard !isBusy(id) else { return }
+        busyIDs.insert(id)
+        busyLabels[id] = "正在把还没上传的修改保存到这台 Mac…"
+        Task {
+            defer { busyIDs.remove(id); busyLabels.removeValue(forKey: id) }
+            do {
+                let receipt = try await engine.exportChanges(id, to: folder)
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: receipt.directory, isDirectory: true)])
+                notice = AppNotice(title: "导出完成",
+                                   message: "已导出 \(receipt.completeFiles) 个完整文件。清单记录了 \(receipt.incompleteFiles) 个内容不完整的项目以及待移动或删除的操作。")
+            } catch { showError("未能导出本地修改", error) }
+        }
+    }
+
+    func revealFiles(_ relativePaths: [String], connectionID: UUID) {
+        guard let snapshot = snapshots[connectionID], snapshot.phase == .mounted, !snapshot.mountPath.isEmpty else { return }
+        let root = URL(fileURLWithPath: snapshot.mountPath, isDirectory: true)
+        let urls = relativePaths.compactMap { path -> URL? in
+            guard !path.isEmpty, !path.hasPrefix("/") else { return nil }
+            let url = root.appendingPathComponent(path)
+            guard (try? FilePathSafety.relativePath(url.path, root: snapshot.mountPath)) == path else { return nil }
+            return url
+        }
+        if !urls.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(urls) }
+    }
+
+    func dismissRecoveryResult(_ id: UUID) { recoveryResults.removeValue(forKey: id) }
+
+    func finishGuide() {
+        showingGuide = false
+        UserDefaults.standard.set(true, forKey: "welcomeGuideSeen")
+    }
+
+    func showTroubleshooting() {
+        if let local = Bundle.main.url(forResource: "troubleshooting", withExtension: "md"),
+           NSWorkspace.shared.open(local) { return }
+        let repositoryGuide = URL(string: "https://github.com/Sigurd-git/Harborleaf/blob/main/docs/troubleshooting.md")!
+        NSWorkspace.shared.open(repositoryGuide)
+    }
+
+    func start() {
+        guard !started, fatalError == nil else { return }
+        started = true
+        startupTask = Task { [weak self] in await self?.loadAndRecover() }
+    }
+
+    private func loadAndRecover() async {
+        defer { booting = false; activity = "" }
+        do {
+            profiles = try ProfileStore(paths: paths).load()
+            storageReady = true
+            selection = profiles.first?.id
+            if profiles.isEmpty, !UserDefaults.standard.bool(forKey: "welcomeGuideSeen") { showingGuide = true }
+        } catch {
+            showError("连接文件未载入", error)
+            return
+        }
+        guard let engine else {
+            notice = AppNotice(title: "Harborleaf 的后台组件不可用", message: engineError ?? "找不到 Harborleaf 的后台组件，请重新安装应用。")
+            return
+        }
+        activity = "正在恢复上次的连接和还没上传的文件…"
+        await engine.recover(profiles)
+        await collectSnapshots()
+        activity = "正在自动连接…"
+        for profile in profiles where profile.autoConnect {
+            // Recovery owns existing sessions; never replace them or erase their cache.
+            if await engine.hasSession(profile.id), !(await engine.canReconnect(profile.id)) { continue }
+            do {
+                let secret = profile.usesOpenSSH ? ConnectionSecret() : try secrets.read(profile.id)
+                try await engine.connect(profile, secret: secret)
+            } catch { showError("自动连接失败：\(profile.name)", error) }
+        }
+        await collectSnapshots()
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 2_000_000_000) }
+                catch { break }
+                guard let self else { break }
+                // A single loop awaits each pass before scheduling the next one.
+                if !self.quitting { await self.collectSnapshots() }
+            }
+        }
+    }
+
+    private func collectSnapshots() async {
+        guard let engine, !collectingSnapshots else { return }
+        collectingSnapshots = true
+        defer { collectingSnapshots = false }
+        let ids = profiles.map(\.id)
+        for id in ids {
+            let previous = snapshots[id]
+            let snapshot = await engine.snapshot(id)
+            let hasSession = await engine.hasSession(id)
+            let canReconnect = await engine.canReconnect(id)
+            guard profiles.contains(where: { $0.id == id }) else { continue }
+            snapshots[id] = snapshot
+            sampleDates[id] = Date()
+            if hasSession { sessionIDs.insert(id) } else { sessionIDs.remove(id) }
+            if canReconnect { reconnectableIDs.insert(id) } else { reconnectableIDs.remove(id) }
+            reportBatch(previous: previous, current: snapshot, id: id)
+        }
+        // A recovery result is news for a while, not a standing status.
+        for (id, outcome) in recoveryResults where Date().timeIntervalSince(outcome.finishedAt) > RecoveryOutcome.lifetime {
+            recoveryResults.removeValue(forKey: id)
+        }
+        let conflicts = Set(snapshots.values.flatMap { $0.transferItems.filter { $0.state == "conflict" }.map(\.id) })
+        for key in conflictAdvice.keys where !conflicts.contains(key) {
+            // Keep advice across a brief disconnect; drop it once every connection reports and the conflict is gone.
+            if snapshots.values.allSatisfy({ $0.phase == .mounted || $0.phase == .disconnected }) {
+                conflictAdvice.removeValue(forKey: key); adviceBasis.removeValue(forKey: key)
+                conflictEvidence.removeValue(forKey: key); merges.removeValue(forKey: key); mergeSources.removeValue(forKey: key)
+            }
+        }
+        // Compared on this Mac without waiting for anyone to open the list; nothing is sent anywhere.
+        if settings.autoCleanIdentical {
+            for (id, snapshot) in snapshots where snapshot.phase == .mounted && !snapshot.identityBlocked && snapshot.conflicts > 0 {
+                guard profiles.first(where: { $0.id == id })?.readOnly == false else { continue }
+                for item in snapshot.transferItems.prefix(60) where item.state == "conflict" && item.kind != "delete" && !item.isDirectory {
+                    requestAdvice(item, connectionID: id, automatic: true, background: true)
+                }
+            }
+        }
+        finderBridge.publish(snapshots)
+        await consumeFinderCommands()
+        await reconnectServices()
+    }
+
+    func newProfile(kind: RemoteProtocol = .webdav) {
+        guard storageReady, !blocked, editor == nil else { return }
+        var profile = ConnectionProfile(kind: kind)
+        if kind == .sftp { profile.openSSH = OpenSSHOptions() }
+        editor = ProfileDraft(original: nil, profile: profile,
+                              secret: ConnectionSecret(), identityLocked: false)
+    }
+
+    func editProfile(_ id: UUID) async {
+        guard canEdit(id), let profile = profiles.first(where: { $0.id == id }) else { return }
+        busyIDs.insert(id)
+        busyLabels[id] = "正在读取连接…"
+        defer { busyIDs.remove(id); busyLabels.removeValue(forKey: id) }
+        if let engine, await engine.hasSession(id) {
+            notice = AppNotice(title: "请先断开连接", message: "这个连接还连着。请等文件上传完，点“断开连接”后再编辑。")
+            return
+        }
+        do {
+            let secret = profile.usesOpenSSH ? ConnectionSecret() : try secrets.read(id)
+            // The existence of even clean cache binds this UUID to its original remote identity.
+            let locked = FileManager.default.fileExists(atPath: paths.cache(id).path) || FileManager.default.fileExists(atPath: paths.offline(id).appendingPathComponent("state.sqlite").path)
+            editor = ProfileDraft(original: profile, profile: profile, secret: secret, identityLocked: locked)
+        } catch { showError("无法读取连接凭据", error) }
+    }
+
+    func chooseUpload(_ id: UUID) {
+        guard canUpload(id), let profile = profiles.first(where: { $0.id == id }) else { return }
+        let panel = NSOpenPanel()
+        panel.title = "选择要上传的文件或文件夹"
+        panel.prompt = "选择"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+        let sources = panel.urls.sorted { $0.path < $1.path }
+        let review = NSAlert()
+        review.messageText = "上传到“\(profile.name)”？"
+        review.informativeText = "文件夹里的内容会复制到这个连接在服务器上的文件夹；单个文件使用原来的文件名。同名文件可能被覆盖。上传后，这台 Mac 上的原文件保留不动。"
+        review.alertStyle = .warning
+        review.addButton(withTitle: "上传")
+        review.addButton(withTitle: "取消")
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 460, height: 200))
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        let text = NSTextView(frame: scroll.bounds)
+        text.isEditable = false
+        text.isSelectable = true
+        text.font = .systemFont(ofSize: 12)
+        text.textContainerInset = NSSize(width: 10, height: 10)
+        text.autoresizingMask = [.width]
+        text.string = "上传到：\(profile.displayEndpoint)\n服务器上的文件夹：\(profile.remoteDirectoryDescription)\n\n要上传的文件或文件夹（\(sources.count) 项）：\n" + sources.map(\.path).joined(separator: "\n")
+        scroll.documentView = text
+        review.accessoryView = scroll
+        guard review.runModal() == .alertFirstButtonReturn else { return }
+        Task { await upload(sources, to: profile) }
+    }
+
+    private func upload(_ sources: [URL], to profile: ConnectionProfile) async {
+        guard canUpload(profile.id), profiles.first(where: { $0.id == profile.id }) == profile, let engine else { return }
+        let id = profile.id
+        busyIDs.insert(id)
+        defer { busyIDs.remove(id); busyLabels.removeValue(forKey: id) }
+        do {
+            for (offset, source) in sources.enumerated() {
+                busyLabels[id] = "正在上传 \(offset + 1)/\(sources.count)：\(source.lastPathComponent)"
+                // The regular poll loop continues sampling the engine during this awaited job.
+                try await engine.upload(id, source: source)
+            }
+        } catch {
+            showError("批量上传未完成", HarborleafError.engine(error.localizedDescription + "\n这台 Mac 上的原文件都还在。部分内容可能已经上传，请先在 Finder 里看一下服务器上的文件夹，再重试。"))
+        }
+        await collectSnapshots()
+    }
+
+    static func sameIdentity(_ lhs: ConnectionProfile, _ rhs: ConnectionProfile) -> Bool {
+        // v2 currently fingerprints readOnly as well. Lock this policy without changing existing store hashes.
+        lhs.id == rhs.id && lhs.kind == rhs.kind && lhs.endpoint == rhs.endpoint && lhs.remotePath == rhs.remotePath &&
+        lhs.username == rhs.username && lhs.privateKeyPath == rhs.privateKeyPath &&
+        lhs.knownHostsPath == rhs.knownHostsPath && lhs.hostKeys == rhs.hostKeys && lhs.ftpTLS == rhs.ftpTLS &&
+        lhs.openSSH == rhs.openSSH && lhs.readOnly == rhs.readOnly
+    }
+
+    func save(_ profile: ConnectionProfile, secret: ConnectionSecret, original: ConnectionProfile?) async -> Bool {
+        guard storageReady, !blocked, !busyIDs.contains(profile.id) else { return false }
+        persisting = true
+        defer { persisting = false }
+        do {
+            try profile.validate()
+            if let engine, await engine.hasSession(profile.id) {
+                throw HarborleafError.pending("这个连接还连着，请先点“断开连接”再编辑。")
+            }
+            guard !FileManager.default.fileExists(atPath: paths.session(profile.id).path) else {
+                throw HarborleafError.pending("这个连接还没有完全断开。请先点“断开连接”，再修改它在这台 Mac 上的名称或位置。")
+            }
+            // Re-find by UUID after the actor hop; never keep an index across await.
+            let current = profiles.first { $0.id == profile.id }
+            guard current == original else { throw HarborleafError.invalid("连接已发生变化，请关闭编辑器并重新打开。") }
+            if let current, !Self.sameIdentity(current, profile),
+               (FileManager.default.fileExists(atPath: paths.cache(profile.id).path) || FileManager.default.fileExists(atPath: paths.offline(profile.id).appendingPathComponent("state.sqlite").path)) {
+                throw HarborleafError.pending("这个连接已经下载过文件，所以不能再改服务器地址、类型、文件夹、账号、密钥等设置，也不能切换只读。需要改这些时请新建一个连接；原来的连接和已下载的文件都会保留。")
+            }
+            let previousProfiles = profiles
+            // OpenSSH owns authentication; leave any stored built-in credentials untouched.
+            let previousSecret = profile.usesOpenSSH ? nil : try secrets.read(profile.id)
+            var updated = profiles.filter { $0.id != profile.id }
+            if let position = profiles.firstIndex(where: { $0.id == profile.id }) { updated.insert(profile, at: position) }
+            else { updated.append(profile) }
+            try ProfileStore(paths: paths).validateMounts(updated)
+            do {
+                if !profile.usesOpenSSH { try secrets.save(secret, for: profile.id) }
+                try ProfileStore(paths: paths).save(updated)
+            } catch {
+                let originalError = error
+                var rollbackErrors: [String] = []
+                do { try ProfileStore(paths: paths).save(previousProfiles) }
+                catch { rollbackErrors.append("连接文件回滚失败：\(error.localizedDescription)") }
+                do {
+                    if let previousSecret {
+                        if original == nil { try secrets.delete(profile.id) }
+                        else { try secrets.save(previousSecret, for: profile.id) }
+                    }
+                } catch { rollbackErrors.append("凭据回滚失败：\(error.localizedDescription)") }
+                if !rollbackErrors.isEmpty {
+                    // Display the actual disk state if a partial atomic write cannot be restored.
+                    do { profiles = try ProfileStore(paths: paths).load() }
+                    catch { storageReady = false }
+                }
+                throw HarborleafError.unavailable((["未完成保存：\(originalError.localizedDescription)"] + rollbackErrors).joined(separator: "\n"))
+            }
+            profiles = updated
+            selection = profile.id
+            editor = nil
+            return true
+        } catch { showError("保存失败", error); return false }
+    }
+
+    enum ConnectionAction { case connect, disconnect, refresh, retry, pin, unpin, evict, pause, resume, rebindSharedDirectory }
+
+    func perform(_ action: ConnectionAction, id: UUID) async {
+        guard editor == nil, !isBusy(id), let profile = profiles.first(where: { $0.id == id }), let engine else { return }
+        busyIDs.insert(id)
+        switch action {
+        case .connect: busyLabels[id] = "正在连接…"
+        case .disconnect: busyLabels[id] = "正在断开连接，并保存还没上传的修改…"
+        case .refresh: busyLabels[id] = "正在刷新目录…"
+        case .retry: busyLabels[id] = "正在重试上传…"
+        case .pin: busyLabels[id] = "正在下载到这台 Mac…"
+        case .unpin: busyLabels[id] = "正在取消“断网也能用”…"
+        case .evict: busyLabels[id] = "正在腾出这台 Mac 上的空间…"
+        case .pause: busyLabels[id] = "正在暂停同步…"
+        case .resume: busyLabels[id] = "正在继续同步…"
+        case .rebindSharedDirectory: busyLabels[id] = "正在核对已下载的文件，通过后会自动恢复同步…"
+        }
+        defer { busyIDs.remove(id); busyLabels.removeValue(forKey: id) }
+        do {
+            switch action {
+            case .connect:
+                manualEjections.remove(id)
+                let secret = profile.usesOpenSSH ? ConnectionSecret() : try secrets.read(id)
+                try await engine.connect(profile, secret: secret)
+            case .disconnect:
+                try await engine.disconnect(id, timeout: 120) { [weak self] reason in
+                    guard let self else { return false }
+                    return await self.confirmAdministratorRetry(profile, reason: reason)
+                }
+                manualEjections.insert(id)
+            case .refresh: try await engine.refresh(id)
+            case .retry: try await engine.retryUploads(id)
+            case .pin: try await engine.pin(id, path: "")
+            case .unpin: try await engine.unpin(id, path: "")
+            case .evict: _ = await freeSpace([paths.mount(profile).path], connectionID: id)
+            case .pause: try await engine.pause(id)
+            case .resume: try await engine.resume(id)
+            case .rebindSharedDirectory:
+                recoveryResults[id] = nil
+                let expected = snapshots[id]?.cached?.values.filter { $0 }.count
+                verifyingIDs.insert(id)
+                defer { verifyingIDs.remove(id) }
+                let report = try await engine.rebindSharedDirectory(profile) { [weak self] progress in
+                    Task { @MainActor in
+                        guard let self, self.verifyingIDs.contains(id) else { return }
+                        let total = expected.map { "，共约 \($0.formatted()) 个" } ?? ""
+                        self.busyLabels[id] = "正在核对已下载的文件：已核对 \(progress.files.formatted()) 个\(total)（\(DisplayFormat.bytes(progress.bytes))）。通过后会自动恢复同步…"
+                    }
+                }
+                recoveryResults[id] = RecoveryOutcome(report: report, finishedAt: Date())
+                manualEjections.remove(id)
+            }
+        } catch is CancellationError where action == .disconnect {
+            // The user kept the connection. Refresh its actual state below.
+        } catch {
+            let title: String
+            switch action {
+            case .connect: title = "没有连上"
+            case .disconnect: title = "没有断开连接"
+            case .refresh: title = "没能刷新文件列表"
+            case .retry: title = "再试一次没有成功"
+            case .pin: title = "没有开始下载"
+            case .unpin: title = "没能取消“断网也能用”"
+            case .evict: title = "没能腾出空间"
+            case .pause, .resume: title = "同步状态未改变"
+            case .rebindSharedDirectory: title = "这次没有恢复同步"
+            }
+            showError(title, error)
+        }
+        let snapshot = await engine.snapshot(id)
+        let hasSession = await engine.hasSession(id)
+        let canReconnect = await engine.canReconnect(id)
+        if profiles.contains(where: { $0.id == id }) {
+            snapshots[id] = snapshot
+            sampleDates[id] = Date()
+            if hasSession { sessionIDs.insert(id) } else { sessionIDs.remove(id) }
+            if canReconnect { reconnectableIDs.insert(id) } else { reconnectableIDs.remove(id) }
+        }
+        finderBridge.publish(snapshots)
+    }
+
+    private func confirmAdministratorRetry(_ profile: ConnectionProfile, reason: String) async -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "未能断开“\(profile.name)”"
+        alert.informativeText = reason + "\n\n请先保存正在编辑的文件。强制断开会中断应用对这个文件夹的访问，未保存的编辑可能丢失。Harborleaf 已存到本机的待上传修改会保留。"
+        alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: "以管理员身份重试…").hasDestructiveAction = true
+        NSApp.activate(ignoringOtherApps: true)
+        let response: NSApplication.ModalResponse
+        if let window = NSApp.mainWindow, window.isVisible, window.attachedSheet == nil {
+            response = await alert.beginSheetModal(for: window)
+        } else {
+            response = alert.runModal()
+        }
+        if response == .alertSecondButtonReturn {
+            busyLabels[profile.id] = "正在以管理员身份重试断开…"
+            return true
+        }
+        return false
+    }
+
+    func deleteProfile(_ profile: ConnectionProfile, keepCache: Bool) async {
+        let id = profile.id
+        guard storageReady, editor == nil, !isBusy(id), profiles.contains(profile) else { return }
+        persisting = true
+        busyIDs.insert(id)
+        busyLabels[id] = "正在删除连接…"
+        defer { persisting = false; busyIDs.remove(id); busyLabels.removeValue(forKey: id) }
+        do {
+            if let engine, await engine.hasSession(id) {
+                try await engine.disconnect(id, timeout: 120)
+                guard !(await engine.hasSession(id)) else { throw HarborleafError.pending("这个连接还连着，请先断开连接再删除。") }
+            }
+            let previousSecret = try secrets.read(id)
+            let store = ProfileStore(paths: paths)
+            do {
+                profiles = try store.removeDetached(profile, deleteCredentials: { try secrets.delete(id) },
+                                                    restoreCredentials: { try secrets.save(previousSecret, for: id) })
+            } catch {
+                do { profiles = try store.load() }
+                catch { storageReady = false }
+                throw error
+            }
+            sessionIDs.remove(id)
+            reconnectableIDs.remove(id)
+            snapshots.removeValue(forKey: id)
+            sampleDates.removeValue(forKey: id)
+            if selection == id { selection = profiles.first?.id }
+            finderBridge.publish(snapshots)
+            if keepCache {
+                let locations = paths.connectionCacheLocations(id).map(\.path).joined(separator: "\n")
+                notice = AppNotice(title: "连接已删除", message: "已下载的文件和还没上传的修改都保留在这台 Mac 上。这个连接不会再同步。\n\n保存位置\n\(locations)")
+            } else {
+                let paths = self.paths
+                let failures = await Task.detached { paths.trashConnectionCache(profile) }.value
+                if failures.isEmpty {
+                    notice = AppNotice(title: "连接已删除", message: "这个连接在这台 Mac 上保存的文件已移到废纸篓，清倒之前都可以找回。")
+                } else {
+                    notice = AppNotice(title: "连接已删除，但有些本机文件没有移走",
+                                       message: "请检查以下位置。\n\n" + failures.joined(separator: "\n\n"))
+                }
+            }
+        } catch { showError("无法删除连接", error) }
+    }
+
+    func openFinder(_ id: UUID) {
+        guard snapshots[id]?.phase == .mounted, let path = snapshots[id]?.mountPath, !path.isEmpty else { return }
+        if !NSWorkspace.shared.open(URL(fileURLWithPath: path, isDirectory: true)) {
+            notice = AppNotice(title: "无法打开 Finder", message: "这个文件夹打不开：\(path)")
+        }
+    }
+
+    func chooseItemsToFreeSpace(_ id: UUID) {
+        guard let snapshot = snapshots[id], snapshot.engineVersion >= 2, snapshot.phase == .mounted, !isBusy(id) else { return }
+        let panel = NSOpenPanel()
+        panel.title = "选择文件或文件夹"
+        panel.prompt = "选择"
+        panel.directoryURL = URL(fileURLWithPath: snapshot.mountPath, isDirectory: true)
+        panel.canChooseFiles = true; panel.canChooseDirectories = true; panel.allowsMultipleSelection = true
+        guard panel.runModal() == .OK else { return }
+        let paths = panel.urls.map(\.path)
+        Task {
+            _ = await freeSpace(paths, connectionID: id)
+            await collectSnapshots()
+        }
+    }
+
+    /// Both the connection window and Finder operate on the same selection.
+    /// Changing offline availability requires a separate choice for pinned items.
+    private func freeSpace(_ paths: [String], connectionID: UUID? = nil) async -> String? {
+        var pinned: [(id: UUID, path: String, name: String)] = []
+        var results: [CacheEvictionResult] = []
+        var problems: [String] = []
+        var legacyAcknowledgements = 0
+        var firstIssue: (id: UUID, path: String)?
+        func record(_ result: CacheEvictionResult?) {
+            if let result { results.append(result) } else { legacyAcknowledgements += 1 }
+        }
+        for fullPath in paths {
+            guard let (id, snapshot) = snapshots.first(where: { id, value in
+                (connectionID == nil || id == connectionID) && value.phase == .mounted && !value.mountPath.isEmpty &&
+                    (fullPath == value.mountPath || fullPath.hasPrefix(value.mountPath + "/"))
+            }), let relative = try? FilePathSafety.relativePath(fullPath, root: snapshot.mountPath) else {
+                problems.append("请在已连接的文件夹中重新选择项目。")
+                continue
+            }
+            let name = relative.isEmpty ? URL(fileURLWithPath: snapshot.mountPath).lastPathComponent + "（整个连接）" : relative
+            do { record(try await fileIntegration.performAction(id, action: "evict", path: relative)) }
+            catch FileIntegrationError.evictPinned { pinned.append((id, relative, name)) }
+            catch {
+                if firstIssue == nil { firstIssue = (id, relative) }
+                problems.append("「\(name)」\(error.localizedDescription)")
+            }
+        }
+
+        var keptByChoice = 0
+        if !pinned.isEmpty {
+            let alert = NSAlert()
+            alert.messageText = "取消所选项目的离线保留并腾出空间？"
+            let names = pinned.prefix(5).map(\.name).joined(separator: "\n")
+            alert.informativeText = names + (pinned.count > 5 ? "\n…" : "") +
+                "\n\n这些项目已设为“断网也能用”，或继承了上级文件夹的设置。确认后，只释放所选范围内可重新下载的本机副本，下次打开需要联网。单独保留的子项和待上传的修改会继续保留。"
+            alert.addButton(withTitle: "保留离线副本")
+            alert.addButton(withTitle: "取消离线保留并腾出空间").keyEquivalent = ""
+            NSApp.activate(ignoringOtherApps: true)
+            if alert.runModal() == .alertSecondButtonReturn {
+                for target in pinned {
+                    do {
+                        try await fileIntegration.performAction(target.id, action: "unpin", path: target.path)
+                        do { record(try await fileIntegration.performAction(target.id, action: "evict", path: target.path)) }
+                        catch {
+                            if firstIssue == nil { firstIssue = (target.id, target.path) }
+                            problems.append("「\(target.name)」的离线保留已取消。\(error.localizedDescription)")
+                        }
+                    } catch {
+                        if firstIssue == nil { firstIssue = (target.id, target.path) }
+                        problems.append("「\(target.name)」\(error.localizedDescription)")
+                    }
+                }
+            } else { keptByChoice = pinned.count }
+        }
+
+        var lines: [String] = []
+        let count = results.reduce(0) { $0 + $1.released }
+        if count > 0 {
+            let bytes = results.reduce(Int64(0)) { $0 + $1.releasedBytes }
+            lines.append("已释放 \(count) 个文件的本机副本，约 \(DisplayFormat.bytes(bytes))。")
+        } else if !results.isEmpty { lines.append("所选项目已经没有可释放的本机副本。") }
+        if legacyAcknowledgements > 0 { lines.append("文件服务已完成释放操作。") }
+        let reasons = [(\CacheEvictionResult.pinned, "离线保留"), (\.pending, "待上传"), (\.conflicts, "有冲突"), (\.inUse, "使用中")]
+        let kept = reasons.compactMap { key, label -> String? in
+            let total = results.reduce(0) { $0 + $1[keyPath: key] }
+            return total > 0 ? "\(label) \(total) 个" : nil
+        }
+        if !kept.isEmpty { lines.append("继续保留的副本包括" + kept.joined(separator: "、") + "。") }
+        if keptByChoice > 0 { lines.append("按你的选择，\(keptByChoice) 个项目继续保留离线副本。") }
+        lines.append(contentsOf: problems.prefix(4))
+        if problems.count > 4 { lines.append("另有 \(problems.count - 4) 个项目未完成。") }
+        let message = lines.joined(separator: "\n")
+        let outcome = AppNotice(title: problems.isEmpty ? "腾出空间" : "部分本机副本已保留",
+                                message: message, connectionID: firstIssue?.id, filePath: firstIssue?.path)
+        if connectionID == nil && !problems.isEmpty { finderNotice = outcome }
+        else {
+            if let previous = finderNotice, let id = previous.connectionID, let path = previous.filePath,
+               let root = snapshots[id]?.mountPath,
+               paths.contains(path.isEmpty ? root : root + "/" + path) { finderNotice = nil }
+            notice = outcome
+        }
+        return problems.isEmpty ? nil : message
+    }
+
+    private func consumeFinderCommands() async {
+        guard !quitting, !processingFinderCommand else { return }
+        let commands = finderBridge.commands()
+        guard !commands.isEmpty else { return }
+        processingFinderCommand = true
+        defer { processingFinderCommand = false }
+        for (url, command) in commands {
+            if command.action == "evict" {
+                let failure = await freeSpace(command.paths)
+                finderBridge.finish(url, error: failure)
+                continue
+            }
+            // Never reinterpret an old recoverable request as permanent deletion.
+            if command.action == "trash" {
+                finderBridge.finish(url, error: "已停用 Harborleaf 回收站。请重新选择“永久删除…”并确认。")
+                notice = AppNotice(title: "旧回收操作未执行", message: "现在删除为永久删除，请重新右键选择“永久删除…”并确认。")
+                continue
+            }
+            let selectedPaths = command.action == "delete" ? command.paths.filter { candidate in
+                !command.paths.contains { parent in candidate != parent && candidate.hasPrefix(parent + "/") }
+            } : command.paths
+            if command.action == "delete" {
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = "永久删除所选的 \(selectedPaths.count) 个项目？"
+                let names = selectedPaths.prefix(5).map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: "\n")
+                alert.informativeText = names + (selectedPaths.count > 5 ? "\n…" : "") + "\n\n这些文件和文件夹会从服务器上永久删除，不会放进废纸篓，Harborleaf 无法帮你找回。断网时会先记下来，联网后再删除；如果服务器上的文件在这期间变了，会先来问你。"
+                alert.addButton(withTitle: "取消")
+                alert.addButton(withTitle: "永久删除").keyEquivalent = ""
+                NSApplication.shared.activate(ignoringOtherApps: true)
+                guard alert.runModal() == .alertSecondButtonReturn else {
+                    finderBridge.finish(url, error: "已取消，未删除文件。")
+                    continue
+                }
+            }
+            var failure: String?
+            var failedConnection: UUID?
+            var failedPath: String?
+            for fullPath in selectedPaths {
+                guard let pair = snapshots.first(where: { !$0.value.mountPath.isEmpty && (fullPath == $0.value.mountPath || fullPath.hasPrefix($0.value.mountPath + "/")) }) else { failure = "所选项目不在已连接的 Harborleaf 文件夹里。"; break }
+                do {
+                    let relative = try FilePathSafety.relativePath(fullPath, root: pair.value.mountPath)
+                    guard ["pin", "unpin", "sync", "delete"].contains(command.action) else { throw FileIntegrationError.invalidRequest }
+                    try await fileIntegration.performAction(pair.key, action: command.action, path: relative,
+                        operationID: command.action == "delete" ? command.operationID(for: fullPath) : nil)
+                }
+                catch {
+                    failure = error.localizedDescription
+                    failedConnection = pair.key
+                    failedPath = try? FilePathSafety.relativePath(fullPath, root: pair.value.mountPath)
+                    break
+                }
+            }
+            finderBridge.finish(url, error: failure)
+            if let failure {
+                finderNotice = AppNotice(title: "Finder 操作未完成", message: failure,
+                                         connectionID: failedConnection, filePath: failedPath)
+            }
+        }
+    }
+
+    private func reconnectServices() async {
+        guard !quitting, !blocked, let engine else { return }
+        for profile in profiles where sessionIDs.contains(profile.id) && reconnectableIDs.contains(profile.id) && !manualEjections.contains(profile.id) && !busyIDs.contains(profile.id) {
+            guard snapshots[profile.id]?.identityBlocked != true, (reconnectDates[profile.id] ?? .distantPast) <= Date() else { continue }
+            let id = profile.id
+            busyIDs.insert(id); busyLabels[id] = "正在重新连接…"
+            do {
+                let secret = profile.usesOpenSSH ? ConnectionSecret() : try secrets.read(id)
+                try await engine.connect(profile, secret: secret)
+                reconnectAttempts[id] = 0; reconnectDates.removeValue(forKey: id)
+            } catch {
+                let attempts = (reconnectAttempts[id] ?? 0) + 1
+                reconnectAttempts[id] = attempts
+                reconnectDates[id] = Date().addingTimeInterval(min(60, pow(2, Double(min(attempts, 6)))))
+            }
+            busyIDs.remove(id); busyLabels.removeValue(forKey: id)
+        }
+    }
+
+    private func reportBatch(previous: MountSnapshot?, current: MountSnapshot, id: UUID) {
+        guard let profile = profiles.first(where: { $0.id == id }) else { return }
+        let issues = [
+            current.lastSaveFailedAt != nil ? "最近一次保存没有完成。请打开 Harborleaf 查看。" : nil,
+            current.identityBlocked ? "同步暂停了，需要你确认一下。已下载的文件仍可打开。打开 Harborleaf 查看怎么恢复。" : nil,
+            current.conflicts > 0 ? "\(current.conflicts) 个文件两边都改过，等你选择留哪个。" : nil,
+            current.actionableTransfers > 0 ? "\(current.actionableTransfers) 个文件没有传完，需要你看一下。" : nil,
+            current.outOfSpace ? "这台 Mac 的空间不够了，新的下载已暂停。" : nil
+        ].compactMap { $0 }
+        let key = "\(current.identityBlocked):\(current.conflicts > 0):\(current.actionableTransfers > 0):\(current.outOfSpace):\(current.lastSaveFailedAt ?? 0)"
+        if issues.isEmpty { notificationKeys.removeValue(forKey: id) }
+        if !issues.isEmpty, notificationKeys[id] != key,
+           Date().timeIntervalSince(notificationDates[id] ?? .distantPast) > 30 {
+            notificationKeys[id] = key; notificationDates[id] = Date()
+            settings.notify(id: id, title: "\(profile.name) 需要处理", body: issues.joined(separator: "\n"))
+        } else if let previous, previous.queued + previous.uploading > 0,
+                  !current.hasLocalChanges, issues.isEmpty, current.online, !current.paused {
+            settings.notify(id: id, title: "\(profile.name) 同步完成", body: "这台 Mac 上的修改都已上传到服务器。")
+        } else if let previous, previous.pinTotal > previous.pinReady, current.pinTotal > 0, current.pinTotal == current.pinReady {
+            settings.notify(id: id, title: "\(profile.name) 已下载完成", body: "你选的文件和文件夹已完整下载，断网也能用。")
+        }
+    }
+
+    /// The user's own choice. `basis` describes the two versions the user was
+    /// shown when confirming a replacement; if either has changed since, nothing
+    /// is done and the card shows the new versions instead.
+    func resolveConflict(_ id: UUID, operationID: String, resolution: String, basis: String? = nil) async {
+        guard let engine, !isBusy(id) else { return }
+        busyIDs.insert(id)
+        defer { busyIDs.remove(id) }
+        if let basis {
+            guard let current = await currentConflict(id, operationID: operationID), Self.adviceBasis(current) == basis else {
+                notice = AppNotice(title: "这个文件刚刚又变了", message: "为了不覆盖你还没看到的内容，这次没有处理。请再看一下两个版本，然后重新选择。")
+                return
+            }
+        }
+        do { try await engine.resolveConflict(id, operationID: operationID, resolution: resolution) }
+        catch { showError("冲突处理未完成", error) }
+        await collectSnapshots()
+    }
+
+    /// The conflict as the engine reports it at this moment, not as last drawn.
+    private func currentConflict(_ id: UUID, operationID: String) async -> OfflineTransfer? {
+        await engine?.snapshot(id).transferItems.first { $0.id == operationID && $0.state == "conflict" }
+    }
+
+    static func keepLocalBlockedReason(_ item: OfflineTransfer, profile: ConnectionProfile, snapshot: MountSnapshot) -> String? {
+        ConflictApproval.keepLocalBlockedReason(item, readOnly: profile.readOnly, identityBlocked: snapshot.identityBlocked)
+    }
+
+    /// Compares the two versions on this Mac and, when the user has turned AI
+    /// advice on, asks the chosen service. Requests run one at a time.
+    /// `automatic` requests come from a card appearing on screen.
+    /// `background` requests come from a status update, with no card on screen:
+    /// they only compare the two versions on this Mac and never ask an AI.
+    func requestAdvice(_ item: OfflineTransfer, connectionID: UUID, automatic: Bool, background: Bool = false) {
+        guard item.state == "conflict", let snapshot = snapshots[connectionID], snapshot.phase == .mounted,
+              let profile = profiles.first(where: { $0.id == connectionID }) else { return }
+        let basis = Self.adviceBasis(item)
+        let wantsAI = !background && settings.aiAdvice && (!automatic || (settings.aiAutomatic && automaticAdviceRequests < 40))
+        if adviceBasis[item.id] == basis, let state = conflictAdvice[item.id] {
+            if case .loading = state { return }
+            if background { return }
+            // A background comparison does not stand in for the advice a visible card asks for.
+            if automatic { if case .compared = state, wantsAI {} else { return } }
+        }
+        adviceBasis[item.id] = basis
+        if automatic && wantsAI { automaticAdviceRequests += 1 }
+        conflictAdvice[item.id] = .loading(usingAI: wantsAI)
+        let allowsKeepLocal = Self.keepLocalBlockedReason(item, profile: profile, snapshot: snapshot) == nil
+        let mountPath = snapshot.mountPath, previous = adviceQueue
+        // While the server is reachable, a small version that is not downloaded yet may be fetched for comparison.
+        let fetchLimit = snapshot.online ? ConflictEvidence.smallFetchLimit : 0
+        adviceQueue = Task { [weak self] in
+            await previous?.value
+            // A result is recorded only for the versions it was asked about: a
+            // newer request for the same file owns the entry from then on.
+            @MainActor func current() -> Bool { self?.adviceBasis[item.id] == basis && self?.conflictAdvice[item.id] != nil }
+            guard current() else { return }
+            let evidence = await ConflictEvidence.gather(item: item, mountPath: mountPath, allowsKeepLocal: allowsKeepLocal, fetchLimit: fetchLimit, timeout: 20)
+            guard let self, current() else { return }
+            self.conflictEvidence[item.id] = evidence
+            if evidence.comparison == .identical, await self.cleanIdenticalCopy(item, basis: basis, connectionID: connectionID) { return }
+            guard current() else { return }
+            if let local = ConflictAdvisor.localAdvice(evidence) { self.conflictAdvice[item.id] = .ready(local); return }
+            // Read again when its turn comes: switching advice off also stops requests still waiting.
+            guard wantsAI, self.settings.aiAdvice else { self.conflictAdvice[item.id] = .compared(evidence.comparison); return }
+            let provider = self.settings.aiProvider
+            guard let tool = await self.settings.aiTool() else {
+                if current() { self.conflictAdvice[item.id] = .failed("这台 Mac 上没有找到 \(provider.toolName)。\(provider.setupHint)") }
+                return
+            }
+            guard current(), self.settings.aiAdvice, self.settings.aiProvider == provider else {
+                if current() { self.conflictAdvice[item.id] = .compared(evidence.comparison) }
+                return
+            }
+            let state: ConflictAdviceState?
+            do { state = .ready(try await ConflictAdvisor.advise(evidence: evidence, provider: provider, tool: tool)) }
+            catch is CancellationError { state = nil }
+            catch { state = .failed(error.localizedDescription) }
+            if current() { self.conflictAdvice[item.id] = state }
+        }
+    }
+
+    static func adviceBasis(_ item: OfflineTransfer) -> String { ConflictApproval.basis(item) }
+
+    /// Settles a conflict whose two versions are byte for byte the same, without
+    /// asking: the redundant copy goes to the Trash, the conflict is recorded as
+    /// "use the server's version", and the copy leaves the folder (and, once
+    /// uploaded, the server). Only while the person has switched this on. Returns false,
+    /// changing nothing, whenever any condition for that is not met.
+    private func cleanIdenticalCopy(_ item: OfflineTransfer, basis: String, connectionID id: UUID) async -> Bool {
+        guard settings.autoCleanIdentical, let engine, !isBusy(id), item.kind != "delete", !item.isDirectory,
+              let profile = profiles.first(where: { $0.id == id }), !profile.readOnly,
+              let snapshot = snapshots[id], snapshot.phase == .mounted, !snapshot.identityBlocked,
+              let original = item.conflictOriginal, let copy = item.conflictCopy, copy.complete,
+              original.complete || (snapshot.online && original.size <= ConflictEvidence.smallFetchLimit),
+              let copyURL = ConflictEvidence.localURL(copy.path, mountPath: snapshot.mountPath),
+              let current = await currentConflict(id, operationID: item.id), Self.adviceBasis(current) == basis else { return false }
+        let mountPath = snapshot.mountPath
+        let kept: URL?
+        do {
+            // Compared again on a duplicate taken now; that duplicate is what goes to the Trash.
+            kept = try await Task.detached(priority: .utility) { try ConflictCleanup.setAside(current, mountPath: mountPath) }.value
+            try await engine.resolveConflict(id, operationID: item.id, resolution: "keepRemote")
+        } catch { return false }
+        // Removed by name through the folder, exactly as deleting it in Finder
+        // would, which also deletes the uploaded copy on the server. Only when
+        // the copy still holds the bytes now in the Trash: an edit made since the
+        // comparison stays, and the conflict simply remains resolved.
+        let removed = await Task.detached(priority: .utility) { () -> Bool in
+            guard let kept, ConflictCleanup.stillMatches(copyURL, kept: kept) else { return false }
+            return (try? FileManager.default.removeItem(at: copyURL)) != nil
+        }.value
+        conflictAdvice.removeValue(forKey: item.id); adviceBasis.removeValue(forKey: item.id); conflictEvidence.removeValue(forKey: item.id)
+        if removed { cleanedCopies[id, default: 0] += 1 }
+        await collectSnapshots()
+        return true
+    }
+
+    /// True when the AI may be asked to combine this conflict's two versions.
+    func canMerge(_ item: OfflineTransfer) -> Bool {
+        guard settings.aiAdvice, adviceBasis[item.id] == Self.adviceBasis(item), let evidence = conflictEvidence[item.id] else { return false }
+        return ConflictAdvisor.canMerge(evidence)
+    }
+
+    /// Asks the chosen AI for one text holding both versions' changes. Nothing is saved.
+    func requestMerge(_ item: OfflineTransfer, connectionID: UUID) {
+        guard canMerge(item), let evidence = conflictEvidence[item.id] else { return }
+        if case .loading = merges[item.id] { return }
+        let basis = Self.adviceBasis(item)
+        merges[item.id] = .loading
+        mergeSources[item.id] = (basis, evidence)
+        Task { [weak self] in
+            guard let self else { return }
+            let provider = self.settings.aiProvider
+            let state: ConflictMergeState
+            if let tool = await self.settings.aiTool() {
+                do { state = .ready(try await ConflictAdvisor.merge(evidence: evidence, provider: provider, tool: tool)) }
+                catch { state = .failed(error.localizedDescription) }
+            } else {
+                state = .failed("这台 Mac 上没有找到 \(provider.toolName)。\(provider.setupHint)")
+            }
+            // Dropped if the person closed the preview or the files changed meanwhile.
+            if self.mergeSources[item.id]?.basis == basis, self.merges[item.id] == .loading { self.merges[item.id] = state }
+        }
+    }
+
+    func discardMerge(_ operationID: String) {
+        merges.removeValue(forKey: operationID); mergeSources.removeValue(forKey: operationID)
+    }
+
+    /// Saves the merged text the person has just approved over the server's
+    /// version. This Mac's version stays as the separate copy file. Nothing is
+    /// written unless both versions still hold exactly the text that was merged.
+    func applyMerge(_ item: OfflineTransfer, connectionID id: UUID) async -> Bool {
+        guard case .ready(let merge) = merges[item.id], let source = mergeSources[item.id], let engine, !isBusy(id),
+              let profile = profiles.first(where: { $0.id == id }), let snapshot = snapshots[id], snapshot.phase == .mounted,
+              Self.keepLocalBlockedReason(item, profile: profile, snapshot: snapshot) == nil else { return false }
+        busyIDs.insert(id); busyLabels[id] = "正在保存合并后的内容…"
+        defer { busyIDs.remove(id); busyLabels.removeValue(forKey: id) }
+        let changed = AppNotice(title: "文件刚刚又变了", message: "两个版本和合并时看到的不一样了，所以没有保存合并后的内容。请重新合并一次。")
+        guard let current = await currentConflict(id, operationID: item.id), Self.adviceBasis(current) == source.basis,
+              let path = current.conflictOriginal?.path, let url = ConflictEvidence.localURL(path, mountPath: snapshot.mountPath) else {
+            discardMerge(item.id); notice = changed; return false
+        }
+        let fresh = await ConflictEvidence.gather(item: current, mountPath: snapshot.mountPath, allowsKeepLocal: true,
+                                                  fetchLimit: snapshot.online ? ConflictEvidence.smallFetchLimit : 0, timeout: 20)
+        guard let serverText = source.evidence.server?.text, fresh.server?.text == serverText, fresh.server?.truncated == false,
+              fresh.mine?.text == source.evidence.mine?.text else {
+            discardMerge(item.id); notice = changed; return false
+        }
+        let merged = Data(merge.text.utf8), previous = Data(serverText.utf8)
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                try ConflictMerge.overwrite(url, with: merged, restoring: previous)
+            }.value
+        } catch {
+            showError("合并后的内容没有保存成功", HarborleafError.engine("原来的内容已放回，两个版本都还在。\(error.localizedDescription)"))
+            return false
+        }
+        do { try await engine.resolveConflict(id, operationID: item.id, resolution: "keepRemote") }
+        catch { showError("合并后的内容已保存，但这个冲突还没有结束", HarborleafError.engine("请在冲突卡片上点“用服务器上的版本”来结束它；合并后的内容不会受影响。\(error.localizedDescription)")) }
+        let copyName = (current.conflictCopy?.path as NSString?)?.lastPathComponent ?? ""
+        discardMerge(item.id)
+        conflictAdvice.removeValue(forKey: item.id); adviceBasis.removeValue(forKey: item.id); conflictEvidence.removeValue(forKey: item.id)
+        await collectSnapshots()
+        notice = AppNotice(title: "已保存合并后的内容",
+                           message: "它会自动上传，替换服务器上现在的版本。这台 Mac 上原来的版本仍保留为旁边的副本文件" + (copyName.isEmpty ? "" : "“\(copyName)”") + "，确认合并结果没问题后可以把它删掉。")
+        return true
+    }
+
+    /// Advice for this conflict, only while both versions are unchanged since it was given.
+    func currentAdvice(_ item: OfflineTransfer) -> ConflictAdviceState? {
+        guard let state = conflictAdvice[item.id] else { return nil }
+        if case .ready = state, adviceBasis[item.id] != Self.adviceBasis(item) { return nil }
+        return state
+    }
+
+    /// The conflicts of one connection that a single approval may settle now,
+    /// with counts of those left for the user. See `ConflictApproval.batch`.
+    func adviceBatch(_ id: UUID) -> ConflictApproval.Batch {
+        guard let snapshot = snapshots[id], snapshot.phase == .mounted,
+              let profile = profiles.first(where: { $0.id == id }) else { return ConflictApproval.Batch() }
+        return ConflictApproval.batch(snapshot.transferItems, readOnly: profile.readOnly) { item in
+            guard case .ready(let advice) = conflictAdvice[item.id], let basis = adviceBasis[item.id] else { return nil }
+            return (advice, basis)
+        }
+    }
+
+    /// Carries out advice the user has just approved. Each conflict is settled
+    /// by the same engine request as its manual button; one failure does not
+    /// stop the rest, and nothing is applied that was not shown for approval.
+    func applyAdvice(_ approved: [ConflictApproval.Entry], connectionID id: UUID) async {
+        guard let engine, !isBusy(id), !approved.isEmpty else { return }
+        busyIDs.insert(id)
+        var failures: [String] = [], done = 0
+        for (offset, entry) in approved.enumerated() {
+            busyLabels[id] = approved.count == 1 ? "正在按建议处理…" : "正在按建议处理 \(offset + 1)/\(approved.count)…"
+            // The approval covered the versions on screen. Each file is compared with the
+            // engine's report of this moment; one that changed since is asked about again.
+            guard let current = await currentConflict(id, operationID: entry.item.id),
+                  Self.adviceBasis(current) == adviceBasis[entry.item.id], Self.adviceBasis(current) == Self.adviceBasis(entry.item) else {
+                failures.append("\(entry.item.conflictOriginal?.path ?? entry.item.path)：这个文件在你同意之后又变了，需要重新看一下建议。")
+                conflictAdvice.removeValue(forKey: entry.item.id)
+                continue
+            }
+            do {
+                try await engine.resolveConflict(id, operationID: entry.item.id, resolution: entry.advice.recommendation.rawValue)
+                done += 1
+                conflictAdvice.removeValue(forKey: entry.item.id); adviceBasis.removeValue(forKey: entry.item.id)
+            } catch {
+                failures.append("\(entry.item.conflictOriginal?.path ?? entry.item.path)：\(error.localizedDescription)")
+            }
+        }
+        busyIDs.remove(id); busyLabels.removeValue(forKey: id)
+        await collectSnapshots()
+        if !failures.isEmpty {
+            notice = AppNotice(title: done == 0 ? "没有处理成功" : "已处理 \(done) 个，\(failures.count) 个没有处理",
+                               message: failures.prefix(5).joined(separator: "\n") + (failures.count > 5 ? "\n…" : "") + "\n\n没有处理的文件保持原样，可以稍后再试。")
+        } else if approved.count > 1 {
+            notice = AppNotice(title: "已按建议处理 \(done) 个文件", message: "没有文件被删除或替换。用服务器上的版本时，这台 Mac 上的版本仍保留为旁边的副本文件。")
+        }
+    }
+
+    func showError(_ title: String, _ error: Error) {
+        notice = AppNotice(title: title, message: error.localizedDescription)
+    }
+
+    /// Called by the delegate, including the menu bar's Quit action.
+    func requestTermination(_ application: NSApplication) -> NSApplication.TerminateReply {
+        if fatalError != nil { return .terminateNow }
+        if quitting { return .terminateLater }
+        if let alert = terminationNotice {
+            NSApp.activate(ignoringOtherApps: true)
+            alert.window.makeKeyAndOrderFront(nil)
+            return .terminateCancel
+        }
+        if settings.loginChangeInProgress {
+            terminationAlert("正在更新登录启动设置。请等待系统操作完成后再退出 Harborleaf。")
+            return .terminateCancel
+        }
+        if booting || persisting || processingFinderCommand || !busyIDs.isEmpty || editor != nil {
+            terminationAlert("请先等当前操作完成，或关闭编辑窗口，再退出 Harborleaf。还没上传的文件会继续上传。")
+            return .terminateCancel
+        }
+        // No live engine work can start during this synchronous main-actor check.
+        if sessionIDs.isEmpty && !snapshots.values.contains(where: { $0.hasPendingWrites || [.mounted, .connecting, .draining, .recovering].contains($0.phase) }) {
+            do {
+                for profile in profiles {
+                    if FileManager.default.fileExists(atPath: paths.session(profile.id).path) { throw HarborleafError.pending("还有连接没有断开。") }
+                    if try CacheInspector.hasPendingWrites(in: paths.cache(profile.id)) {
+                        throw HarborleafError.pending("\(profile.name) 还有文件没上传。请先连接并等上传完成，再退出。")
+                    }
+                }
+                return .terminateNow
+            } catch {
+                // A pending cache with no engine session cannot be drained by quitting.
+                if sessionIDs.isEmpty && !profiles.contains(where: { FileManager.default.fileExists(atPath: paths.session($0.id).path) }) {
+                    terminationAlert(error.localizedDescription)
+                    return .terminateCancel
+                }
+            }
+        }
+        quitting = true
+        activity = "正在退出：断开连接，并保存还没上传的修改…"
+        terminationTask = Task { [weak self] in
+            guard let self else { application.reply(toApplicationShouldTerminate: false); return }
+            let failure = await self.drainForTermination()
+            if let failure {
+                self.quitting = false
+                self.activity = ""
+                application.reply(toApplicationShouldTerminate: false)
+                self.terminationAlert(failure + "\n\n请按上述原因处理后重试退出。", retry: true)
+            } else {
+                self.pollTask?.cancel()
+                application.reply(toApplicationShouldTerminate: true)
+            }
+        }
+        return .terminateLater
+    }
+
+    private func terminationAlert(_ message: String, retry: Bool = false) {
+        // Do not nest runModal inside applicationShouldTerminate's callback.
+        // A sheet keeps the app responsive while the user releases a busy volume.
+        guard terminationNotice == nil else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "退出已取消"
+        alert.informativeText = message
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "继续管理连接")
+        if retry { alert.addButton(withTitle: "重试退出") }
+        terminationNotice = alert
+        let completion: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            self?.terminationNotice = nil
+            if retry && response == .alertSecondButtonReturn {
+                RunLoop.main.perform(inModes: [.common]) { NSApp.terminate(nil) }
+            }
+        }
+        if let window = NSApp.windows.first(where: { $0.canBecomeMain && $0.attachedSheet == nil && $0 !== alert.window }) {
+            window.makeKeyAndOrderFront(nil)
+            alert.beginSheetModal(for: window, completionHandler: completion)
+        } else {
+            // Menu-bar-only use has no document window to host a sheet.
+            RunLoop.main.perform(inModes: [.common]) { completion(alert.runModal()) }
+        }
+    }
+
+    private func drainForTermination() async -> String? {
+        guard let engine else { return engineError ?? "Harborleaf 的后台组件不可用，无法确认连接已经安全断开。" }
+        var ids = Set(await engine.activeIDs())
+        for profile in profiles where await engine.hasSession(profile.id) { ids.insert(profile.id) }
+        let names = Dictionary(uniqueKeysWithValues: profiles.map { ($0.id, $0.name) })
+        let preflight = await withTaskGroup(of: (UUID, Bool, String?).self) { group in
+            for id in ids {
+                group.addTask {
+                    do { return (id, try await engine.preflightTermination(id), nil) }
+                    catch { return (id, false, error.localizedDescription) }
+                }
+            }
+            var mounted = Set<UUID>()
+            var failures: [String] = []
+            for await (id, isMounted, error) in group {
+                if isMounted { mounted.insert(id) }
+                if let error { failures.append("\(names[id] ?? id.uuidString)　\(error)") }
+            }
+            return (mounted, failures.sorted())
+        }
+        if !preflight.1.isEmpty {
+            return "有文件夹正在被使用，或有连接需要处理。现在的连接都还能用。\n" + preflight.1.joined(separator: "\n")
+        }
+        let failures = await withTaskGroup(of: String?.self, returning: [String].self) { group in
+            for id in ids {
+                group.addTask {
+                    do { try await engine.disconnect(id, timeout: 120); return nil }
+                    catch { return "\(names[id] ?? String(id.uuidString.prefix(8)))：\(error.localizedDescription)" }
+                }
+            }
+            var failures: [String] = []
+            for await failure in group { if let failure { failures.append(failure) } }
+            return failures
+        }
+        var quitFailures = failures
+        if quitFailures.isEmpty { quitFailures = await verifyTerminatedSessions(engine) }
+        if !quitFailures.isEmpty {
+            for profile in profiles where preflight.0.contains(profile.id) {
+                do {
+                    let secret = profile.usesOpenSSH ? ConnectionSecret() : try secrets.read(profile.id)
+                    try await engine.restoreAfterFailedTermination(profile, secret: secret)
+                    manualEjections.remove(profile.id)
+                } catch {
+                    quitFailures.append("\(profile.name) 没能重新连上。\(error.localizedDescription)")
+                }
+            }
+        }
+        await collectSnapshots()
+        return quitFailures.isEmpty ? nil : quitFailures.joined(separator: "\n")
+    }
+
+    private func verifyTerminatedSessions(_ engine: MountEngine) async -> [String] {
+        if !(await engine.activeIDs()).isEmpty { return ["还有连接没有断开，暂时不能退出。"] }
+        do {
+            for profile in profiles {
+                if await engine.hasSession(profile.id) { return ["\(profile.name) 还没有完全断开。"] }
+                let cachePending = try CacheInspector.hasPendingWrites(in: paths.cache(profile.id))
+                let snapshot = await engine.snapshot(profile.id)
+                if cachePending || (snapshot.engineVersion < 2 && snapshot.hasPendingWrites) {
+                    return ["\(profile.name) 还有等待上传或上传失败的文件。"]
+                }
+            }
+        } catch { return ["无法确认文件都已上传。\(error.localizedDescription)"] }
+        return []
+    }
+}

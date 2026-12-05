@@ -1,0 +1,71 @@
+{
+  "version": "0.2.13",
+  "build": 19,
+  "status": "in_progress",
+  "installed": false,
+  "native": {
+    "grid_drag_checks": 59,
+    "transfer_scenarios": 28,
+    "exclusive_creation_checks": 357,
+    "outline_restoration_checks": 164,
+    "suites": 14,
+    "checks": 1820,
+    "result": "passed",
+    "final_followup": {
+      "suites": [
+        "file-drag",
+        "transfer"
+      ],
+      "file_drag_checks": 141,
+      "transfer_scenarios": 28,
+      "result": "passed",
+      "first_partial_copy_failure": "refreshes and identifies possible partial target while preserving source"
+    }
+  },
+  "gui": {
+    "continuous_folder_creation": "passed",
+    "parent_expansion_after_create": "passed",
+    "cross_connection_drag": "awaiting_manual_mouse_verification",
+    "option_copy": "awaiting_manual_mouse_verification",
+    "local_import": "pending",
+    "icon_drag": "pending",
+    "empty_directory_creation": "pending"
+  },
+  "preserved": {
+    "permanent_delete": true,
+    "existing_mount_locations": true,
+    "cache_identity": true,
+    "favorites": true
+  },
+  "distribution": {
+    "sheru_base": "0.1.17 arm64 verified official executable",
+    "patched_sheru_distributed": false,
+    "local_signing": "ad hoc"
+  },
+  "core_tests": {
+    "executed": 128,
+    "failures": 0
+  },
+  "real_mount_transfer": {
+    "result": "passed",
+    "end_to_end": "production bridge pipeline to NFS persistent layer to loopback WebDAV",
+    "verified": [
+      "local file and recursive folder import",
+      "cross connection file and recursive folder copy",
+      "same connection copy",
+      "source preservation",
+      "exclusive file numbering",
+      "remote SHA-256 match"
+    ],
+    "queued_after_sync": 0,
+    "errors": 0,
+    "conflicts": 0
+  },
+  "candidate_build": {
+    "version": "0.2.13",
+    "build": 19,
+    "manifest_verified": true,
+    "code_signature_verified": true,
+    "installed": false
+  }
+}

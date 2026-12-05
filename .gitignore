@@ -1,0 +1,15 @@
+.build/
+.swiftpm/
+.test-work/
+.tools/
+.venv/
+__pycache__/
+*.py[cod]
+dist/
+Engine/bin/
+Engine/internal/remote/.validation/
+docs/evidence/*-rea.json
+Vendor/rclone/*
+!Vendor/rclone/manifest.json
+!Vendor/rclone/LICENSE
+.DS_Store

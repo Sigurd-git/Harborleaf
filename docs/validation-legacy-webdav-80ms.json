@@ -1,0 +1,83 @@
+{
+  "command": [
+    ".build/debug/harborleaf-check",
+    "webdav",
+    "--throughput",
+    "--many-small-files",
+    "--durable-save",
+    "--performance-only",
+    "--delay-ms",
+    "80"
+  ],
+  "exit_code": 0,
+  "delay_ms": 80.0,
+  "rate_kib": 0,
+  "host_load_average_start": [
+    6.17236328125,
+    24.66796875,
+    23.97900390625
+  ],
+  "host_load_average_finish": [
+    15.33837890625,
+    19.5068359375,
+    21.841796875
+  ],
+  "binary_sha256": {
+    ".build/debug/harborleaf-check": "3fa3197ff77bcc30db579dbde321668dfc4367e9b4643fdf8dc556022c3846ef",
+    "Vendor/rclone/arm64/rclone": "af0257730173748dc9706ad3c83288bf3a0c5d5e9768fef20235e375e9d835e1"
+  },
+  "service_peak_rss_kib": 205696,
+  "service_rss_by_pid_kib": {
+    "75935": 205696
+  },
+  "work": [
+    ".test-work/integration-4A6FBF9D-9AC9-4661-A4B3-11D67A9C1470"
+  ],
+  "protocol_server_runs": [
+    {
+      "active_connections": 0,
+      "active_data_connections": 0,
+      "authenticated": 0,
+      "bytes_downloaded": 83473707,
+      "bytes_uploaded": 34958687,
+      "commands": 0,
+      "connections": 13,
+      "data_connections": 0,
+      "errors": 8193,
+      "kind": "webdav",
+      "operations": 24609,
+      "operations_by_name": {
+        "DELETE": 1,
+        "GET": 5,
+        "MKCOL": 8193,
+        "MOVE": 1,
+        "PROPFIND": 8214,
+        "PUT": 8195
+      },
+      "pid": 75601,
+      "requests": 24609,
+      "responses_by_status": {
+        "201": 8196,
+        "204": 3,
+        "206": 5,
+        "207": 8212,
+        "401": 1,
+        "404": 1,
+        "405": 8191
+      },
+      "sftp_sessions": 0,
+      "started_at": "2026-10-14T21:42:16.427783+00:00",
+      "updated_at": "2026-10-14T21:47:20.915151+00:00",
+      "updated_at_unix_ms": 1792014440915
+    }
+  ],
+  "concurrency_scope": {
+    "started_at": "2026-10-14T21:42:14.696174+00:00",
+    "scope": "Final Go/fault/OpenSSH functional checks and legacy 80ms replay overlap the SFTP 80ms injected-operation-delay case and following FTP case. Independent zero-delay and 20ms performance runs completed earlier. Overlapped cases do not establish isolated performance regressions. Release compilation also overlaps the remaining injected-delay functional cases; the engine SHA is verified unchanged.",
+    "host_load_average": [
+      6.17236328125,
+      24.66796875,
+      23.97900390625
+    ]
+  }
+}

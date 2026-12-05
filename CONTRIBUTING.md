@@ -1,0 +1,38 @@
+# 开发与贡献
+
+从源码仓库根目录执行下列命令。Go 工具链固定在 release.json 和 Engine/go.mod。Swift 应用需要 macOS、Xcode 和 Swift 6。Linux 客户端依赖 Go、CGO 和 C 编译器。协议测试依赖 Python 3.11 或更高版本、uv 和 OpenSSH 客户端。
+
+## 代码结构
+
+- `Sources/Harborleaf`、`Sources/HarborleafCore` 和 `Sources/HarborleafFinder` 分别实现 macOS 界面、连接生命周期和 Finder 集成。
+- `Engine/cmd/harborleaf-service` 接受 macOS 的私有配置管道，也提供 Linux 配置及控制命令。
+- `Engine/internal/remote` 实现各协议，`store` 管理 SQLite 缓存和待同步操作，`nfsserver` 提供回环 NFSv3。
+- `Engine/third_party/rclone` 是锁定的上游源码及本项目使用的补丁。依赖版本或补丁变化应同时核对许可清单和分发产物。
+- `scripts/protocol-fixture.py` 为测试创建独立的本地协议服务器。输出文件请放在已忽略的 `.test-work/`。
+
+## 运行验证
+
+```sh
+uv sync --locked
+uv run --locked python -m unittest discover -s Tests/OfflineFaultTooling -v
+uv run --locked python scripts/test-latency-proxy.py
+(cd Engine && HARBORLEAF_REAL_FIXTURE=1 ssh-agent go test -p 1 -count=1 -mod=readonly ./...)
+```
+
+临时 SSH agent 随测试命令退出，无需加载个人密钥。在 Linux 上，运行 `bash scripts/build-linux.sh`。在装有 NFS 客户端且有挂载权限的 Linux 主机上，运行 `bash scripts/test-linux-mount.sh` 验证读写和卸载。
+
+在 Mac 上另行运行：
+
+```sh
+swift test
+bash scripts/build-app.sh
+bash scripts/package-release.sh
+```
+
+CI 定义在 [.github/workflows/harborleaf.yml](.github/workflows/harborleaf.yml)。[技术索引](docs/technical-index.md)说明缓存、挂载和离线故障验收；[发布流程](docs/release.md)说明 macOS 签名、打包和公证。
+
+## 提交改动
+
+请在 issue 或 PR 中说明平台、版本、复现步骤、预期行为和已运行的测试。涉及持久化状态、协议或写入语义的变更请覆盖失败或重试路径。用临时目录和独立的回环测试服务器验证断线行为，保持宿主机网络连接。分享日志前移除个人目录、账户名、服务器地址、私钥、访问令牌及真实文件名。
+
+项目自有代码采用 [MIT](LICENSE)。第三方代码、许可证、NOTICE 和应附的源代码按原条款分发，见 [第三方许可证清单](docs/third-party-licenses.md)。

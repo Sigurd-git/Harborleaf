@@ -1,0 +1,12 @@
+{
+  "version": "0.2.10",
+  "build": 16,
+  "date": "2026-10-15",
+  "unit_and_integration_tests": {
+    "executed": 128,
+    "passed": 126,
+    "skipped": 2,
+    "failed": 0
+  },
+  "scope": "Historical release record. Private machine and session details omitted."
+}
