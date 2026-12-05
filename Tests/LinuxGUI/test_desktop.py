@@ -139,8 +139,26 @@ class IsolatedDesktop(unittest.TestCase):
         dialog.openssh.set_active(False)
         self.assertTrue(dialog.entries["password"].get_visible())
         dialog.response(Gtk.ResponseType.CANCEL)
-        with patch.object(app, "preferences", return_value={"language": "zh-Hans", "provider": "claude", "ai_enabled": True}):
-            window.settings()
+        def languages(widget):
+            if isinstance(widget, Gtk.ComboBoxText) and widget.get_active_id() == "system":
+                return widget
+            if isinstance(widget, Gtk.Container):
+                for child in widget.get_children():
+                    if chooser := languages(child):
+                        return chooser
+            return None
+
+        def select_language():
+            settings = next(dialog for dialog in Gtk.Window.list_toplevels()
+                            if isinstance(dialog, Gtk.Dialog) and dialog.get_transient_for() == window)
+            chooser = languages(settings)
+            if chooser:
+                chooser.set_active_id("zh-Hans")
+            settings.response(Gtk.ResponseType.OK if chooser else Gtk.ResponseType.CANCEL)
+            return GLib.SOURCE_REMOVE
+
+        GLib.idle_add(select_language)
+        window.settings()
         self.assertEqual(window.settings_button.get_tooltip_text(), "设置")
         self.assertEqual(self.store.preferences()["language"], "zh-Hans")
         self.assertEqual(self.store.settings.stat().st_mode & 0o777, 0o600)

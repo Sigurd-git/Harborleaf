@@ -39,13 +39,14 @@ RESOLUTIONS = (
 )
 CSS = b"""
 headerbar.harbor { background: #103b45; color: #f4fffd; box-shadow: none; }
+headerbar.harbor label.title { color: #f4fffd; }
 headerbar.harbor button { color: #f4fffd; background: transparent; border-color: rgba(255,255,255,.20); }
 .sidebar { background: #eaf3f2; border-right: 1px solid #d6e2e1; color: #183c42; }
 .sidebar list { background: transparent; color: #183c42; }
 .sidebar row { border-radius: 8px; padding: 9px 7px; }
 .sidebar row:selected { background: #cdebe5; color: #164b45; }
 .workspace { background: #f7faf9; color: #143742; }
-.title { font-size: 22pt; font-weight: 700; color: #163e46; }
+.workspace .title { font-size: 22pt; font-weight: 700; color: #163e46; }
 .muted { color: #4b646b; }
 .metric { background: #ffffff; border: 1px solid #dce7e5; border-radius: 9px; padding: 9px 12px; }
 .metric-number { font-weight: 700; font-size: 17pt; color: #13685e; }
@@ -584,7 +585,7 @@ class MainWindow(Gtk.ApplicationWindow):
             self.open_file(connection, relative)
 
     def _file_menu(self, view, event, connection):
-        if event.button != 3:
+        if event.button != 3 or event.window != view.get_bin_window():
             return False
         point = view.get_path_at_pos(int(event.x), int(event.y))
         if not point:
