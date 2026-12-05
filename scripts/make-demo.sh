@@ -23,18 +23,12 @@ cp "$work"/out/*.png "$stage/ui/"
   Sources/HarborleafFinder/BadgeImages.swift Sources/HarborleafFinder/FinderSnapshot.swift
 .build/demo/export-assets "$stage/assets"
 /usr/bin/swift scripts/make-icon.swift "$stage/assets/appicon"
-cp scripts/demo/stage.html "$stage/"
+cp scripts/demo/stage.html scripts/demo/timeline.js "$stage/"
 
-uv run --no-project --with 'playwright>=1.49,<2' python scripts/demo/capture.py "$stage" "$work/capture"
+uv run --no-project --with 'playwright>=1.49,<2' python scripts/demo/capture.py "$stage" "$work/capture" --gif
 
 # Stills: README images.
 for name in hero finder offline conflict; do cp "$work/capture/$name.png" "$media/$name.png"; done
-cp "$work/capture/harborleaf-demo.mp4" "$media/harborleaf-demo.mp4"
-
-# Animated preview for the README (GitHub does not embed repository videos):
-# the Finder, offline and upload part of the video, smaller and slower.
-ffmpeg -hide_banner -loglevel error -y -ss 10.4 -to 37.8 -i "$media/harborleaf-demo.mp4" \
-  -vf "fps=12,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=160:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle" \
-  "$media/harborleaf-demo.gif"
+cp "$work/capture/harborleaf-demo.mp4" "$work/capture/harborleaf-demo.gif" "$media/"
 
 ls -lh "$media"

@@ -13,10 +13,10 @@
 <head>
 <meta charset="utf-8">
 <style>
-  :root { --ink: #1d1d1f; }
+  :root { --ink: #1d1d1f; --deep-teal: #103c48; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { width: 1920px; height: 1080px; overflow: hidden; background: #000; }
-  body { font-family: -apple-system, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif; color: var(--ink);
+  body { font-family: -apple-system, "SF Pro Text", "PingFang SC", "Helvetica Neue", "Noto Sans CJK SC", sans-serif; color: var(--ink);
          -webkit-font-smoothing: antialiased; }
   #stage { position: absolute; inset: 0; overflow: hidden; }
   #world { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; }
@@ -50,7 +50,6 @@
   #appwin { width: 1040px; height: 760px;
     background: linear-gradient(90deg, #eeeeee 0 250px, #e0e0e0 250px, #d4d4d4 250.5px 251px, #e9e9e9 251px); }
   #appwin > img.layer { top: 40px; height: 720px; }
-  #editor { width: 640px; height: 760px; }
   .panel { width: 720px; height: 600px; }
   #menupanel { width: 360px; height: 236px; border-radius: 14px; }
 
@@ -68,6 +67,7 @@
   #finder .bar .tools { margin-left: auto; display: flex; gap: 20px; opacity: .6; }
   #finder .grid { position: absolute; left: 230px; top: 74px; width: 760px; display: grid; grid-template-columns: repeat(5, 150px); row-gap: 18px; }
   .item { display: flex; flex-direction: column; align-items: center; gap: 6px; height: 132px; }
+  .item[hidden] { display: none; }
   .item .ico { position: relative; width: 92px; height: 92px; border-radius: 9px; display: grid; place-items: center; }
   .item .ico > img { width: 84px; height: 84px; }
   .item .badge { position: absolute; left: 6px; bottom: 4px; width: 28px; height: 28px; }
@@ -79,72 +79,97 @@
     justify-content: center; font-size: 12px; color: #86868b; border-top: 1px solid #ededed; }
 
   /* Context menu */
-  #ctx { position: absolute; left: 0; top: 0; width: 318px; padding: 5px; border-radius: 11px; z-index: 30; transform-origin: 0 0;
+  #ctx { position: absolute; left: 0; top: 0; width: 340px; padding: 6px; border-radius: 11px; z-index: 30; transform-origin: 0 0;
     background: rgba(246,246,248,.95); backdrop-filter: blur(30px); -webkit-backdrop-filter: blur(30px);
-    box-shadow: 0 18px 50px rgba(0,0,0,.28), 0 0 0 .5px rgba(0,0,0,.22); font-size: 14px; }
-  #ctx div { height: 24px; line-height: 24px; padding: 0 12px; border-radius: 5px; white-space: nowrap; display: flex; }
+    box-shadow: 0 18px 50px rgba(0,0,0,.28), 0 0 0 .5px rgba(0,0,0,.22); font-size: 18px; }
+  #ctx div { height: 27px; line-height: 27px; padding: 0 12px; border-radius: 5px; white-space: nowrap; display: flex; }
   #ctx div.off { color: #9a9aa0; }
   #ctx div.hot { background: #2a71e8; color: #fff; }
   #ctx div.more::after { content: "›"; margin-left: auto; opacity: .55; }
   #ctx hr { border: 0; height: 1px; background: rgba(0,0,0,.1); margin: 5px 10px; }
-  #ctx .tags { gap: 7px; align-items: center; height: 26px; }
-  #ctx .tags i { width: 14px; height: 14px; border-radius: 50%; }
 
-  /* Text editor */
-  #textedit { width: 660px; height: 360px; background: #fff; }
-  #textedit .tbar { height: 52px; display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 600;
-    color: #333; border-bottom: 1px solid #ececec; background: #f6f6f6; }
-  #textedit pre { font: 16px/1.75 "SF Mono", Menlo, "PingFang SC", monospace; padding: 22px 30px; color: #222; white-space: pre-wrap; }
+
+  #world { --panel: rgba(249, 255, 255, .92); }
+  #section { position: absolute; left: 116px; right: 116px; top: 73px; z-index: 40; color: var(--deep-teal); }
+  #section h1 { font-size: 53px; font-weight: 750; letter-spacing: -1px; }
+  #section p { margin-top: 7px; font-size: 23px; font-weight: 550; }
+  #brand { position: absolute; right: 0; top: 5px; display: flex; align-items: center; gap: 9px; }
+  #brand img { width: 50px; height: 50px; }
+  #brand strong { display: block; font-size: 22px; }
+  #brand small { display: block; font-size: 13px; opacity: .8; }
+
+  .callout { position: absolute; left: 0; top: 0; width: 467px; padding: 26px 30px;
+    border-radius: 18px; transform-origin: 0 0; z-index: 25;
+    background: var(--panel); color: var(--deep-teal); box-shadow: 0 18px 52px rgba(4, 30, 40, .22); }
+  .callout h2 { font-size: 26px; line-height: 1.35; }
+  .callout p { font-size: 20px; line-height: 1.65; margin-top: 8px; }
+  .callout p.path { font-size: 16px; font-weight: 600; color: #426777; }
+  .callout .result { display: flex; align-items: center; gap: 12px; min-height: 34px; }
+  .callout img { width: 30px; height: 30px; flex: none; }
+  #legend { width: 355px; padding: 22px 24px; }
+  #legend h2 { font-size: 20px; margin-bottom: 12px; }
+  #legend .result { font-size: 16px; margin-top: 6px; }
+  #legend .result img { width: 25px; height: 25px; }
+  #native-status { position: absolute; left: 0; top: 0; width: 738px; height: 86px;
+    overflow: hidden; border-radius: 13px; transform-origin: 0 0; z-index: 14;
+    box-shadow: 0 12px 30px rgba(4, 30, 40, .17); }
+  #native-status img { position: absolute; width: 1040px; height: 720px; left: -283px; top: -101px; }
+  #server code { display: block; margin-top: 14px; padding: 11px 13px; border-radius: 8px;
+    background: #e3f4ec; color: #154c39; font: 17px/1.6 "SF Mono", "Noto Sans CJK SC", monospace; }
+  #server code[hidden] { display: none; }
+  #ssh-editor { width: 640px; height: 760px; z-index: 15; }
+  #ssh-config, #merge-notes { width: 665px; padding: 30px 34px; }
+  #ssh-config pre { margin: 16px 0; padding: 22px 24px; border-radius: 10px;
+    background: #143b49; color: #f3faff; font: 21px/1.55 "SF Mono", Menlo, monospace; }
+  #ssh-config mark { background: #b8f3da; color: #113f31; border-radius: 3px; padding: 0 4px; }
+  .focus { position: absolute; border: 2px solid #038479; border-radius: 7px;
+    background: rgba(56, 194, 161, .08); pointer-events: none; }
+  #ssh-focus { left: 20px; top: 236px; width: 600px; height: 37px; }
+  #request-focus { left: 35px; top: 454px; width: 200px; height: 24px; }
+  #apply-focus { left: 575px; top: 551px; width: 126px; height: 29px; }
+  #merge-notes dl { margin-top: 19px; }
+  #merge-notes dt { margin-top: 13px; font-size: 16px; font-weight: 700; color: #365e6b; }
+  #merge-notes dd { margin-top: 5px; padding: 10px 13px; border-radius: 7px; background: #e3f4ec; font-size: 19px; }
+  #merge-notes p.small { font-size: 16px; color: #365e6b; }
+  #merge-confirm { width: 600px; z-index: 45; }
+  #merge-confirm .actions { margin-top: 20px; display: flex; justify-content: end; gap: 10px; }
+  #merge-confirm .actions span { padding: 6px 18px; border-radius: 7px; background: #ecf2f5; font-size: 16px; }
+  #merge-confirm #replace { background: #ae2a32; color: #fff; }
+
+  #textedit { width: 660px; height: 341px; background: #fff; }
+  #textedit .tbar { height: 52px; display: flex; align-items: center; justify-content: center;
+    font-size: 15px; font-weight: 650; border-bottom: 1px solid #ececec; background: #f6f6f6; }
+  #textedit pre { font: 17px/1.8 "SF Mono", Menlo, "Noto Sans CJK SC", monospace;
+    padding: 25px 30px; white-space: pre-wrap; }
+  #textedit mark { color: inherit; background: #dff5ea; }
+  #native-status img[hidden] { display: none; }
   #caret { display: inline-block; width: 2px; height: 20px; background: #2a71e8; vertical-align: -4px; }
+  #save-key { position: absolute; right: 22px; bottom: 21px; font-size: 16px; font-weight: 650;
+    padding: 7px 12px; border-radius: 7px; background: #edf3f6; color: #224c5b; }
 
-  /* Overlays */
-  #dim { position: absolute; inset: 0; background: rgba(6,32,44,.42); z-index: 20; opacity: 0; }
-  #legend { position: absolute; left: 0; top: 0; width: 420px; padding: 20px 24px; border-radius: 18px; z-index: 25;
-    background: rgba(255,255,255,.88); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
-    box-shadow: 0 20px 60px rgba(4,30,40,.25); }
-  #legend h4 { font-size: 15px; color: #5b6b70; margin-bottom: 12px; font-weight: 600; }
-  #legend div { display: flex; align-items: center; gap: 12px; font-size: 17px; height: 40px; }
-  #legend img { width: 28px; height: 28px; }
-  #bubble { position: absolute; left: 0; top: 0; z-index: 55; padding: 10px 16px; border-radius: 12px; font-size: 16px; font-weight: 600;
-    background: #fff; color: #1d1d1f; box-shadow: 0 10px 30px rgba(0,0,0,.2); white-space: nowrap; }
-  #bubble::before { content: ""; position: absolute; top: -6px; right: 20px; width: 14px; height: 14px; background: #fff; transform: rotate(45deg); }
-  #keys { position: absolute; left: 50%; top: 780px; display: flex; gap: 10px; z-index: 60; }
-  #keys b { min-width: 76px; height: 76px; padding: 0 18px; border-radius: 16px; display: grid; place-items: center; font-size: 34px; font-weight: 600;
-    color: #1d1d1f; background: linear-gradient(#fff, #e9e9ee); box-shadow: 0 6px 0 #b9bcc4, 0 14px 30px rgba(0,0,0,.25); }
-  #caption { position: absolute; left: 50%; bottom: 46px; z-index: 70; display: flex; align-items: center; gap: 20px;
-    padding: 16px 34px 16px 18px; border-radius: 26px; transform: translateX(-50%);
-    background: rgba(12,28,34,.8); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); color: #fff;
-    box-shadow: 0 18px 50px rgba(0,0,0,.3); white-space: nowrap; }
-  #caption .num { width: 52px; height: 52px; border-radius: 50%; background: linear-gradient(160deg, #22b7b3, #0d6b7f); display: grid; place-items: center;
-    font-size: 26px; font-weight: 700; flex: none; }
-  #caption .zh { font-size: 30px; font-weight: 650; letter-spacing: .5px; }
-  #caption .en { font-size: 17px; opacity: .72; margin-top: 3px; letter-spacing: .2px; }
   #cursor { position: absolute; left: 0; top: 0; z-index: 90; width: 30px; height: 40px; transform-origin: 3px 2px; }
-  #ripple { position: absolute; z-index: 89; width: 60px; height: 60px; margin: -30px 0 0 -30px; border-radius: 50%;
-    border: 3px solid rgba(42,113,232,.85); background: rgba(42,113,232,.15); opacity: 0; }
+  #ripple { position: absolute; left: 0; top: 0; z-index: 89; width: 60px; height: 60px; margin: -30px 0 0 -30px; border-radius: 50%;
+    border: 3px solid #2a71e8; background: rgba(255,255,255,.28); opacity: 0; }
+  #subtitle { position: absolute; left: 50%; bottom: 42px; transform: translateX(-50%);
+    z-index: 40; background: #123746; color: #fff; padding: 12px 22px;
+    border-radius: 11px; font-size: 20px; white-space: nowrap; }
 
-  /* Title and end cards */
-  .card { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; z-index: 80; display: flex; flex-direction: column; align-items: center;
-    justify-content: center; text-align: center; color: #fff; }
-  .card img.icon { width: 190px; height: 190px; filter: drop-shadow(0 24px 40px rgba(0,30,40,.35)); }
-  .card h1 { font-size: 104px; font-weight: 800; letter-spacing: -2px; margin-top: 18px; text-shadow: 0 6px 30px rgba(0,40,50,.25); }
-  .card p.tag { font-size: 38px; font-weight: 600; margin-top: 14px; text-shadow: 0 3px 20px rgba(0,40,50,.3); }
-  .card p.en { font-size: 22px; opacity: .85; margin-top: 10px; }
-  .chips { display: flex; gap: 14px; margin-top: 34px; }
-  .chips span { padding: 10px 22px; border-radius: 999px; font-size: 22px; font-weight: 600; background: rgba(255,255,255,.2);
-    box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.55); }
-  #endcard p.url { margin-top: 40px; font-size: 30px; font-weight: 600; padding: 14px 30px; border-radius: 16px; background: rgba(8,40,50,.45); }
-  #cardveil { position: absolute; inset: 0; z-index: 79; background: linear-gradient(135deg, rgba(10,110,120,.74), rgba(8,60,80,.86)); opacity: 0; }
+  #endcard { position: absolute; inset: 0; z-index: 80; display: grid; align-content: center; justify-items: center;
+    background: linear-gradient(145deg, #126c78, #103d52); color: #fff; text-align: center; }
+  #endcard img { width: 122px; height: 122px; }
+  #endcard h1 { font-size: 78px; margin-top: 6px; }
+  #endcard p { font-size: 32px; font-weight: 600; margin-top: 10px; }
+  #endcard .url { font-size: 23px; font-weight: 500; opacity: .85; margin-top: 27px; }
 
-  /* Hero still */
   #hero { position: absolute; inset: 0; display: none; z-index: 40; pointer-events: none; }
   #hero .head { position: absolute; left: 110px; top: 96px; color: #fff; }
   #hero .head .row { display: flex; align-items: center; gap: 26px; }
-  #hero .head img { width: 116px; height: 116px; filter: drop-shadow(0 14px 26px rgba(0,30,40,.3)); }
+  #hero .head img { width: 116px; height: 116px; filter: drop-shadow(0 14px 26px rgba(0,40,50,.3)); }
   #hero .head h1 { font-size: 96px; font-weight: 800; letter-spacing: -2px; text-shadow: 0 6px 30px rgba(0,40,50,.3); }
   #hero .head p { font-size: 38px; font-weight: 650; margin-top: 14px; text-shadow: 0 3px 20px rgba(0,40,50,.4); }
-  #hero .head .chips { margin-top: 24px; }
-  #hero .head .chips span { background: rgba(8,60,72,.28); }
+  .chips { display: flex; gap: 14px; margin-top: 24px; }
+  .chips span { padding: 10px 22px; border-radius: 999px; font-size: 22px; font-weight: 600;
+    background: rgba(8,60,72,.28); box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.55); }
 </style>
 </head>
 <body>
@@ -164,7 +189,7 @@
       <svg id="wifi-off" width="20" height="16" viewBox="0 0 20 16">
       <g fill="#102a33" opacity=".45"><path d="M10 15.2 7.2 12a4 4 0 0 1 5.6 0Z"/><path d="M4.7 9.4a7.6 7.6 0 0 1 10.6 0l-1.4 1.6a5.5 5.5 0 0 0-7.8 0Z"/>
       <path d="M2.1 6.6a11.3 11.3 0 0 1 15.8 0l-1.4 1.6a9.2 9.2 0 0 0-13 0Z"/></g><path d="M3 1.2l14 13.6" stroke="#102a33" stroke-width="1.9" stroke-linecap="round"/></svg></span>
-    <span>12月5日 周五 上午10:24</span>
+    <span>上午 10:24</span>
   </div>
 
   <!-- Finder (drawn) -->
@@ -184,363 +209,109 @@
     </div>
     <div class="bar">
       <svg width="40" height="18" viewBox="0 0 40 18" fill="none" stroke="#555" stroke-width="2" stroke-linecap="round"><path d="M10 3 4 9l6 6"/><path d="M30 3l6 6-6 6" opacity=".35"/></svg>
-      <span class="title">实验室文件</span>
+      <span class="title" id="finder-title">实验室文件</span>
       <span class="tools"><svg width="22" height="18" viewBox="0 0 22 18" fill="#444"><rect x="1" y="1" width="8" height="7" rx="1.5"/><rect x="12" y="1" width="8" height="7" rx="1.5"/><rect x="1" y="10" width="8" height="7" rx="1.5"/><rect x="12" y="10" width="8" height="7" rx="1.5"/></svg>
         <svg width="20" height="18" viewBox="0 0 20 18" fill="none" stroke="#444" stroke-width="2" stroke-linecap="round"><path d="M2 3h16M2 9h16M2 15h16"/></svg>
         <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#444" stroke-width="2"><circle cx="7.5" cy="7.5" r="5.5"/><path d="m12 12 4.5 4.5"/></svg></span>
     </div>
     <div class="grid" id="grid"></div>
-    <div class="status">8 项，可用 412.6 GB</div>
+    <div class="status" id="finder-status">8 项，可用 412.6 GB</div>
   </div>
 
-  <div class="win" id="appwin">
-    <div class="lights"><i></i><i></i><i></i></div>
-    <img class="layer" data-k="empty" src="ui/main-empty.png">
-    <img class="layer" data-k="ready" src="ui/main-ready.png">
-    <img class="layer" data-k="offline" src="ui/main-offline.png">
-    <img class="layer" data-k="uploading" src="ui/main-uploading.png">
-    <img class="layer" data-k="several" src="ui/main-several.png">
+  <div id="section">
+    <h1 id="headline"></h1>
+    <p id="description"></p>
+    <div id="brand"><img src="assets/appicon/icon_512x512.png"><div><strong>Harborleaf</strong><small>界面演示</small></div></div>
   </div>
-  <div class="win" id="editor"><img class="layer" src="ui/editor-filled-sftp.png"></div>
+
+  <div class="win" id="appwin"><div class="lights"><i></i><i></i><i></i></div><img class="layer" src="ui/main-several.png"></div>
+  <div class="win" id="menupanel" style="z-index:45"><img class="layer" src="ui/menubar.png"></div>
+  <div class="win" id="ssh-editor"><img class="layer" src="ui/editor-filled-sftp.png"><div class="focus" id="ssh-focus"></div></div>
+  <div class="callout" id="ssh-config">
+    <h2>~/.ssh/config</h2>
+    <pre><code>Host <mark>lab-server</mark>
+  HostName files.example.org
+  User researcher
+  IdentityFile ~/.ssh/lab_ed25519
+  ProxyJump lab-gateway</code></pre>
+    <p>沿用原来的账号、密钥和跳板机。已有 SSH 主连接也可以复用。</p>
+  </div>
+  <div class="win panel" id="recovery" style="z-index:15"><img class="layer" src="ui/recovery-merge-offered.png"><div class="focus" id="request-focus"></div></div>
+  <div class="win panel" id="merge-loading" style="z-index:16"><img class="layer" src="ui/merge-loading.png"></div>
+  <div class="win panel" id="merge" style="z-index:16"><img class="layer" src="ui/merge-ready.png"><div class="focus" id="apply-focus"></div></div>
+  <div id="native-status">
+    <img id="native-offline" src="ui/main-offline.png">
+    <img id="native-online" src="ui/main-ready.png">
+  </div>
 
   <div class="win" id="textedit">
     <div class="lights" style="top:20px"><i></i><i></i><i></i></div>
-    <div class="tbar" id="tetitle">methods.md</div>
-    <pre id="tebody"></pre>
+    <div class="tbar" id="tetitle"></div>
+    <pre><span id="tebase"></span><mark id="techange"></mark><span id="caret"></span></pre>
+    <div id="save-key">⌘ S　保存</div>
   </div>
-
-  <div id="dim"></div>
-  <div class="win panel" id="recovery" style="z-index:21"><img class="layer" src="ui/recovery-merge-offered.png"></div>
-  <div class="win panel" id="mergeload" style="z-index:21"><img class="layer" src="ui/merge-loading.png"></div>
-  <div class="win panel" id="merge" style="z-index:21"><img class="layer" src="ui/merge-ready.png"></div>
-  <div class="win" id="menupanel" style="z-index:45"><img class="layer" src="ui/menubar.png"></div>
 
   <div id="ctx">
     <div>打开</div><div>在新标签页中打开</div><hr>
-    <div>显示简介</div><div>重新命名</div><div>压缩“figures”</div><div>复制</div><div>制作替身</div><div>快速查看</div><hr>
+    <div>显示简介</div><div>重新命名</div><div id="compress"></div><div>复制</div><div>快速查看</div><hr>
     <div>拷贝</div><div>共享…</div><hr>
-    <div class="tags"><i style="background:#ff5f57"></i><i style="background:#ff9f0a"></i><i style="background:#ffd60a"></i><i style="background:#30d158"></i><i style="background:#0a84ff"></i><i style="background:#bf5af2"></i><i style="background:#98989d"></i></div>
-    <div>标签…</div><hr>
     <div class="off">当前状态：还没下载，打开时再下载</div>
     <div id="m-pin">下载到这台 Mac，断网也能用</div>
-    <div>不再保留在这台 Mac</div>
-    <div>腾出这台 Mac 的空间</div>
-    <div>立即同步</div>
-    <div>永久删除…</div><hr>
+    <div>不再保留在这台 Mac</div><div>腾出这台 Mac 的空间</div><div>立即同步</div><div>永久删除…</div><hr>
     <div class="more">快速操作</div>
   </div>
 
-  <div id="legend">
-    <h4>Finder 里的小图标</h4>
-    <div><img src="assets/badge-ready.png">已下载，断网也能用</div>
-    <div><img src="assets/badge-online.png">还没下载，打开时再下载</div>
-    <div><img src="assets/badge-pending.png">等待上传</div>
-    <div><img src="assets/badge-conflict.png">两边都改过，等你选择</div>
+  <div class="callout" id="legend">
+    <h2>Finder 里的状态图标</h2>
+    <div class="result"><img src="assets/badge-ready.png">已下载，断网也能用</div>
+    <div class="result"><img src="assets/badge-online.png">还没下载，打开时再下载</div>
+    <div class="result"><img src="assets/badge-pending.png">等待上传</div>
+    <div class="result"><img src="assets/badge-conflict.png">两边都改过，等你选择</div>
   </div>
-  <div id="bubble">网络断开了</div>
+  <div class="callout" id="download">
+    <h2 class="result"><img id="download-badge"> <span id="download-state"></span></h2>
+    <p class="path">实验室文件 / previews</p>
+  </div>
+  <div class="callout" id="server">
+    <h2 id="sync-state"></h2>
+    <p class="path">previews/methods.md</p>
+    <p id="server-state"></p>
+    <code id="server-line"></code>
+  </div>
+  <div class="callout" id="merge-notes">
+    <h2 id="merge-note-title"></h2>
+    <p class="path">notes/methods.md</p>
+    <dl>
+      <dt>服务器版新增</dt><dd>## 统计方法</dd>
+      <dt>本机版修改</dt><dd>采样率 2000 Hz，在线参考电极为右侧乳突。</dd>
+    </dl>
+    <p class="small" id="merge-note-footer"></p>
+  </div>
+  <div class="callout" id="merge-confirm">
+    <h2>用合并后的内容替换服务器上的版本？</h2>
+    <p>这台 Mac 上的版本仍保留为旁边的副本。保存前会再次核对两个版本。</p>
+    <div class="actions"><span>取消</span><span id="replace">替换</span></div>
+  </div>
+
   <div id="ripple"></div>
   <svg id="cursor" viewBox="0 0 30 40"><path d="M3 2v29l7.2-6.6 4.6 10.6 4.8-2.1-4.6-10.4H25z" fill="#111" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/></svg>
   <div id="hero">
     <div class="head">
       <div class="row"><img src="assets/appicon/icon_512x512.png"><h1>Harborleaf</h1></div>
-      <p>把 WebDAV、FTP、SFTP 上的文件夹放进 Finder，<br>断网也能打开、编辑和保存</p>
-      <div class="chips"><span>Finder 里直接打开</span><span>断网照常编辑，联网自动上传</span><span>冲突时两个版本都保留</span></div>
+      <p>用现有 SSH 配置连接 SFTP，<br>用 AI 起草文件冲突的合并结果</p>
+      <div class="chips"><span>Finder 里直接打开</span><span>断网照常编辑，联网自动上传</span></div>
     </div>
   </div>
 
- </div>
-  <div id="keys"><b>⌘</b><b>S</b></div>
-
-  <div id="cardveil"></div>
-  <div class="card" id="titlecard">
-    <img class="icon" src="assets/appicon/icon_512x512.png">
+  <div id="subtitle"></div>
+  <div id="endcard">
+    <img src="assets/appicon/icon_512x512.png">
     <h1>Harborleaf</h1>
-    <p class="tag">把服务器上的文件夹放进 Finder，断网也能用</p>
-    <p class="en">Your WebDAV, FTP and SFTP folders in Finder, even offline.</p>
-    <div class="chips"><span>WebDAV</span><span>FTP / FTPS</span><span>SFTP</span></div>
-  </div>
-  <div class="card" id="endcard">
-    <img class="icon" src="assets/appicon/icon_512x512.png">
-    <h1>Harborleaf</h1>
-    <p class="tag">macOS 应用 + Finder 扩展 · Linux 命令行 · MIT 开源</p>
+    <p>复用本机 SSH 配置，AI 起草合并，确认后保存</p>
     <p class="url">github.com/Sigurd-git/Harborleaf</p>
   </div>
-
-  <div id="caption"><div class="num" id="capnum">1</div><div><div class="zh" id="capzh"></div><div class="en" id="capen"></div></div></div>
+ </div>
 </div>
-
-<script>
-// ---------- helpers ----------
-const $ = (id) => document.getElementById(id);
-const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
-const ease = (x) => { x = clamp(x); return x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };
-const easeOut = (x) => 1 - Math.pow(1 - clamp(x), 3);
-const lerp = (a, b, k) => a + (b - a) * k;
-/** 0 before a, 1 after b, eased in between. */
-const seg = (t, a, b, f = ease) => f((t - a) / (b - a));
-/** Visibility window with fades: rises over [a, a+f], falls over [b-f, b]. */
-const win = (t, a, b, f = .45) => Math.min(seg(t, a, a + f), 1 - seg(t, b - f, b));
-
-function place(el, x, y, s = 1, o = 1, z) {
-  el.style.transform = `translate(${x}px, ${y}px) scale(${s})`;
-  el.style.opacity = o;
-  el.style.visibility = o <= 0.001 ? "hidden" : "visible";
-  if (z !== undefined) el.style.zIndex = z;
-}
-/** Interpolates window placement between keyframes [{t, x, y, s}]. */
-function track(t, keys) {
-  if (t <= keys[0].t) return keys[0];
-  for (let i = 1; i < keys.length; i++) {
-    if (t <= keys[i].t) {
-      const a = keys[i - 1], b = keys[i], k = ease((t - a.t) / (b.t - a.t));
-      return { x: lerp(a.x, b.x, k), y: lerp(a.y, b.y, k), s: lerp(a.s ?? 1, b.s ?? 1, k) };
-    }
-  }
-  return keys[keys.length - 1];
-}
-
-// ---------- Finder content ----------
-const items = [
-  ["data", "folder"], ["drafts", "folder"], ["figures", "folder"], ["notes", "folder"], ["previews", "folder"],
-  ["Fig3.pdf", "pdf"], ["README.md", "md"], ["summary.csv", "csv"]
-];
-const badges = ["ready", "online", "pending", "downloading", "conflict"];
-for (const [name, icon] of items) {
-  const cell = document.createElement("div");
-  cell.className = "item"; cell.id = "item-" + name;
-  cell.innerHTML = `<div class="ico"><img src="assets/icon-${icon}.png"><div class="badge">` +
-    badges.map((b) => `<img data-b="${b}" src="assets/badge-${b}.png">`).join("") + `</div></div><span>${name}</span>`;
-  $("grid").appendChild(cell);
-}
-function setBadge(name, state, pop = 0) {
-  const cell = $("item-" + name);
-  for (const img of cell.querySelectorAll(".badge img")) img.style.opacity = img.dataset.b === state ? 1 : 0;
-  cell.querySelector(".badge").style.transform = `scale(${1 + .5 * Math.sin(Math.PI * clamp(pop))})`;
-}
-
-// ---------- text editor ----------
-const teBase = "# 方法\n\n## 数据采集\n被试在隔音室内聆听 153 段自然声音，每段 2 秒。\n";
-const teTyped = "采样率 2000 Hz，在线参考电极为右侧乳突。";
-
-// ---------- layout constants (stage pixels) ----------
-const FINDER = { x: 120, y: 140 };
-const APP_FRONT = { x: 440, y: 160, s: 1 };
-const APP_BACK = { x: 940, y: 236, s: .9 };
-/** A point given in the 2x app render's pixels, in stage pixels (window at the front). */
-const appPoint = (px, py) => ({ x: APP_FRONT.x + px / 2, y: APP_FRONT.y + 40 + py / 2 });
-const EDITOR = { x: 672, y: 176, s: .9 };
-const PANEL = { x: 546, y: 150, s: 1.15 };
-const TEXT = { x: 470, y: 380 };
-/** Centre of a Finder item's icon, in stage pixels (Finder at scale 1). */
-function itemPoint(name, dx = 0, dy = 0) {
-  const cell = $("item-" + name), ico = cell.querySelector(".ico");
-  return { x: FINDER.x + 230 + cell.offsetLeft + ico.offsetLeft + 46 + dx, y: FINDER.y + 74 + cell.offsetTop + ico.offsetTop + 46 + dy };
-}
-const panelPoint = (px, py) => ({ x: PANEL.x + px / 2 * PANEL.s, y: PANEL.y + py / 2 * PANEL.s });
-let CTX, PIN, GLYPH, WIFI, KEYS;
-function measure() {
-  const fig = itemPoint("figures", 8, 6);
-  CTX = { x: fig.x + 2, y: fig.y + 2 };
-  PIN = { x: CTX.x + 150, y: CTX.y + $("m-pin").offsetTop + 12 };
-  const g = $("hlglyph").getBoundingClientRect(); GLYPH = { x: g.left + g.width / 2, y: g.top + g.height / 2 };
-  const w = $("wifi").getBoundingClientRect(); WIFI = { x: w.left + w.width / 2, y: w.bottom };
-  const merge = panelPoint(266, 932), use = panelPoint(1273, 1131), regen = panelPoint(1073, 1131);
-  const fig2 = itemPoint("figures", 8, 6), notes = itemPoint("notes", 4, 4);
-  const sftp = appPoint(1610, 1066), finderButton = appPoint(1795, 275);
-  const save = { x: EDITOR.x + 1171 / 2 * EDITOR.s, y: EDITOR.y + 1459 / 2 * EDITOR.s };
-  KEYS = [
-    [3.6, 1500, 980], [4.6, 1500, 980], [5.4, sftp.x, sftp.y, "click"], [6.0, sftp.x, sftp.y],
-    [7.4, 1100, 700], [8.2, save.x, save.y, "click"], [8.7, save.x, save.y],
-    [9.6, finderButton.x, finderButton.y, "click"], [10.4, finderButton.x, finderButton.y],
-    [12.1, fig2.x, fig2.y, "click"], [12.9, fig2.x, fig2.y, "rclick"],
-    [13.9, fig2.x + 40, PIN.y - 4], [14.6, PIN.x, PIN.y, "click"], [15.4, PIN.x, PIN.y],
-    [16.6, 1180, 700], [21.2, 1180, 700],
-    [22.4, notes.x, notes.y, "dclick"], [23.0, notes.x, notes.y], [24.0, 1180, 820], [31.0, 1180, 820],
-    [38.0, 1300, 900], [40.6, merge.x, merge.y, "click"], [41.4, merge.x, merge.y],
-    [44.5, regen.x, regen.y], [45.6, use.x, use.y, "click"], [46.2, use.x, use.y],
-    [48.6, GLYPH.x + 4, GLYPH.y + 2, "click"], [51.0, GLYPH.x + 4, GLYPH.y + 2], [52.4, 1500, 700]
-  ];
-}
-
-const captions = [
-  [3.8, 10.2, "1", "填一次服务器地址，就能连上", "Add a WebDAV, FTP or SFTP server once. SFTP can reuse your ~/.ssh/config"],
-  [10.6, 13.2, "2", "服务器上的文件夹直接出现在 Finder 里", "The remote folder shows up in Finder like a disk"],
-  [13.2, 21.0, "3", "右键「下载到这台 Mac，断网也能用」", "Right-click to keep files on this Mac for offline use"],
-  [21.2, 31.2, "4", "断网时照常打开、编辑、保存", "Offline? Open, edit and save kept files as usual"],
-  [31.4, 37.8, "5", "联网后，修改自动上传", "Back online, your changes upload by themselves"],
-  [38.0, 43.4, "6", "两边都改过？两个版本都保留，由你决定", "Edited on both sides? Both versions are kept, and you decide"],
-  [43.4, 48.2, "7", "文本文件还能让 AI 合并，保存前先给你看（可选）", "Optional: let AI draft a merge, and review it before saving"],
-  [48.4, 52.4, "8", "菜单栏里随时看所有连接", "Every connection at a glance from the menu bar"]
-];
-
-// ---------- camera: [time, centre x, centre y, zoom] ----------
-const CAMERA = [
-  [0, 960, 540, 1], [3.6, 960, 540, 1], [4.4, 960, 545, 1.1], [10.2, 960, 545, 1.1],
-  [11.4, 700, 470, 1.28], [16.4, 700, 470, 1.28], [17.4, 960, 540, 1.04], [21.0, 960, 540, 1.04],
-  [21.6, 960, 540, 1], [22.4, 960, 540, 1], [23.2, 800, 560, 1.22], [26.3, 800, 560, 1.22],
-  [27.4, 1100, 560, 1.1], [37.6, 1100, 560, 1.1], [38.4, 960, 540, 1.04], [48.2, 960, 540, 1.04],
-  [49.0, 1300, 330, 1.5], [52.0, 1300, 330, 1.5], [52.8, 960, 540, 1]
-];
-function camera(t) {
-  let [_, cx, cy, z] = CAMERA[CAMERA.length - 1];
-  for (let i = 1; i < CAMERA.length; i++) {
-    if (t <= CAMERA[i][0]) {
-      const a = CAMERA[i - 1], b = CAMERA[i], k = ease((t - a[0]) / (b[0] - a[0]));
-      cx = lerp(a[1], b[1], k); cy = lerp(a[2], b[2], k); z = lerp(a[3], b[3], k);
-      break;
-    }
-  }
-  cx = clamp(cx, 960 / z, 1920 - 960 / z); cy = clamp(cy, 540 / z, 1080 - 540 / z);
-  $("world").style.transform = `translate(${960 - cx * z}px, ${540 - cy * z}px) scale(${z})`;
-}
-
-// ---------- frame ----------
-let still = null;
-function render(t) {
-  const live = !still;
-  if (live) camera(t); else $("world").style.transform = "none";
-  // Title and end cards
-  const title = 1 - seg(t, 3.0, 3.7);
-  const end = seg(t, 52.4, 53.2);
-  $("cardveil").style.opacity = Math.max(title, end);
-  place($("titlecard"), 0, (1 - seg(t, 0, .9, easeOut)) * 30, 1, Math.min(seg(t, 0.05, .8), title));
-  place($("endcard"), 0, (1 - seg(t, 52.6, 53.6, easeOut)) * 30, 1, seg(t, 52.6, 53.4));
-
-  // App window: placement, layers and depth
-  const app = track(t, [{ t: 3.6, ...APP_FRONT }, { t: 10.3, ...APP_FRONT }, { t: 11.2, ...APP_BACK }]);
-  const appIn = seg(t, 3.6, 4.2);
-  const appFront = t < 10.4 || (t > 26.8 && t < 38.2);
-  place($("appwin"), app.x, app.y - (1 - appIn) * 20, app.s * lerp(.97, 1, appIn), appIn, appFront ? 12 : 8);
-  $("appwin").style.filter = `brightness(${appFront ? 1 : .94})`;
-  const layers = { empty: 1 - seg(t, 8.4, 8.8), ready: Math.min(seg(t, 8.4, 8.8), 1 - seg(t, 21.3, 21.7)) + seg(t, 35.2, 35.7),
-                   offline: Math.min(seg(t, 21.3, 21.7), 1 - seg(t, 32.6, 33.0)), uploading: Math.min(seg(t, 32.6, 33.0), 1 - seg(t, 35.2, 35.7)), several: 0 };
-  for (const img of $("appwin").querySelectorAll("img.layer")) img.style.opacity = clamp(layers[img.dataset.k]);
-
-  // New connection sheet
-  place($("editor"), EDITOR.x, EDITOR.y + (1 - seg(t, 5.5, 6.0)) * 18, EDITOR.s, win(t, 5.5, 8.6, .4), 13);
-
-  // Finder window
-  const fIn = seg(t, 10.4, 11.0);
-  place($("finder"), FINDER.x, FINDER.y + (1 - fIn) * 24, lerp(.97, 1, fIn), fIn, appFront ? 9 : 11);
-  $("appname").textContent = t < 10.4 || (t > 26.8 && t < 38) ? "Harborleaf" : (t > 22.7 && t < 26.4 ? "文本编辑" : "Finder");
-  $("item-figures").classList.toggle("sel", t > 12.1 && t < 21.5);
-  $("item-notes").classList.toggle("sel", t > 22.2 && t < 27);
-  setBadge("figures", t < 14.7 ? "online" : t < 16.6 ? "downloading" : "ready", t > 16.6 && t < 17.0 ? (t - 16.6) / .4 : 0);
-  setBadge("notes", t < 26.2 ? "ready" : t < 35.5 ? "pending" : "ready", t > 26.2 && t < 26.6 ? (t - 26.2) / .4 : (t > 35.5 && t < 35.9 ? (t - 35.5) / .4 : 0));
-  for (const n of ["data", "drafts", "summary.csv"]) setBadge(n, "online");
-  for (const n of ["previews", "Fig3.pdf", "README.md"]) setBadge(n, "ready");
-
-  // Context menu
-  place($("ctx"), CTX.x, CTX.y, lerp(.96, 1, seg(t, 12.95, 13.1)), win(t, 12.95, 14.75, .12));
-  $("m-pin").classList.toggle("hot", t > 14.2 && t < 14.75);
-
-  // Badge legend
-  place($("legend"), 1300, 160 + (1 - seg(t, 17.2, 17.8)) * 16, 1, win(t, 17.2, 21.2), 25);
-
-  // Offline: Wi-Fi icon, bubble, text editor
-  const offline = t > 21.2 && t < 31.6;
-  $("wifi-on").style.display = offline ? "none" : "block";
-  $("wifi-off").style.display = offline ? "block" : "none";
-  $("bubble").textContent = t < 30 ? "网络断开了" : "网络恢复了";
-  const bub = Math.max(win(t, 21.3, 24.0), win(t, 31.6, 33.6));
-  place($("bubble"), WIFI.x - 120, WIFI.y + 12 - (1 - bub) * 8, 1, bub, 55);
-  place($("textedit"), TEXT.x, TEXT.y + (1 - seg(t, 22.7, 23.2)) * 18, 1, win(t, 22.7, 26.5, .35), 14);
-  const typed = Math.round(teTyped.length * clamp((t - 23.6) / 1.9));
-  $("tetitle").textContent = t > 23.6 && t < 25.6 ? "methods.md — 已编辑" : "methods.md";
-  $("tebody").innerHTML = teBase + teTyped.slice(0, typed) + (t < 26 && (Math.floor(t * 2.4) % 2 === 0 || (t > 23.6 && t < 25.5)) ? '<span id="caret"></span>' : "");
-  const k = win(t, 25.2, 26.3, .2);
-  $("keys").style.opacity = k;
-  $("keys").style.visibility = k > 0 ? "visible" : "hidden";
-  $("keys").style.transform = `translateX(-50%) scale(${t > 25.5 && t < 25.75 ? .93 : 1})`;
-
-  // Conflict panels
-  $("dim").style.opacity = win(t, 38.0, 52.6, .6);
-  const pIn = seg(t, 38.2, 38.8);
-  place($("recovery"), PANEL.x, PANEL.y + (1 - pIn) * 20, PANEL.s * lerp(.97, 1, pIn), win(t, 38.2, 41.9, .5));
-  place($("mergeload"), PANEL.x, PANEL.y, PANEL.s, win(t, 41.4, 43.3, .35));
-  place($("merge"), PANEL.x, PANEL.y, PANEL.s, win(t, 42.9, 46.5, .4));
-
-  // Menu bar panel
-  const mp = win(t, 48.8, 52.6, .3);
-  place($("menupanel"), GLYPH.x - 360 * 1.3 + 40, 42 - (1 - seg(t, 48.8, 49.1)) * 8, 1.3, mp);
-  $("hlglyph").classList.toggle("open", mp > .5);
-
-  // Caption
-  const cap = captions.find(([a, b]) => t >= a && t < b);
-  if (cap && live) {
-    const [a, b, n, zh, en] = cap;
-    $("capnum").textContent = n; $("capzh").textContent = zh; $("capen").textContent = en;
-    $("caption").style.opacity = win(t, a, b, .35);
-    $("caption").style.transform = `translateX(-50%) translateY(${(1 - seg(t, a, a + .35)) * 14}px)`;
-  } else $("caption").style.opacity = 0;
-
-  // Cursor and click ripple
-  let cx = KEYS[0][1], cy = KEYS[0][2], click = null;
-  for (let i = 0; i < KEYS.length; i++) {
-    const [kt, kx, ky, kc] = KEYS[i];
-    if (t >= kt) { cx = kx; cy = ky; if (kc && t - kt < .45) click = [kc, t - kt, kx, ky]; }
-    else if (i > 0) { const [pt, px, py] = KEYS[i - 1]; const q = ease((t - pt) / (kt - pt)); cx = lerp(px, kx, q); cy = lerp(py, ky, q); break; }
-    else break;
-  }
-  place($("cursor"), cx - 3, cy - 2, click && click[1] < .12 ? .88 : 1, live ? Math.min(seg(t, 3.7, 4.1), 1 - seg(t, 52.4, 52.8)) : 0);
-  if (click && live) {
-    const q = click[1] / .45;
-    $("ripple").style.left = click[2] + "px"; $("ripple").style.top = click[3] + "px";
-    $("ripple").style.opacity = (1 - q) * .9;
-    $("ripple").style.transform = `scale(${.4 + q * .9})`;
-    $("ripple").style.borderColor = click[0] === "rclick" ? "rgba(255,149,0,.9)" : "rgba(42,113,232,.85)";
-  } else $("ripple").style.opacity = 0;
-}
-
-// ---------- stills ----------
-const stills = {
-  // Finder with the Harborleaf menu open, and what the badges mean.
-  finder: () => { render(14.4); place($("legend"), 1410, 150, 1, 1, 25); },
-  // Offline: the edited folder waits for upload while the app explains what still works.
-  offline: () => {
-    render(29.5);
-    place($("finder"), 40, 150, .9, 1, 9);
-    place($("appwin"), 760, 116, 1.05, 1, 12);
-    place($("bubble"), WIFI.x - 120, WIFI.y + 12, 1, 1, 55);
-    $("bubble").textContent = "网络断开了";
-  },
-  // Conflict advice next to the merge preview, on a clear desktop.
-  conflict: () => {
-    render(40.0);
-    for (const id of ["finder", "appwin"]) $(id).style.visibility = "hidden";
-    $("dim").style.opacity = 0;
-    place($("recovery"), 80, 120, 1.2, 1, 21);
-    place($("merge"), 1010, 300, 1.15, 1, 22);
-  },
-  hero: () => {
-    render(30);
-    for (const id of ["textedit", "bubble", "keys", "legend", "ctx"]) $(id).style.visibility = "hidden";
-    $("hero").style.display = "block";
-    $("wifi-on").style.display = "block"; $("wifi-off").style.display = "none";
-    $("appname").textContent = "Finder";
-    for (const img of $("appwin").querySelectorAll("img.layer")) img.style.opacity = img.dataset.k === "several" ? 1 : 0;
-    place($("appwin"), 820, 420, 1.0, 1, 12);
-    $("appwin").style.filter = "none";
-    place($("finder"), 90, 470, .95, 1, 11);
-    $("item-notes").classList.remove("sel");
-    setBadge("notes", "pending"); setBadge("figures", "ready");
-    place($("menupanel"), GLYPH.x - 360 * 1.25 + 40, 42, 1.25, 1, 45);
-    $("hlglyph").classList.add("open");
-  }
-};
-
-const params = new URLSearchParams(location.search);
-window.ready = false;
-Promise.all([...document.images].map((img) => img.decode().catch(() => { throw new Error("missing " + img.src); })))
-  .then(() => {
-    measure();
-    still = params.get("still");
-    if (still) stills[still](); else render(parseFloat(params.get("t") || "0"));
-    window.ready = true;
-  })
-  .catch((error) => { window.failed = String(error); });
-window.render = render;
-window.DURATION = 54.6;
-</script>
+<script src="timeline.js"></script>
 </body>
 </html>
