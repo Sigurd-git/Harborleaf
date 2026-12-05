@@ -11,13 +11,13 @@ Harborleaf 让 WebDAV、FTP / FTPS 和 SFTP 服务器上的文件夹出现在 Fi
 </p>
 
 <p align="center">
-  <a href="https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.21"><b>下载 0.2.21</b></a> ·
+  <a href="https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.22"><b>下载 0.2.22</b></a> ·
   <a href="docs/guide.md">使用指南</a> ·
-  <a href="docs/linux.md">Linux 版</a> ·
+  <a href="docs/linux-gui.md">Linux 版</a> ·
   <a href="https://github.com/Sigurd-git/Harborleaf/blob/main/docs/media/harborleaf-demo.mp4">看 42 秒演示视频</a>
 </p>
 
-macOS 提供 Swift 桌面应用和 Finder 扩展。Linux 提供命令行客户端，挂载后的目录可在文件管理器或终端使用。两个平台使用同一个 Go 离线引擎和 NFSv3。Linux 的构建、认证、挂载和卸载步骤见 [Linux 使用指南](docs/linux.md)。
+macOS 提供 Swift 桌面应用和 Finder 扩展。Linux 提供 GTK 桌面应用和命令行客户端，支持复用本机 SSH 配置和 AI 文本冲突合并。两个平台使用同一个 Go 离线引擎和 NFSv3。见 [Linux 桌面指南](docs/linux-gui.md) 和 [Linux 命令行指南](docs/linux.md)。
 
 ## 演示
 
@@ -43,10 +43,10 @@ macOS 提供 Swift 桌面应用和 Finder 扩展。Linux 提供命令行客户�
 
 | 项目 | 状态 |
 | --- | --- |
-| 版本 | [0.2.21（build 27）预发布](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.21) |
-| 架构 | macOS 的发布目标为 Apple Silicon（arm64）。Linux 命令行在 x86_64 上构建和测试 |
+| 版本 | [0.2.22（build 28）预发布](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.22) |
+| 架构 | macOS 的发布目标为 Apple Silicon（arm64）。Linux 桌面版和命令行在 x86_64 上构建和测试 |
 | 系统 | 二进制的部署目标为 macOS 14.0。GitHub Actions 使用 Apple Silicon macOS 15 验证候选安装包 |
-| 获取方式 | [GitHub Releases · 全部版本](https://github.com/Sigurd-git/Harborleaf/releases) 提供 macOS 安装包、Linux 命令行压缩包及 SHA-256 校验文件 |
+| 获取方式 | [GitHub Releases · 全部版本](https://github.com/Sigurd-git/Harborleaf/releases) 提供 macOS 安装包、Linux 桌面版和命令行压缩包及 SHA-256 校验文件 |
 | 签名 | 本机构建和试用包使用 ad hoc 签名，未经 Apple 公证 |
 
 每个版本改了什么、在什么环境验收过，见 [更新日志](CHANGELOG.md)。
@@ -57,8 +57,8 @@ macOS 提供 Swift 桌面应用和 Finder 扩展。Linux 提供命令行客户�
 
 | 你的情况 | 入口 |
 | --- | --- |
-| 想下载安装包 | [下载当前版本（macOS / Linux）](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.21) |
-| 已经下载，需要安装步骤 | [macOS 安装指南](docs/guide.md#install-package) · [Linux 安装指南](docs/linux.md#install-package) |
+| 想下载安装包 | [下载当前版本（macOS / Linux）](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.22) |
+| 已经下载，需要安装步骤 | [macOS 安装指南](docs/guide.md#install-package) · [Linux 安装指南](docs/linux-gui.md#安装) |
 | 有源码，想自己构建 | [从源码构建并安装](docs/guide.md#install-source) |
 | 已经在用旧版 | [从旧版更新](docs/guide.md#update) |
 | 屏幕上出现了需要处理的提示 | [按提示排错](docs/troubleshooting.md) |

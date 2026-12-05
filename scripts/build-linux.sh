@@ -10,7 +10,11 @@ cd Engine
 toolchain=$(awk '$1 == "go" {print "go" $2; exit}' go.mod)
 CGO_ENABLED=1 GOTOOLCHAIN="$toolchain" "${HARBORLEAF_GO:-go}" build -mod=readonly -trimpath -buildvcs=false -o "$out/harborleaf" ./cmd/harborleaf-service
 cd "$repo"
-cp LICENSE docs/linux.md docs/linux.en.md "$out/"
+cp LICENSE docs/linux.md docs/linux.en.md docs/linux-gui.md docs/linux-gui.en.md "$out/"
+install -m 755 LinuxGUI/harborleaf-gui LinuxGUI/install-desktop.sh "$out/"
+install -m 644 LinuxGUI/launch-gui.py "$out/"
+mkdir -p "$out/harborleaf_gui"
+install -m 644 LinuxGUI/harborleaf_gui/*.py "$out/harborleaf_gui/"
 mkdir -p "$out/ThirdPartyLicenses"
 cp -R Vendor/licenses/. "$out/ThirdPartyLicenses/"
 cp Vendor/rclone/LICENSE "$out/ThirdPartyLicenses/rclone-LICENSE"

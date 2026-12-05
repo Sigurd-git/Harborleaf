@@ -33,7 +33,7 @@ type profile struct {
 	Remote      remote.Config `json:"remote"`
 }
 
-const usage = "usage: harborleaf init [options] PROFILE ENDPOINT | {serve,status,pause,resume} PROFILE | {pin,unpin,sync} PROFILE RELATIVE_PATH"
+const usage = "usage: harborleaf init [options] PROFILE ENDPOINT | {test,serve,status,pause,resume,verify} PROFILE | {pin,unpin,sync} PROFILE RELATIVE_PATH"
 
 func profileCommand(args []string) error {
 	if args[0] == "help" {
@@ -45,7 +45,7 @@ func profileCommand(args []string) error {
 	}
 	argCount := 2
 	switch args[0] {
-	case "serve", "status", "pause", "resume":
+	case "serve", "test", "verify", "status", "pause", "resume":
 	case "pin", "unpin", "sync":
 		argCount = 3
 	default:
@@ -76,7 +76,7 @@ func profileCommand(args []string) error {
 	if err != nil || len(id) != 16 || len(p.Token) < 32 || p.NFSPort < 1 || p.NFSPort > 65535 || p.ControlPort < 1 || p.ControlPort > 65535 || p.NFSPort == p.ControlPort {
 		return errors.New("invalid volume ID, token or ports in profile")
 	}
-	if args[0] != "serve" {
+	if args[0] != "serve" && args[0] != "test" && args[0] != "verify" {
 		return p.control(args)
 	}
 	dataHome := os.Getenv("XDG_DATA_HOME")
@@ -110,8 +110,14 @@ func profileCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	return runEngine(bytes.NewReader(input), flag.NewFlagSet("serve", flag.ContinueOnError), []string{
-		"--nfs-port", strconv.Itoa(p.NFSPort), "--control-port", strconv.Itoa(p.ControlPort)})
+	engineArgs := []string{"--nfs-port", strconv.Itoa(p.NFSPort), "--control-port", strconv.Itoa(p.ControlPort)}
+	switch args[0] {
+	case "test":
+		engineArgs = []string{"--probe-connection"}
+	case "verify":
+		engineArgs = []string{"--rebind-shared-directory"}
+	}
+	return runEngine(bytes.NewReader(input), flag.NewFlagSet(args[0], flag.ContinueOnError), engineArgs)
 }
 
 func initProfile(args []string) error {
@@ -121,6 +127,11 @@ func initProfile(args []string) error {
 	port := flags.String("port", "", "FTP/SFTP server port")
 	root := flags.String("root", "", "remote directory")
 	password := flags.Bool("password", false, "prompt on a terminal for the remote password")
+	passwordStdin := flags.Bool("password-stdin", false, "read the password from standard input")
+	openSSH := flags.Bool("openssh", false, "use this computer's OpenSSH settings for SFTP")
+	sshConfig := flags.String("ssh-config", "", "absolute path to an alternative OpenSSH configuration")
+	keyFile := flags.String("key-file", "", "SFTP private key file")
+	knownHosts := flags.String("known-hosts", "", "SFTP trusted OpenSSH known_hosts file")
 	readonly := flags.Bool("read-only", false, "read-only volume")
 	nfs := flags.Int("nfs-port", 21349, "local NFS port")
 	ctrl := flags.Int("control-port", 21350, "local control port")
@@ -131,6 +142,11 @@ func initProfile(args []string) error {
 		return errors.New(usage)
 	}
 	dest, endpoint := flags.Arg(0), flags.Arg(1)
+	if (*password && *passwordStdin) || (*sshConfig != "" && !*openSSH) ||
+		(*kind != "sftp" && (*openSSH || *keyFile != "" || *knownHosts != "")) ||
+		(*openSSH && (*user != "" || *port != "" || *password || *passwordStdin || *keyFile != "" || *knownHosts != "")) {
+		return errors.New("incompatible authentication options")
+	}
 	opts := map[string]string{"user": *user}
 	proto := *kind
 	switch proto {
@@ -159,12 +175,34 @@ func initProfile(args []string) error {
 	default:
 		return errors.New("unknown remote type")
 	}
-	if *password {
-		fmt.Fprint(os.Stderr, "Remote password: ")
-		data, err := term.ReadPassword(int(os.Stdin.Fd()))
-		fmt.Fprintln(os.Stderr)
+	if *openSSH {
+		command, err := remote.OpenSSHCommand(endpoint, *sshConfig)
 		if err != nil {
-			return errors.New("a terminal is required for the password prompt")
+			return err
+		}
+		opts["ssh"] = command
+	}
+	if *keyFile != "" {
+		opts["key_file"] = *keyFile
+	}
+	if *knownHosts != "" {
+		opts["known_hosts_file"] = *knownHosts
+	}
+	if *password || *passwordStdin {
+		var data []byte
+		var err error
+		if *password {
+			fmt.Fprint(os.Stderr, "Remote password: ")
+			data, err = term.ReadPassword(int(os.Stdin.Fd()))
+			fmt.Fprintln(os.Stderr)
+			if err != nil {
+				return errors.New("a terminal is required for the password prompt")
+			}
+		} else {
+			data, err = io.ReadAll(io.LimitReader(os.Stdin, 65537))
+			if err != nil || len(data) > 65536 {
+				return errors.New("could not read the remote password")
+			}
 		}
 		opts["pass"], err = obscure.Obscure(string(data))
 		clear(data)
@@ -174,8 +212,12 @@ func initProfile(args []string) error {
 	}
 	var id [16]byte
 	var token [32]byte
-	rand.Read(id[:])
-	rand.Read(token[:])
+	if _, err := rand.Read(id[:]); err != nil {
+		return err
+	}
+	if _, err := rand.Read(token[:]); err != nil {
+		return err
+	}
 	p := profile{VolumeID: hex.EncodeToString(id[:]), Token: hex.EncodeToString(token[:]), NFSPort: *nfs, ControlPort: *ctrl, ReadOnly: *readonly,
 		Remote: remote.Config{Name: "harborleaf", Kind: proto, Root: *root, Options: opts}}
 	tmp, err := os.CreateTemp(filepath.Dir(dest), ".harborleaf-profile-*")

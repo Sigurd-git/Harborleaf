@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+origin=$(readlink -f -- "$0")
+root=$(dirname -- "$origin")
+exec /usr/bin/python3 "$root/launch-gui.py"

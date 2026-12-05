@@ -1,6 +1,8 @@
-# 在 Linux 上使用 Harborleaf
+# Harborleaf Linux 命令行
 
-Linux 客户端在前台运行，为当前连接提供回环 NFSv3 服务。使用个人电脑或隔离的虚拟机。本机能访问该端口的其他用户也能请求文件；控制接口的令牌只保护管理操作。配置和缓存都应放在用户自己的目录。
+本页介绍命令行用法。[Linux 桌面版](linux-gui.md)使用同一个引擎。
+
+命令行客户端在前台运行，为当前连接提供回环 NFSv3 服务。使用个人电脑或隔离的虚拟机。本机能访问该端口的其他用户也能请求文件；控制接口的令牌只保护管理操作。配置和缓存都应放在用户自己的目录。
 
 <a id="install-package"></a>
 ## 从 Release 安装
@@ -10,7 +12,7 @@ Linux 客户端在前台运行，为当前连接提供回环 NFSv3 服务。使�
 在下载目录运行以下命令。安装其他版本时替换第一行的版本号。
 
 ```sh
-package=Harborleaf-0.2.19-linux-x86_64
+package=Harborleaf-0.2.22-linux-x86_64
 grep -F "  $package.tar.gz" SHA256SUMS.txt | sha256sum --check &&
   tar -xzf "$package.tar.gz" &&
   install -Dm755 "$package/harborleaf" "$HOME/.local/bin/harborleaf"

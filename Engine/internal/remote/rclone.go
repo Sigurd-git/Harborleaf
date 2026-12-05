@@ -129,6 +129,18 @@ func secureSSH(command string) (string, error) {
 	return secured.String(), nil
 }
 
+// OpenSSHCommand constructs the same guarded subsystem invocation as the macOS app.
+func OpenSSHCommand(host, configPath string) (string, error) {
+	arguments := fs.SpaceSepList{"/usr/bin/ssh"}
+	if configPath != "" {
+		if !filepath.IsAbs(configPath) {
+			return "", errors.New("SSH config path must be absolute")
+		}
+		arguments = append(arguments, "-F", configPath)
+	}
+	return secureSSH(append(arguments, host).String())
+}
+
 func newRclone(ctx context.Context, config Config) (Backend, error) {
 	options, err := rcloneOptions(config)
 	if err != nil {

@@ -9,7 +9,7 @@ Harborleaf opens WebDAV, FTP, FTPS, and SFTP folders in Finder. Use an SFTP alia
 - Download the Apple Silicon macOS package or the x86_64 Linux archive from [GitHub Releases](https://github.com/Sigurd-git/Harborleaf/releases). macOS preview packages use ad hoc signing and are distributed without Apple notarization.
 - Open Harborleaf and choose **Settings → 通用 (General) → 语言 (Language) → English**. The setting also applies to Harborleaf’s Finder badges and context menu.
 - Follow the [macOS user guide](docs/guide.en.md) to connect, keep files offline, and resolve a conflict. See [troubleshooting](docs/troubleshooting.en.md) if a connection or transfer needs attention.
-- On Linux, use the [command-line guide](docs/linux.en.md).
+- On Linux, use the [desktop guide](docs/linux-gui.en.md) or the [command-line guide](docs/linux.en.md). The GTK app reuses your OpenSSH aliases and can draft a merge for review when text files conflict.
 
 ## What Harborleaf does
 

@@ -1,0 +1,924 @@
+"""Harborleaf's GTK desktop application."""
+from __future__ import annotations
+
+import locale
+import os
+import re
+import tempfile
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from pathlib import Path, PurePosixPath
+
+import gi
+
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango
+
+from . import conflicts
+from .backend import Connection, ProfileStore, Service, ServiceError, filesystem_path, save_json
+from .dialogs import ConnectionDialog, preferences, show_draft, text_view, wrap
+from .translations import ERRORS, resolved, translate
+
+APP_ID = "com.sigurd.harborleaf.linux"
+BADGES = {
+    "ready": "Downloaded", "downloading": "Downloading", "online": "Online Only",
+    "pending": "Waiting to Upload", "conflict": "Both Versions Changed", "error": "Upload Failed",
+}
+TRANSFERS = {
+    "queued": "Waiting to Upload", "uploading": "Uploading", "verify": "Verifying Server Result",
+    "retry": "Waiting to Upload", "error": "Upload Failed", "conflict": "Both Versions Changed", "download": "Downloading",
+}
+FILE_ACTIONS = (
+    ("Download for Offline Use", "pin"), ("Stop Keeping Offline", "unpin"),
+    ("Free Up Space", "evict"), ("Sync Now", "sync"), ("Delete Permanently…", "delete"),
+)
+RESOLUTIONS = (
+    ("Keep Both", "keepBoth"), ("Keep Server Version", "keepRemote"), ("Keep Local Version…", "keepLocal"),
+)
+CSS = b"""
+headerbar.harbor { background: #103b45; color: #f4fffd; box-shadow: none; }
+headerbar.harbor button { color: #f4fffd; background: transparent; border-color: rgba(255,255,255,.20); }
+.sidebar { background: #eaf3f2; border-right: 1px solid #d6e2e1; color: #183c42; }
+.sidebar list { background: transparent; color: #183c42; }
+.sidebar row { border-radius: 8px; padding: 9px 7px; }
+.sidebar row:selected { background: #cdebe5; color: #164b45; }
+.workspace { background: #f7faf9; color: #143742; }
+.title { font-size: 22pt; font-weight: 700; color: #163e46; }
+.muted { color: #4b646b; }
+.metric { background: #ffffff; border: 1px solid #dce7e5; border-radius: 9px; padding: 9px 12px; }
+.metric-number { font-weight: 700; font-size: 17pt; color: #13685e; }
+.pill { border-radius: 12px; padding: 3px 9px; background: #dceee9; color: #175b50; }
+.notice { border-radius: 8px; padding: 8px 10px; background: #fff2d9; color: #663f10; }
+button.suggested-action { background: #126f68; color: white; border-color: #0f615b; }
+"""
+
+
+def style(widget, name):
+    widget.get_style_context().add_class(name)
+    return widget
+
+
+def button(label, callback, primary=False):
+    item = Gtk.Button(label=label)
+    item.connect("clicked", lambda _: callback())
+    return style(item, "suggested-action") if primary else item
+
+
+def icon_button(icon, tooltip, callback):
+    item = Gtk.Button.new_from_icon_name(icon, Gtk.IconSize.BUTTON)
+    item.set_tooltip_text(tooltip)
+    item.get_accessible().set_name(tooltip)
+    item.connect("clicked", lambda _: callback())
+    return item
+
+
+def scrolled(child):
+    container = Gtk.ScrolledWindow()
+    container.add(child)
+    return container
+
+
+class MainWindow(Gtk.ApplicationWindow):
+    def __init__(self, application, store, service, help_dir):
+        super().__init__(application=application, title="Harborleaf")
+        self.app, self.store, self.service, self.help_dir = application, store, service, Path(help_dir)
+        self.set_default_size(1090, 720)
+        self.set_size_request(860, 565)
+        self.connections = store.load()
+        self.pref = store.preferences()
+        self.selected = self.connections[0].id if self.connections else None
+        self.relative = ""
+        self.busy = set()
+        self.snapshots = {}
+        self.mounted = set()
+        self.executor = ThreadPoolExecutor(max_workers=4)
+        self.polling = False
+        self.closed = False
+        self.open_connection_dialog = None
+        header = Gtk.HeaderBar(title="Harborleaf", show_close_button=True)
+        style(header, "harbor")
+        header.pack_start(Gtk.Image.new_from_icon_name("folder-remote-symbolic", Gtk.IconSize.LARGE_TOOLBAR))
+        self.settings_button = icon_button("emblem-system-symbolic", self.t("Settings"), self.settings)
+        self.help_button = icon_button("help-browser-symbolic", self.t("Help"), self.help)
+        header.pack_end(self.settings_button)
+        header.pack_end(self.help_button)
+        self.set_titlebar(header)
+        self.connect("delete-event", self._on_close)
+        self.rebuild()
+        self.timer = GLib.timeout_add_seconds(2, self.poll)
+        self.poll()
+        for connection in self.connections:
+            if connection.auto_connect:
+                GLib.idle_add(self._auto_connect, connection)
+
+    def t(self, message, **values):
+        return translate(self.pref["language"], message, **values)
+
+    def _selected(self):
+        return next((item for item in self.connections if item.id == self.selected), None)
+
+    def _text(self, value, kind=None):
+        item = wrap(self.t(value))
+        return style(item, kind) if kind else item
+
+    def rebuild(self):
+        if child := self.get_child():
+            self.remove(child)
+        for control, title in ((self.settings_button, "Settings"), (self.help_button, "Help")):
+            control.set_tooltip_text(self.t(title))
+            control.get_accessible().set_name(self.t(title))
+
+        shell = Gtk.Box()
+        side = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, border_width=12), "sidebar")
+        side.set_size_request(228, -1)
+        shell.pack_start(side, False, False, 0)
+        heading = Gtk.Box(spacing=8)
+        heading.pack_start(self._text("Connections"), True, True, 0)
+        heading.pack_end(icon_button("list-add-symbolic", self.t("New Connection"), self.add_connection), False, False, 0)
+        side.pack_start(heading, False, False, 0)
+        self.connection_list = Gtk.ListBox()
+        self.connection_list.connect("row-selected", self._select_connection)
+        side.pack_start(scrolled(self.connection_list), True, True, 0)
+
+        region = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, border_width=18), "workspace")
+        shell.pack_start(region, True, True, 0)
+        self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        region.pack_start(self.body, True, True, 0)
+        self.feedback = self._text("", "muted")
+        region.pack_start(self.feedback, False, False, 0)
+        self.add(shell)
+        self._refresh_sidebar()
+        self._show_connection()
+        self.show_all()
+
+    def _refresh_sidebar(self):
+        self.connection_list.handler_block_by_func(self._select_connection)
+        for row in self.connection_list.get_children():
+            self.connection_list.remove(row)
+        for connection in self.connections:
+            state = self.snapshots.get(connection.id, {})
+            icon = "network-server-symbolic" if state else "folder-remote-symbolic"
+            row_box = Gtk.Box(spacing=8)
+            row_box.pack_start(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON), False, False, 0)
+            label = Gtk.Label(label=connection.name, xalign=0, ellipsize=Pango.EllipsizeMode.END)
+            row_box.pack_start(label, True, True, 0)
+            row = Gtk.ListBoxRow()
+            row.connection_id = connection.id
+            row.add(row_box)
+            self.connection_list.add(row)
+            if row.connection_id == self.selected:
+                self.connection_list.select_row(row)
+        self.connection_list.show_all()
+        self.connection_list.handler_unblock_by_func(self._select_connection)
+
+    def _select_connection(self, _list, row):
+        if row is None:
+            return
+        self.selected, self.relative = row.connection_id, ""
+        self._show_connection()
+        self.poll()
+
+    def _show_connection(self):
+        for child in self.body.get_children():
+            self.body.remove(child)
+        connection = self._selected()
+        if connection is None:
+            intro = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER)
+            intro.set_size_request(410, -1)
+            picture = Gtk.Image.new_from_icon_name("folder-remote-symbolic", Gtk.IconSize.DIALOG)
+            picture.set_halign(Gtk.Align.START)
+            intro.pack_start(picture, False, False, 0)
+            intro.pack_start(self._text("Server Files on This Computer", "title"), False, False, 0)
+            intro.pack_start(self._text("Reuse your SFTP alias or add WebDAV, FTP, or FTPS. Keep working offline and review conflicts before saving a merge.", "muted"),
+                             False, False, 0)
+            action = button(self.t("New Connection"), self.add_connection, True)
+            action.set_halign(Gtk.Align.START)
+            intro.pack_start(action, False, False, 0)
+            self.body.pack_start(intro, True, True, 0)
+            self.body.show_all()
+            return
+        bar = Gtk.Box(spacing=8)
+        title = style(Gtk.Label(label=connection.name, xalign=0, ellipsize=Pango.EllipsizeMode.END), "title")
+        bar.pack_start(title, True, True, 0)
+        self.connection_status = self._text("", "pill")
+        bar.pack_start(self.connection_status, False, False, 0)
+        self.connect_button = button("", lambda: self.toggle_connection(connection), True)
+        bar.pack_end(self.connect_button, False, False, 0)
+        self.open_button = icon_button("system-file-manager-symbolic", self.t("Open in File Manager"),
+                                       lambda: self.open_file(connection, ""))
+        bar.pack_end(self.open_button, False, False, 0)
+        more = Gtk.MenuButton(image=Gtk.Image.new_from_icon_name("view-more-symbolic", Gtk.IconSize.BUTTON))
+        more.set_tooltip_text(self.t("Connection Settings"))
+        more.set_popup(self._menu([
+            ("Edit Connection", lambda: self.edit_connection(connection)),
+            ("Show Service Log", lambda: self.log(connection)),
+            ("Remove Connection", lambda: self.remove_connection(connection)),
+        ]))
+        bar.pack_end(more, False, False, 0)
+        self.body.pack_start(bar, False, False, 0)
+        self.body.pack_start(style(Gtk.Label(label=str(connection.mount), xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE), "muted"),
+                             False, False, 0)
+
+        metrics = Gtk.Box(spacing=8, homogeneous=True)
+        self.metrics = {}
+        for description in ("Pending", "Uploading", "Conflicts", "Offline Ready"):
+            tile = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3), "metric")
+            value = self._text("0", "metric-number")
+            self.metrics[description] = value
+            tile.pack_start(value, False, False, 0)
+            tile.pack_start(self._text(description, "muted"), False, False, 0)
+            metrics.pack_start(tile, True, True, 0)
+        self.body.pack_start(metrics, False, False, 0)
+
+        self.recovery_bar = style(Gtk.Box(spacing=8), "notice")
+        self.recovery_bar.pack_start(self._text("Server identity changed. Downloads are available, but syncing is paused."),
+                                     True, True, 0)
+        self.recovery_bar.pack_end(button(self.t("Verify Shared Folder…"), lambda: self.verify(connection)), False, False, 0)
+        self.recovery_bar.pack_end(button(self.t("Export Pending Changes…"), lambda: self.export(connection)), False, False, 0)
+        self.recovery_bar.set_no_show_all(True)
+        self.body.pack_start(self.recovery_bar, False, False, 0)
+
+        self.pages = Gtk.Notebook()
+        self._files_tab(connection)
+        self._transfer_tab(connection)
+        self._conflict_tab(connection)
+        self.body.pack_start(self.pages, True, True, 0)
+        self.body.show_all()
+        self._display_snapshot(connection)
+
+    def _menu(self, actions):
+        menu = Gtk.Menu()
+        for label, callback in actions:
+            entry = Gtk.MenuItem(label=self.t(label))
+            entry.connect("activate", lambda _item, function=callback: function())
+            menu.append(entry)
+        menu.show_all()
+        return menu
+
+    def _files_tab(self, connection):
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, border_width=8)
+        controls = Gtk.Box(spacing=6)
+        self.up_button = icon_button("go-up-symbolic", self.t("Go Up"), self.go_up)
+        controls.pack_start(self.up_button, False, False, 0)
+        self.breadcrumb = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE)
+        controls.pack_start(self.breadcrumb, True, True, 0)
+        self.file_buttons = [
+            button(self.t("Keep This Folder Offline"), lambda: self.file_action(connection, "pin", self.relative)),
+            button(self.t("Upload…"), lambda: self.upload(connection)),
+            icon_button("view-refresh-symbolic", self.t("Refresh"), self.poll),
+        ]
+        for item in self.file_buttons:
+            controls.pack_start(item, False, False, 0)
+        page.pack_start(controls, False, False, 0)
+        self.file_store = Gtk.ListStore(str, str, str, bool)
+        self.file_view = Gtk.TreeView(model=self.file_store)
+        self.file_view.set_headers_visible(True)
+        name_column = Gtk.TreeViewColumn(self.t("Name"))
+        icon_cell = Gtk.CellRendererPixbuf()
+        name_column.pack_start(icon_cell, False)
+        name_column.add_attribute(icon_cell, "icon-name", 0)
+        text_cell = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END)
+        name_column.pack_start(text_cell, True)
+        name_column.add_attribute(text_cell, "text", 1)
+        name_column.set_expand(True)
+        self.file_view.append_column(name_column)
+        self.file_view.append_column(Gtk.TreeViewColumn(self.t("Status"), Gtk.CellRendererText(), text=2))
+        self.file_view.connect("row-activated", self._open_row, connection)
+        self.file_view.connect("button-press-event", self._file_menu, connection)
+        page.pack_start(scrolled(self.file_view), True, True, 0)
+        self.pages.append_page(page, Gtk.Label(label=self.t("Files")))
+
+    def _transfer_tab(self, connection):
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, border_width=8)
+        controls = Gtk.Box(spacing=6)
+        self.pause_button = button("", lambda: self.toggle_pause(connection))
+        controls.pack_start(self.pause_button, False, False, 0)
+        self.retry_button = button(self.t("Retry Uploads"), lambda: self.file_action(connection, "retry"))
+        controls.pack_start(self.retry_button, False, False, 0)
+        controls.pack_end(button(self.t("Export Pending Changes…"), lambda: self.export(connection)), False, False, 0)
+        page.pack_start(controls, False, False, 0)
+        self.transfer_store = Gtk.ListStore(str, str, int)
+        view = Gtk.TreeView(model=self.transfer_store)
+        for label, index in (("Name", 0), ("Status", 1), ("Attempts", 2)):
+            column = Gtk.TreeViewColumn(self.t(label), Gtk.CellRendererText(), text=index)
+            column.set_expand(index == 0)
+            view.append_column(column)
+        page.pack_start(scrolled(view), True, True, 0)
+        self.pages.append_page(page, Gtk.Label(label=self.t("Transfers")))
+
+    def _conflict_tab(self, _connection):
+        self.conflict_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, border_width=8)
+        self.pages.append_page(scrolled(self.conflict_list), Gtk.Label(label=self.t("Conflicts")))
+        self.last_conflicts = None
+
+    def _display_snapshot(self, connection):
+        if not hasattr(self, "metrics"):
+            return
+        snapshot = self.snapshots.get(connection.id, {})
+        mounted = connection.id in self.mounted
+        active = mounted and bool(snapshot)
+        busy = connection.id in self.busy
+        read_only = self._read_only(connection)
+        blocked = bool(snapshot.get("identityBlocked"))
+        if busy:
+            status = "Working…"
+        elif snapshot.get("identityBlocked") or snapshot.get("paused"):
+            status = "Sync Paused"
+        elif snapshot.get("conflicts") or snapshot.get("needsAttention") or snapshot.get("outOfSpace"):
+            status = "Needs Attention"
+        elif mounted and not active:
+            status = "Service Unavailable"
+        elif active and not snapshot.get("online"):
+            status = "Offline"
+        else:
+            status = "Connected" if active else "Disconnected"
+        self.connection_status.set_text(self.t(status))
+        self.connect_button.set_label(self.t("Disconnect" if mounted else "Connect"))
+        self.connect_button.set_sensitive(not busy)
+        self.open_button.set_sensitive(active)
+        self.recovery_bar.set_visible(blocked)
+        self.recovery_bar.set_sensitive(not busy)
+        self.pause_button.set_label(self.t("Resume Sync" if snapshot.get("paused") else "Pause Sync"))
+        self.pause_button.set_sensitive(active and not busy and not blocked)
+        self.retry_button.set_sensitive(active and not busy and not blocked)
+        for widget in self.file_buttons:
+            widget.set_sensitive(active and not busy)
+        self.file_buttons[1].set_sensitive(active and not busy and not read_only and not blocked)
+        for caption, key in (("Pending", "queued"), ("Uploading", "uploading"), ("Conflicts", "conflicts")):
+            self.metrics[caption].set_text(str(snapshot.get(key, 0)))
+        self.metrics["Offline Ready"].set_text(f"{snapshot.get('pinReady', 0)} / {snapshot.get('pinTotal', 0)}")
+        self.breadcrumb.set_text("/" + self.relative)
+        self.up_button.set_sensitive(bool(self.relative) and active)
+        self.transfer_store.clear()
+        items = snapshot.get("transfers") or []
+        for entry in items[:100]:
+            state = entry["state"]
+            self.transfer_store.append([entry["path"], self.t(TRANSFERS.get(state, state.title())), entry.get("tries", 0)])
+        contested = [entry for entry in items if entry["state"] == "conflict"]
+        identity = (connection.id, busy, read_only, blocked, self.pref["ai_enabled"], contested)
+        if identity != self.last_conflicts:
+            self.last_conflicts = identity
+            self._draw_conflicts(connection, contested, read_only, blocked, busy)
+
+    def _draw_conflicts(self, connection, items, read_only, blocked, busy):
+        for row in self.conflict_list.get_children():
+            self.conflict_list.remove(row)
+        for item in items[:100]:
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, border_width=10)
+            box.pack_start(wrap(item["path"]), False, False, 0)
+            for key, title in (("conflictOriginal", "Server Version"), ("conflictCopy", "Version on This Computer")):
+                if side := item.get(key):
+                    line = Gtk.Box(spacing=6)
+                    line.pack_start(self._text(title, "muted"), False, False, 0)
+                    line.pack_start(Gtk.Label(label=side["path"], xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE), True, True, 0)
+                    line.pack_end(icon_button("document-open-symbolic", self.t(title),
+                                              lambda path=side["path"]: self.open_file(connection, path)), False, False, 0)
+                    box.pack_start(line, False, False, 0)
+            actions = Gtk.Box(spacing=6)
+            for title, resolution in RESOLUTIONS:
+                if resolution == "keepBoth" and item.get("kind") == "delete":
+                    continue
+                if item.get("kind") == "delete" and resolution == "keepLocal":
+                    title = "Delete Server File…"
+                action = button(self.t(title), lambda current=item, choice=resolution: self.resolve(connection, current, choice))
+                can_replace = item.get("kind") == "delete" or (
+                    (copy := item.get("conflictCopy")) and copy.get("complete") and not copy.get("isDirectory")
+                )
+                action.set_sensitive(not read_only and not busy and (resolution != "keepLocal" or (can_replace and not blocked)))
+                actions.pack_start(action, False, False, 0)
+            if self.pref["ai_enabled"] and not blocked and item.get("conflictOriginal") and item.get("conflictCopy"):
+                merge = button(self.t("Draft a Merge…"), lambda current=item: self.ask_ai(connection, current, merge=True),
+                               primary=True)
+                merge.set_sensitive(not busy and not read_only)
+                suggestion = button(self.t("Ask AI"), lambda current=item: self.ask_ai(connection, current, merge=False))
+                suggestion.set_sensitive(not busy)
+                actions.pack_end(merge, False, False, 0)
+                actions.pack_end(suggestion, False, False, 0)
+            box.pack_start(actions, False, False, 0)
+            self.conflict_list.add(box)
+        if not items:
+            self.conflict_list.add(self._text("No conflicts", "muted"))
+        self.conflict_list.show_all()
+
+    def _read_only(self, connection):
+        try:
+            return self.service.credentials(connection).get("readOnly", False)
+        except (OSError, ValueError, TypeError, ServiceError):
+            return True
+
+    def _message(self, title, details="", *, confirm=False):
+        dialog = Gtk.MessageDialog(transient_for=self, modal=True,
+                                   message_type=Gtk.MessageType.QUESTION if confirm else Gtk.MessageType.INFO,
+                                   buttons=Gtk.ButtonsType.NONE, text=self.t(title))
+        if details:
+            dialog.format_secondary_text(self.t(details))
+        if confirm:
+            dialog.add_button(self.t("Cancel"), Gtk.ResponseType.CANCEL)
+        dialog.add_button(self.t("Continue" if confirm else "Close"), Gtk.ResponseType.OK)
+        result = dialog.run()
+        dialog.destroy()
+        return result == Gtk.ResponseType.OK
+
+    def error(self, error):
+        code = getattr(error, "code", "")
+        self._message("The operation could not be completed.", ERRORS.get(code, ""))
+
+    def _job(self, identity, operation, done=None, failed=None):
+        if identity in self.busy:
+            return
+        self.busy.add(identity)
+        self._redraw_status()
+        future = self.executor.submit(operation)
+
+        def finish():
+            self.busy.discard(identity)
+            if self.closed:
+                return GLib.SOURCE_REMOVE
+            try:
+                value = future.result()
+            except Exception as error:
+                (failed or self.error)(error)
+            else:
+                if done:
+                    done(value)
+            self._redraw_status()
+            self.poll()
+            return GLib.SOURCE_REMOVE
+
+        future.add_done_callback(lambda _: GLib.idle_add(finish))
+
+    def _redraw_status(self):
+        if connection := self._selected():
+            self._display_snapshot(connection)
+
+    def poll(self):
+        if self.closed:
+            return GLib.SOURCE_REMOVE
+        if self.polling:
+            return GLib.SOURCE_CONTINUE
+        self.polling = True
+        current = self._selected()
+        relative = self.relative
+        previous = self.snapshots.copy()
+        mounts = self.mounted.copy()
+        pending = self.busy.copy()
+        connections = self.connections.copy()
+
+        def gather():
+            for connection in connections:
+                if connection.id in pending:
+                    continue
+                try:
+                    if self.service.is_mounted(connection):
+                        mounts.add(connection.id)
+                        previous[connection.id] = self.service.status(connection)
+                    else:
+                        mounts.discard(connection.id)
+                        previous.pop(connection.id, None)
+                except (ServiceError, OSError, ValueError, TypeError):
+                    previous.pop(connection.id, None)
+            files = []
+            if current and current.id in previous and current.id not in pending:
+                try:
+                    files = self.service.files(current, relative)
+                except (ServiceError, OSError):
+                    pass
+            return previous, mounts, files
+
+        future = self.executor.submit(gather)
+
+        def finish():
+            self.polling = False
+            if self.closed:
+                return GLib.SOURCE_REMOVE
+            try:
+                snapshots, mounted, rows = future.result()
+            except Exception:
+                return GLib.SOURCE_REMOVE
+            active_ids = {item.id for item in self.connections}
+            snapshots = {key: item for key, item in snapshots.items() if key in active_ids}
+            for key in self.busy:
+                snapshots.pop(key, None)
+                if key in self.snapshots:
+                    snapshots[key] = self.snapshots[key]
+                mounted.discard(key)
+                if key in self.mounted:
+                    mounted.add(key)
+            for key, value in snapshots.items():
+                self._notify(self.snapshots.get(key), value)
+            if set(self.snapshots) != set(snapshots):
+                self.snapshots = snapshots
+                self._refresh_sidebar()
+            else:
+                self.snapshots = snapshots
+            self.mounted = mounted & active_ids
+            if current and current.id == self.selected and relative == self.relative and current.id not in pending and current.id not in self.busy:
+                self._show_files(rows, snapshots.get(current.id, {}).get("badges") or {})
+            self._redraw_status()
+            return GLib.SOURCE_REMOVE
+
+        future.add_done_callback(lambda _: GLib.idle_add(finish))
+        return GLib.SOURCE_CONTINUE
+
+    def _notify(self, previous, current):
+        if not self.pref.get("notifications") or not previous:
+            return
+        title = ""
+        if current.get("conflicts", 0) > previous.get("conflicts", 0):
+            title = "Files need attention"
+        elif previous.get("queued", 0) + previous.get("uploading", 0) > 0 and not (
+            current.get("queued", 0) or current.get("uploading", 0) or current.get("needsAttention", 0)
+        ):
+            title = "Sync finished"
+        if title:
+            self.app.send_notification("sync", Gio.Notification.new(self.t(title)))
+
+    def _show_files(self, rows, badges):
+        selected_model, selected_iter = self.file_view.get_selection().get_selected()
+        selected = selected_model[selected_iter][1] if selected_iter else None
+        current = []
+        for name, directory in rows:
+            path = str(PurePosixPath(self.relative, name))
+            badge = badges.get(path, "online")
+            badge_icon = {"ready": "emblem-default-symbolic", "pending": "emblem-synchronizing-symbolic",
+                          "downloading": "folder-download-symbolic", "conflict": "dialog-warning-symbolic",
+                          "error": "dialog-error-symbolic"}.get(badge)
+            current.append((badge_icon or ("folder-symbolic" if directory else "text-x-generic-symbolic"),
+                            name, self.t(BADGES.get(badge, "Online Only")), directory))
+        if current == [tuple(row) for row in self.file_store]:
+            return
+        self.file_store.clear()
+        for item in current:
+            cursor = self.file_store.append(item)
+            if item[1] == selected:
+                self.file_view.get_selection().select_iter(cursor)
+
+    def _auto_connect(self, connection):
+        self._job(connection.id, lambda: self.service.connect(connection))
+        return GLib.SOURCE_REMOVE
+
+    def toggle_connection(self, connection):
+        if connection.id in self.mounted:
+            self._job(connection.id, lambda: self.service.disconnect(connection))
+        else:
+            self._job(connection.id, lambda: self.service.connect(connection))
+
+    def go_up(self):
+        path = PurePosixPath(self.relative).parent
+        self.relative = "" if path == PurePosixPath(".") else str(path)
+        self.file_store.clear()
+        self._redraw_status()
+        self.poll()
+
+    def _open_row(self, view, path, _column, connection):
+        entry = view.get_model()[path]
+        relative = str(PurePosixPath(self.relative, entry[1]))
+        if entry[3]:
+            self.relative = relative
+            self.file_store.clear()
+            self._redraw_status()
+            self.poll()
+        else:
+            self.open_file(connection, relative)
+
+    def _file_menu(self, view, event, connection):
+        if event.button != 3:
+            return False
+        point = view.get_path_at_pos(int(event.x), int(event.y))
+        if not point:
+            return False
+        view.set_cursor(point[0])
+        model, current = view.get_selection().get_selected()
+        path = str(PurePosixPath(self.relative, model[current][1]))
+        choices = [(label, lambda cmd=action: self.file_action(connection, cmd, path))
+                   for label, action in FILE_ACTIONS if action != "delete" or not self._read_only(connection)]
+        menu = self._menu(choices)
+        menu.popup_at_pointer(event)
+        return True
+
+    def open_file(self, connection, relative):
+        try:
+            if not self.service.is_mounted(connection):
+                self._message("Connect before using this action.")
+                return
+            path = filesystem_path(connection.mount, relative)
+            if path.resolve() != path:
+                raise ServiceError("invalid")
+            Gio.AppInfo.launch_default_for_uri(path.as_uri(), None)
+        except (GLib.Error, ServiceError, OSError) as error:
+            self.error(error)
+
+    def file_action(self, connection, action, relative=""):
+        if connection.id not in self.snapshots:
+            self._message("Connect before using this action.")
+            return
+        args = {"path": relative}
+        if action == "delete":
+            if not self._message("Delete this item from the server?",
+                                 "Harborleaf will sync the deletion when the server is reachable. The item will not go to the trash.",
+                                 confirm=True):
+                return
+            args["operationID"] = str(uuid.uuid4())
+        self._job(connection.id, lambda: self.service.action(connection, action, **args),
+                  lambda _: self.feedback.set_text(self.t("File operation completed.")))
+
+    def toggle_pause(self, connection):
+        self.file_action(connection, "resume" if self.snapshots.get(connection.id, {}).get("paused") else "pause")
+
+    def chooser(self, title, action, multiple=False):
+        dialog = Gtk.FileChooserDialog(title=self.t(title), transient_for=self, action=action)
+        dialog.add_button(self.t("Cancel"), Gtk.ResponseType.CANCEL)
+        dialog.add_button(self.t("Continue"), Gtk.ResponseType.OK)
+        dialog.set_select_multiple(multiple)
+        paths = dialog.get_filenames() if dialog.run() == Gtk.ResponseType.OK else []
+        dialog.destroy()
+        return paths
+
+    def upload(self, connection):
+        files = self.chooser("Upload…", Gtk.FileChooserAction.OPEN, multiple=True)
+        if not files or not self._message("Upload selected files to this folder?",
+                                         "Files of the same name may be replaced. The originals stay on this computer.", confirm=True):
+            return
+        path = self.relative
+
+        def operation():
+            for file in files:
+                self.service.action(connection, "import", path=path, source=file)
+
+        self._job(connection.id, operation, lambda _: self.feedback.set_text(self.t("File operation completed.")))
+
+    def export(self, connection):
+        selected = self.chooser("Export Pending Changes…", Gtk.FileChooserAction.SELECT_FOLDER)
+        if selected:
+            self._job(connection.id, lambda: self.service.action(connection, "export", path=selected[0]),
+                      lambda receipt: self.feedback.set_text(self.t("Saved local copies to {path}.",
+                                                                    path=receipt.get("exportPath", selected[0]))))
+
+    def verify(self, connection):
+        if not self._message("Verify that this is the same shared folder?",
+                             "Harborleaf disconnects temporarily, compares downloaded files with the server, and reconnects if the check passes.",
+                             confirm=True):
+            return
+
+        def operation():
+            self.service.verify_directory(connection)
+            self.service.connect(connection)
+
+        self._job(connection.id, operation)
+
+    def resolve(self, connection, item, resolution):
+        if resolution == "keepLocal":
+            title = ("Delete this item from the server?" if item.get("kind") == "delete"
+                     else "Replace the server version with the local version?")
+            if not self._message(title, "If the server file changes again before upload, Harborleaf will report a new conflict.",
+                                 confirm=True):
+                return
+
+        def operation():
+            latest = self.service.status(connection).get("transfers") or []
+            current = next((entry for entry in latest if entry["id"] == item["id"] and entry["state"] == "conflict"), None)
+            if current is None or any(current.get(key) != item.get(key) for key in ("conflictOriginal", "conflictCopy")):
+                raise ServiceError("conflict_changed")
+            self.service.action(connection, "resolve", operationID=item["id"], resolution=resolution)
+
+        self._job(connection.id, operation)
+
+    def ask_ai(self, connection, item, *, merge):
+        if not self.pref["ai_enabled"]:
+            return
+        provider, language = self.pref["provider"], resolved(self.pref["language"])
+        name = "Claude" if provider == "claude" else "ChatGPT"
+        if not self._message(self.t("Send both text versions to {provider}?", provider=name),
+                             "Harborleaf sends the selected file name and the text of both versions, up to 48 KiB each. You review the reply before saving.",
+                             confirm=True):
+            return
+
+        def operation():
+            source = conflicts.evidence(self.service, connection, item["id"])
+            return source, conflicts.ask(provider, source, language, merge=merge)
+
+        def review(result):
+            source, reply = result
+            if merge:
+                if show_draft(self, self.t, reply, source) and self._message(
+                    "Replace the server version with this merge?",
+                    "The version from this computer stays as a separate copy. Harborleaf checks both versions again before saving.",
+                    confirm=True
+                ):
+                    self._job(connection.id, lambda: conflicts.save_merge(self.service, connection, source, reply),
+                              lambda _: self.feedback.set_text(self.t("Merged content saved.")))
+            else:
+                choice, summary, notes = reply
+                recommendation = next(self.t(title) for title, action in RESOLUTIONS if action == choice)
+                self._message("AI Suggestion", "\n".join([recommendation, summary, *notes]))
+
+        self._job(connection.id, operation, review)
+
+    def add_connection(self):
+        if self.open_connection_dialog:
+            self.open_connection_dialog.present()
+            return
+        dialog = ConnectionDialog(self, self.t)
+        self.open_connection_dialog = dialog
+        identity = str(uuid.uuid4())
+
+        def close():
+            self.open_connection_dialog = None
+            dialog.destroy()
+
+        def response(_, selected):
+            if selected not in (Gtk.ResponseType.OK, Gtk.ResponseType.APPLY):
+                if identity not in self.busy:
+                    close()
+                return
+            options = dialog.values()
+            name = options["name"].strip()
+            if not name:
+                dialog.result.set_text(self.t("Enter a connection name."))
+                return
+            directory = re.sub(r"[^\w .-]", "_", name)[:65].strip(". ") or "Harborleaf"
+            mount = Path(options["mount"]) if options["mount"] else Path.home() / "Harborleaf" / f"{directory}-{identity[:8]}"
+            if not mount.is_absolute() or any(existing.mount == mount for existing in self.connections):
+                dialog.result.set_text(self.t(ERRORS["invalid_mount"]))
+                return
+            connection = Connection(identity, name, mount, options["auto_connect"])
+            dialog.test.set_sensitive(False)
+            dialog.save.set_sensitive(False)
+            dialog.result.set_text(self.t("Working…"))
+
+            def operation():
+                if selected == Gtk.ResponseType.APPLY:
+                    with tempfile.TemporaryDirectory(dir=self.store.profiles) as temporary:
+                        profile = Path(temporary) / "test.json"
+                        self.service.create_profile(profile, options)
+                        self.service.test_profile(profile)
+                else:
+                    self.service.create_profile(self.store.profile(connection), options)
+
+            def finish(_value):
+                if selected == Gtk.ResponseType.APPLY:
+                    dialog.result.set_text(self.t("Connection test succeeded."))
+                    dialog.test.set_sensitive(True)
+                    dialog.save.set_sensitive(True)
+                    return
+                self.connections.append(connection)
+                try:
+                    self.store.save(self.connections)
+                except (OSError, ValueError) as error:
+                    self.connections.remove(connection)
+                    self.store.profile(connection).unlink(missing_ok=True)
+                    failure(error)
+                    return
+                self.selected, self.relative = connection.id, ""
+                close()
+                self._refresh_sidebar()
+                self._show_connection()
+                if connection.auto_connect:
+                    self._auto_connect(connection)
+
+            def failure(error):
+                dialog.result.set_text(self.t(ERRORS.get(getattr(error, "code", ""), "The operation could not be completed.")))
+                dialog.test.set_sensitive(True)
+                dialog.save.set_sensitive(True)
+
+            self._job(identity, operation, finish, failure)
+
+        dialog.connect("response", response)
+
+    def edit_connection(self, connection):
+        dialog = Gtk.Dialog(title=self.t("Edit Connection"), transient_for=self, modal=True)
+        dialog.add_button(self.t("Cancel"), Gtk.ResponseType.CANCEL)
+        dialog.add_button(self.t("Save"), Gtk.ResponseType.OK)
+        name = Gtk.Entry(text=connection.name)
+        auto = Gtk.CheckButton(label=self.t("Connect Automatically"), active=connection.auto_connect)
+        content = dialog.get_content_area()
+        content.set_border_width(16)
+        content.pack_start(self._text("Name"), False, False, 0)
+        content.pack_start(name, False, False, 0)
+        content.pack_start(auto, False, False, 0)
+        dialog.show_all()
+        response = dialog.run()
+        new_name = name.get_text().strip()
+        auto_connect = auto.get_active()
+        dialog.destroy()
+        if response == Gtk.ResponseType.OK and new_name:
+            updated = [replace(item, name=new_name, auto_connect=auto_connect) if item.id == connection.id else item
+                       for item in self.connections]
+            self._save_list(updated)
+
+    def remove_connection(self, connection):
+        try:
+            if connection.id in self.busy or connection.id in self.snapshots or self.service.is_mounted(connection):
+                self._message("The connection or an operation is still active. Disconnect it before removing it.")
+                return
+        except (OSError, ServiceError) as error:
+            self.error(error)
+            return
+        if self._message("Remove this connection from the list?", "The local profile and pending files will stay on this computer.",
+                         confirm=True):
+            self._save_list([item for item in self.connections if item.id != connection.id])
+            self.feedback.set_text(self.t("The connection has been removed from the list. Its local profile and downloads were kept."))
+
+    def _save_list(self, after):
+        try:
+            self.store.save(after)
+        except (OSError, ValueError) as error:
+            self.error(error)
+            return
+        self.connections = after
+        if self._selected() is None:
+            self.selected = after[0].id if after else None
+            self.relative = ""
+        self._refresh_sidebar()
+        self._show_connection()
+
+    def log(self, connection):
+        path = self.store.profiles / f"{connection.id}.log"
+        data = ""
+        try:
+            with path.open("rb") as stream:
+                stream.seek(max(0, os.fstat(stream.fileno()).st_size - 65536))
+                data = stream.read(65536).decode(errors="replace")
+        except OSError:
+            pass
+        dialog = Gtk.Dialog(title=self.t("Service Log"), transient_for=self, modal=True)
+        dialog.set_default_size(760, 490)
+        dialog.add_button(self.t("Close"), Gtk.ResponseType.CLOSE)
+        dialog.get_content_area().pack_start(text_view(data), True, True, 0)
+        dialog.show_all()
+        dialog.run()
+        dialog.destroy()
+
+    def help(self):
+        path = self.help_dir / ("linux-gui.md" if resolved(self.pref["language"]) == "zh-Hans" else "linux-gui.en.md")
+        try:
+            Gio.AppInfo.launch_default_for_uri(path.as_uri(), None)
+        except GLib.Error as error:
+            self.error(error)
+
+    def settings(self):
+        updated = preferences(self, self.t, self.pref)
+        if updated:
+            try:
+                save_json(self.store.settings, updated)
+            except OSError as error:
+                self.error(error)
+                return
+            self.pref = updated
+            self.rebuild()
+            self.poll()
+
+    def _on_close(self, *_):
+        if self.busy:
+            return True
+        if self.mounted and not self._message(
+            "Close Harborleaf? Active connections keep syncing in the background. You can disconnect them after reopening the app.",
+            confirm=True
+        ):
+            return True
+        self.closed = True
+        GLib.source_remove(self.timer)
+        self.executor.shutdown(wait=False, cancel_futures=True)
+        return False
+
+
+class Harborleaf(Gtk.Application):
+    def __init__(self, store, service, directory):
+        super().__init__(application_id=APP_ID)
+        self.store, self.service, self.directory = store, service, directory
+
+    def do_activate(self):
+        if window := self.get_active_window():
+            window.present()
+            return
+        css = Gtk.CssProvider()
+        css.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        try:
+            MainWindow(self, self.store, self.service, self.directory)
+        except (OSError, ValueError, TypeError, ServiceError):
+            dialog = Gtk.MessageDialog(message_type=Gtk.MessageType.ERROR, buttons=Gtk.ButtonsType.CLOSE,
+                                       text="Harborleaf could not load its private connection files.")
+            dialog.run()
+            dialog.destroy()
+            self.quit()
+
+
+def main():
+    try:
+        locale.setlocale(locale.LC_ALL, "")
+    except locale.Error:
+        pass
+    directory = Path(__file__).resolve().parents[1]
+    binary = Path(os.environ.get("HARBORLEAF_BINARY", directory / "harborleaf")).resolve()
+    home = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    if not home.is_absolute():
+        raise SystemExit("XDG_CONFIG_HOME must be absolute")
+    store = ProfileStore(home / "harborleaf")
+    return Harborleaf(store, Service(binary, store), directory).run(None)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

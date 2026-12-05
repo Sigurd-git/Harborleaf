@@ -1,6 +1,6 @@
-# Harborleaf on Linux
+# Harborleaf command-line client for Linux
 
-[简体中文](linux.md) · [macOS user guide](https://github.com/Sigurd-git/Harborleaf/blob/main/docs/guide.en.md)
+[简体中文](linux.md) · [Linux desktop guide](linux-gui.en.md) · [macOS user guide](https://github.com/Sigurd-git/Harborleaf/blob/main/docs/guide.en.md)
 
 Harborleaf runs in the foreground and serves one connection over local NFSv3. Use a personal computer or isolated VM. Other local users who can reach the NFS port can request files. The management token protects only the control interface.
 
@@ -9,7 +9,7 @@ Harborleaf runs in the foreground and serves one connection over local NFSv3. Us
 Download the x86_64 Linux archive and matching `SHA256SUMS.txt` from [GitHub Releases](https://github.com/Sigurd-git/Harborleaf/releases). The package is built and tested on Ubuntu 24.04. Install the system NFS client, such as `nfs-common` on Debian or Ubuntu or `nfs-utils` on Fedora. Set `package` to the name of the downloaded archive without the suffix:
 
 ```sh
-package=Harborleaf-0.2.21-linux-x86_64
+package=Harborleaf-0.2.22-linux-x86_64
 grep -F "  $package.tar.gz" SHA256SUMS.txt | sha256sum --check &&
   tar -xzf "$package.tar.gz" &&
   install -Dm755 "$package/harborleaf" "$HOME/.local/bin/harborleaf"
