@@ -232,10 +232,10 @@ private struct ConnectionRow: View {
 private struct OnboardingView: View {
     @Environment(\.harborleafLocalizer) private var L
     @ObservedObject var model: AppModel
-    private let descriptions: [RemoteProtocol: String] = [
-        .webdav: L("网盘和很多 NAS 用这种方式。地址通常以 https:// 开头。"),
-        .ftp: L("老式的文件服务器。你会有一个地址、用户名和密码。"),
-        .sftp: L("学校、实验室和公司的服务器常用这种方式，也就是平时说的 SSH。")
+    private static let descriptions: [RemoteProtocol: HarborleafText] = [
+        .webdav: "网盘和很多 NAS 用这种方式。地址通常以 https:// 开头。",
+        .ftp: "老式的文件服务器。你会有一个地址、用户名和密码。",
+        .sftp: "学校、实验室和公司的服务器常用这种方式，也就是平时说的 SSH。"
     ]
 
     var body: some View {
@@ -280,7 +280,7 @@ private struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 12) {
             IconTile(symbol: Theme.icon(kind), size: 40)
             Text(kind.title).font(.title3.weight(.semibold)).foregroundStyle(.primary)
-            Text(descriptions[kind] ?? "").font(.callout).foregroundStyle(.secondary)
+            Text(L(Self.descriptions[kind] ?? "")).font(.callout).foregroundStyle(.secondary)
                 .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, minHeight: 58, alignment: .topLeading)
             HStack(spacing: 4) {
