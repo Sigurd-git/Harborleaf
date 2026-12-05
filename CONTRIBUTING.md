@@ -29,7 +29,13 @@ bash scripts/build-app.sh
 bash scripts/package-release.sh
 ```
 
-CI 定义在 [.github/workflows/harborleaf.yml](.github/workflows/harborleaf.yml)。[技术索引](docs/technical-index.md)说明缓存、挂载和离线故障验收；[发布流程](docs/release.md)说明 macOS 签名、打包和公证。
+CI 定义在 [.github/workflows/harborleaf.yml](.github/workflows/harborleaf.yml)。[技术索引](docs/technical-index.md)说明缓存、挂载和离线故障验收。
+
+## 发布新版本
+
+每个新版本（含预发布）都必须在同一个 GitHub Release 中提供 **macOS 和 Linux** 的可下载安装包。两端都从同一 `v<版本>` 标签构建。更新 `release.json`、更新日志和 README 的版本下载链接，等两端 CI 通过后，将 macOS Apple Silicon 的 DMG 和 ZIP、Linux x86_64 的 tar.gz 及覆盖三个文件的 `SHA256SUMS.txt` 附到草稿。重新下载并核对校验和后再发布。
+
+发布说明须标明架构、验证过的系统以及 macOS 的签名和公证状态。ad hoc 构建须标为预发布。详见[发布操作](docs/release.md)。
 
 ## 提交改动
 

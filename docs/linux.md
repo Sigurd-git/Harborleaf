@@ -2,7 +2,22 @@
 
 Linux 客户端在前台运行，为当前连接提供回环 NFSv3 服务。使用个人电脑或隔离的虚拟机。本机能访问该端口的其他用户也能请求文件；控制接口的令牌只保护管理操作。配置和缓存都应放在用户自己的目录。
 
-## 构建
+<a id="install-package"></a>
+## 从 Release 安装
+
+在 [GitHub Releases](https://github.com/Sigurd-git/Harborleaf/releases) 的同一版本下载 `-linux-x86_64.tar.gz` 和 `SHA256SUMS.txt`。发布包在 Ubuntu 24.04 x86_64 上构建和验证。运行时需要系统 NFS 客户端，在 Debian / Ubuntu 上安装 `nfs-common`，在 Fedora 上安装 `nfs-utils`。
+
+在下载目录运行以下命令。安装其他版本时替换第一行的版本号。
+
+```sh
+package=Harborleaf-0.2.19-linux-x86_64
+grep -F "  $package.tar.gz" SHA256SUMS.txt | sha256sum --check &&
+  tar -xzf "$package.tar.gz" &&
+  install -Dm755 "$package/harborleaf" "$HOME/.local/bin/harborleaf"
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+## 从源码构建
 
 安装 Go 1.26.0、C 编译器、Python 3.11 或更新版本（构建时核对许可证）和 Linux NFS 客户端。在 Debian / Ubuntu 上系统包为 `build-essential` 和 `nfs-common`，在 Fedora 上为 `gcc` 和 `nfs-utils`。SQLite 随 Go 驱动编译。在源码根目录运行：
 

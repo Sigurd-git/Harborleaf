@@ -20,7 +20,7 @@
 
 安装包是一个 DMG 或 ZIP，旁边有一份 `SHA256SUMS.txt`。文件名带 `-local` 的是本机试用包，使用 ad hoc 签名。
 
-1. 把安装包和 `SHA256SUMS.txt` 放在同一个文件夹，在终端进入这个文件夹，运行 `shasum -a 256 -c SHA256SUMS.txt`。每个文件后面显示 `OK` 才继续。
+1. 从[版本发布页](https://github.com/Sigurd-git/Harborleaf/releases)下载 DMG 或 ZIP，以及同一版的 `SHA256SUMS.txt`。在下载目录运行 `shasum -a 256 安装包文件名`（换成实际文件名），对照校验文件中同名文件的 SHA-256，完全相同再继续。
 2. 打开 DMG 或解压 ZIP。里面有 `Harborleaf.app`、「应用程序」快捷方式、`安装与迁移.md` 和 `Documentation` 文件夹。
 3. 把 `Harborleaf.app` 拖到「应用程序」。
 4. 从「应用程序」打开 Harborleaf。菜单栏出现 Harborleaf 图标，主窗口显示「让服务器上的文件，出现在 Finder 里。」。第一次打开时还会弹出三步的使用引导（「添加一个连接」「点“连接”」「像平常一样使用」），以后可以从菜单「帮助 → 使用引导」再看。

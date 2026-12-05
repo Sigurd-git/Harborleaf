@@ -79,3 +79,21 @@ jobs:
         run: HARBORLEAF_REAL_FIXTURE=1 ssh-agent go test -p 1 -count=1 -mod=readonly ./...
       - run: bash scripts/build-linux.sh
       - run: bash scripts/test-linux-mount.sh
+      - name: Package and test the Linux release archive
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version=$(jq -er '.version' release.json)
+          [[ "$GITHUB_REF_NAME" == "v$version" && "$(uname -m)" == x86_64 ]]
+          package="Harborleaf-$version-linux-x86_64"
+          mkdir -p "$RUNNER_TEMP/$package" "$RUNNER_TEMP/unpacked"
+          cp -a dist/linux/{harborleaf,LICENSE,linux.md,ThirdPartyLicenses} "$RUNNER_TEMP/$package/"
+          tar -czf "$RUNNER_TEMP/$package.tar.gz" -C "$RUNNER_TEMP" "$package"
+          tar -xzf "$RUNNER_TEMP/$package.tar.gz" -C "$RUNNER_TEMP/unpacked"
+          HARBORLEAF_BINARY="$RUNNER_TEMP/unpacked/$package/harborleaf" bash scripts/test-linux-mount.sh
+      - name: Attach the Linux release archive
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: harborleaf-linux-x86_64
+          if-no-files-found: error
+          path: ${{ runner.temp }}/Harborleaf-*-linux-x86_64.tar.gz

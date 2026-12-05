@@ -2,9 +2,11 @@
 
 版本按时间倒序排列。每版的详细验收记录保存在 GitHub 仓库，下面的记录链接都指向那里，需要仓库访问权限。安装包只带本文件、README、使用指南和排错说明。
 
-所有版本都只在 Apple Silicon 上构建和验收。各版记录的系统环境以记录正文为准。Intel 和 macOS 14 至 26 尚未实机验收。
+macOS 安装包在 Apple Silicon 上构建。各版记录的系统环境以记录正文为准。
 
-## 0.2.19（build 25）未发布
+## 0.2.19（build 25）预发布
+
+- 同一[发布页](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.19)提供 macOS arm64 的 DMG、ZIP 和 Linux x86_64 命令行压缩包。macOS 试用包采用 ad hoc 签名，未经 Apple 公证。
 
 - 项目更名为 Harborleaf，macOS 应用、Finder 扩展和 Linux 命令行均使用新名称。旧安装的设置、凭据和待上传内容需要手动迁移。见 [macOS 迁移步骤](https://github.com/Sigurd-git/Harborleaf/blob/main/docs/guide.md#update) 和 [Linux 迁移步骤](https://github.com/Sigurd-git/Harborleaf/blob/main/docs/linux.md)。
 - 父文件夹已设为“断网也能用”时，也可以只对选中的文件或子文件夹腾出空间。Harborleaf 会先询问是否取消该项的离线保留。清理文件夹时会释放可重新下载的副本，列出仍受保护的文件数量。

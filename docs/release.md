@@ -2,6 +2,19 @@
 
 `release.json` 是 App 和 Finder 扩展的版本来源。普通构建和打包使用 `dist/`。指定绝对路径的 `HARBORLEAF_OUTPUT_DIR` 可在独立目录交付 App、构建清单、DMG、ZIP 和校验文件。选项目的忽略目录或项目外的路径。构建使用 Swift 6、Xcode 和 `release.json` 中固定的 Go 工具链。用 `uv sync --locked` 准备 Python 脚本。
 
+## 双平台 GitHub Release
+
+每个 Release 同时交付 macOS arm64 和 Linux x86_64。推送与 `release.json` 一致的 `v<版本>` 标签后，等待该标签的两项 GitHub Actions 检查通过。macOS 作业校验 DMG 和 ZIP，并演练上传故障恢复。Linux 作业在 Ubuntu 24.04 上构建 CLI，将二进制、使用指南和许可证打成 tar.gz，再用解包后的程序实际挂载、读写和卸载。
+
+从同一次标签运行下载 `harborleaf-candidate-arm64` 和 `harborleaf-linux-x86_64`。先用 macOS 产物中的 `SHA256SUMS.txt` 校验两份候选包，再把 DMG、ZIP 和 Linux tar.gz 放在同一目录，在其中运行以下命令生成统一校验文件：
+
+```sh
+shasum -a 256 Harborleaf-*.dmg Harborleaf-*.zip Harborleaf-*-linux-x86_64.tar.gz > SHA256SUMS.txt
+shasum -a 256 -c SHA256SUMS.txt
+```
+
+把三份安装包及统一校验文件上传到同一 Release 草稿，再下载到空目录重新校验。发布说明列出架构、系统要求、签名状态、安装及旧数据迁移入口。使用 CI 的 ad hoc 包时选择 GitHub 的 **Pre-release**。制作正式版时，使用下文经过 Developer ID 签名并公证的 macOS 包与同标签的 Linux 包，重新生成统一校验文件。
+
 ## 本地候选包
 
 ```sh
