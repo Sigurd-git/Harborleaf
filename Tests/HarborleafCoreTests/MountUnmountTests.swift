@@ -182,8 +182,9 @@ final class MountUnmountTests: XCTestCase {
         XCTAssertEqual(fixture.events, [.diskutil, .lsof, .confirmation, .osascript])
         let arguments = try XCTUnwrap(fixture.administratorArguments)
         XCTAssertEqual(arguments.first, "-e")
-        XCTAssertEqual(arguments.count, 4)
-        XCTAssertEqual(Array(arguments.suffix(2)), [fixture.mountPath, String(fixture.originalDevice)])
+        XCTAssertEqual(arguments.count, 5)
+        XCTAssertEqual(Array(arguments.dropFirst(2)), [fixture.mountPath, String(fixture.originalDevice),
+                                                       L("允许 Harborleaf 强制断开这个文件夹？")])
         let script = try XCTUnwrap(arguments.dropFirst().first)
         XCTAssertFalse(script.contains(fixture.mountPath))
         XCTAssertFalse(script.contains(String(fixture.originalDevice)))
