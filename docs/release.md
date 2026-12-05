@@ -15,6 +15,8 @@ shasum -a 256 -c SHA256SUMS.txt
 
 把三份安装包及统一校验文件上传到同一 Release 草稿，再下载到空目录重新校验。发布说明列出架构、系统要求、签名状态、安装及旧数据迁移入口。使用 CI 的 ad hoc 包时选择 GitHub 的 **Pre-release**。制作正式版时，使用下文经过 Developer ID 签名并公证的 macOS 包与同标签的 Linux 包，重新生成统一校验文件。
 
+也可以让 GitHub 直接把标签构建的附件放入预发布草稿。先创建与标签同名的预发布草稿，再从默认分支运行 Actions 中的 **Attach tested packages to a prerelease draft**，输入双平台标签运行的 ID。该操作会校验标签和构建清单，并上传三个安装包、构建清单和统一校验文件。维护者下载复核后，在草稿中点击发布。
+
 ## 本地候选包
 
 ```sh
