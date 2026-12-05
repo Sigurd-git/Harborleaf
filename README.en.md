@@ -1,21 +1,108 @@
 # Harborleaf
 
-[简体中文](README.md)
+[**Official website ↗**](https://harborleaf.foamy-spice-3305.chatgpt.site) · [Download 0.2.22](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.22) · [User guide](docs/guide.en.md)
 
-Harborleaf opens WebDAV, FTP, FTPS, and SFTP folders in Finder. Use an SFTP alias from your Mac’s existing SSH configuration and keep the files you need offline. When both sides change a text file, you can ask Claude or ChatGPT to draft a merge and review it before saving.
+<a href="README.zh-CN.md"><img src="https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/language.png" alt="简体中文" width="102"></a>
+
+Harborleaf opens remote WebDAV, FTP, FTPS, and SFTP folders in Finder on macOS or in your file manager on Linux. Download the files you need before you leave, then open, edit, and save them offline. Harborleaf uploads your changes when the server is reachable again.
+
+Wait for files to finish downloading before going offline. If the server address differs from the one used last time, Harborleaf pauses sync. You can still open downloaded files. To save back to their original location, verify the server and resume syncing.
+
+![A lighthouse on a rocky coast at dusk. Remote folders, at home in Finder.](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/hero.png)
+
+The macOS app includes a Swift desktop interface and a Finder extension. Linux has a GTK desktop app and a command-line client. Both use the same Go offline engine and NFSv3. Choose the guide for your setup. [macOS](docs/guide.en.md) · [Linux desktop](docs/linux-gui.en.md) · [Linux command line](docs/linux.en.md)
+
+## Product demo
+
+[![Play the English film. The preview shows connection settings, Finder, offline edits, uploads, and merge review.](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/harborleaf-demo.gif)](https://harborleaf.foamy-spice-3305.chatgpt.site/?film=en)
+
+[**Play the English film with sound (42 seconds, 4K)**](https://harborleaf.foamy-spice-3305.chatgpt.site/?film=en) · [Download MP4](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/harborleaf-demo.mp4) · [Download English captions](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/harborleaf-demo.vtt)
+
+Follow a research note from an offline edit through upload and merge review. The film shows the Linux desktop app and an excerpt from the macOS Finder menu. Its original instrumental score, *Harbor at Dusk*, is available under CC0, including the composition and recording. [Music source and license](https://github.com/Sigurd-git/Harborleaf/blob/main/scripts/demo/MUSIC.md)
+
+### Reuse your SSH configuration
+
+Create an SFTP connection, choose the option to use this computer’s SSH settings, and enter an alias that already works in your terminal, such as `lab-server`. Harborleaf reuses your account, keys, jump hosts, and active SSH master connection.
+
+![The Linux connection editor uses the existing SSH alias lab-server for an SFTP folder.](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/connection.png)
+
+### Take a folder with you in Finder
+
+Right-click a file or folder and choose **Download to This Mac for Offline Use**. Finder badges show download and upload status. Wait for the download to finish before taking your Mac offline.
+
+![A Finder menu excerpt highlights Download to This Mac for Offline Use.](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/finder.png)
+
+### Keep editing offline
+
+Open, edit, and save downloaded files as usual. Your changes stay on the computer, and the transfer queue shows which files are waiting. Harborleaf uploads them automatically when the connection returns.
+
+![The Linux transfer queue shows an offline edit to methods.md waiting to upload.](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/offline.png)
+
+### Review both versions before merging
+
+Harborleaf keeps both the server and local versions. If you want help, enable **AI Conflict Suggestions** (off by default) and use your signed-in Claude or ChatGPT account to draft a text merge. In the example, the draft keeps the sample rate from the local note and the statistical method added on the server. Review the draft before accepting it. The original local version remains as a separate copy after saving.
+
+![The Linux merge preview lets you compare the draft, server note, and local note to verify the sample rate and statistical method.](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/conflict.png)
+
+## Current release
+
+| Item | Status |
+| --- | --- |
+| Version | [0.2.22 prerelease, build 28](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.22) |
+| Architecture | The macOS release targets Apple Silicon (arm64). The Linux desktop and command-line clients are built and tested on x86_64. |
+| Operating system | The macOS binary targets macOS 14.0. GitHub Actions verifies candidate packages on Apple Silicon running macOS 15. |
+| Downloads | macOS packages, the combined Linux desktop and CLI archive, and SHA-256 checksums are available from [GitHub Releases](https://github.com/Sigurd-git/Harborleaf/releases). |
+| Signing | Local macOS builds and preview packages use ad hoc signing and ship without Apple notarization. |
+
+See the changelog for changes, tested environments, and known limitations in each release. [Changelog](CHANGELOG.md)
 
 ## Get started
 
-- Download the Apple Silicon macOS package or the x86_64 Linux archive from [GitHub Releases](https://github.com/Sigurd-git/Harborleaf/releases). macOS preview packages use ad hoc signing and are distributed without Apple notarization.
-- Open Harborleaf and choose **Settings → 通用 (General) → 语言 (Language) → English**. The setting also applies to Harborleaf’s Finder badges and context menu.
-- Follow the [macOS user guide](docs/guide.en.md) to connect, keep files offline, and resolve a conflict. See [troubleshooting](docs/troubleshooting.en.md) if a connection or transfer needs attention.
-- On Linux, use the [desktop guide](docs/linux-gui.en.md) or the [command-line guide](docs/linux.en.md). The GTK app reuses your OpenSSH aliases and can draft a merge for review when text files conflict.
+Choose English, Simplified Chinese, or the system language in **Settings → General → Language**. The macOS guide walks through installation, connecting, checking that downloads are complete, pausing sync to edit, and verifying the server copy after resuming. [User guide](docs/guide.en.md)
 
-## What Harborleaf does
+| What you want to do | Where to go |
+| --- | --- |
+| Download a package | [Current release for macOS and Linux](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.22) |
+| Install a downloaded package | [macOS installation](docs/guide.en.md#install) · [Linux installation](docs/linux-gui.en.md#install) |
+| Build and install from source | [Build from source](docs/guide.en.md#build-from-source) |
+| Update an existing installation | [Update and back up](docs/guide.en.md#update-and-back-up) |
+| Act on a message in the app | [Troubleshooting](docs/troubleshooting.en.md) |
 
-- **Reuses OpenSSH.** Select **This Mac’s Existing SSH Settings** when adding SFTP. Enter the alias that already works in Terminal. Harborleaf uses the account, keys, jump hosts, and trust settings from your SSH configuration and can reuse an existing SSH master connection.
-- **Keeps selected files available offline.** In Finder, choose **Download to This Mac for Offline Use**. After downloads finish, you can open and save those files offline. Pending changes upload automatically when you reconnect.
-- **Keeps both versions of conflicting files.** The server version stays at the original path and your version is saved beside it. Optional AI assistance compares the versions or drafts a text merge. You review and approve changes before Harborleaf saves them.
-- **Shows sync state in Finder.** The extension adds badges and actions for offline copies, freeing space, syncing, and permanent deletion.
+## Main features
 
-To build from source, follow the [macOS build instructions](docs/guide.en.md#build-from-source). Harborleaf’s own code is licensed under [MIT](LICENSE). See the [changelog](CHANGELOG.md) for release history.
+- **Connect to WebDAV, FTP, FTPS, or SFTP.** SFTP can use the aliases, keys, jump hosts, and active SSH master connections from your local `~/.ssh/config`.
+- **Keep a working copy offline.** In Finder, choose **Download to This Mac for Offline Use** to keep a file or folder on the Mac. Once downloads finish, you can open, edit, create, rename, and delete items offline. Changes stay on the Mac until they upload automatically.
+- **Keep both sides of a conflict.** The server version stays at the original path. Harborleaf saves the local edit beside it as a named conflict copy so you can choose which to keep. An optional setting can resolve byte-identical duplicates. When enabled, Harborleaf keeps a copy in the Mac’s Trash before removing the redundant copy from the folder and server. This setting is off by default.
+- **Control sync from Finder.** The context menu lets you keep items offline, stop keeping them, free local space, sync now, or delete permanently. File badges show whether an item has downloaded and whether changes have uploaded.
+- **Permanent deletion.** Deleting an item is permanent. Harborleaf does not provide a recycle bin.
+
+## Build the macOS app from source
+
+Install Xcode with Swift 6, Go with CGO and SQLite support, and uv. The Go toolchain version is pinned in `release.json`. The build and test scripts use Python. The macOS app runs independently of Python. [Install uv](https://docs.astral.sh/uv/)
+
+```sh
+uv sync --locked
+bash scripts/build-app.sh
+```
+
+The build writes `dist/Harborleaf.app` and `dist/build-manifest.json`. Set `HARBORLEAF_OUTPUT_DIR` to choose another output directory. [Install a source build](docs/guide.en.md#build-from-source)
+
+Maintainers can find the DMG and ZIP packaging, signing, notarization, and release verification steps in the [release guide](https://github.com/Sigurd-git/Harborleaf/blob/main/docs/release.md).
+
+## Documentation
+
+The `Documentation` folder in the macOS package includes the English and Chinese user guides, troubleshooting guides, changelog, and READMEs. The technical index and third-party license inventory are available in the repository.
+
+| Document | Contents |
+| --- | --- |
+| [macOS user guide](docs/guide.en.md) | Installation, connections, offline use, updates, data locations, and backups |
+| [Linux desktop guide](docs/linux-gui.en.md) · [CLI guide](docs/linux.en.md) | Installation, mounting, SSH settings, offline work, and text merges |
+| [Troubleshooting](docs/troubleshooting.en.md) | Match the message on screen to its cause, locate your files, and find the next action |
+| [Changelog](CHANGELOG.md) | Release changes, tested environments, and known limitations |
+| This README | Release status and starting points |
+| [Technical index](https://github.com/Sigurd-git/Harborleaf/blob/main/docs/technical-index.md) | Implementation overview, protocol and service contracts, verification records, and test commands |
+| [Third-party licenses](https://github.com/Sigurd-git/Harborleaf/blob/main/docs/third-party-licenses.md) | License texts also ship in `Harborleaf.app/Contents/Resources/ThirdPartyLicenses` |
+
+## Contributing and license
+
+The contribution guide covers the project layout and test commands for both platforms. Use the security policy to report a vulnerability privately. Harborleaf’s own code uses the MIT License. Third-party code follows its accompanying licenses. [Contributing](https://github.com/Sigurd-git/Harborleaf/blob/main/CONTRIBUTING.md) · [Security policy](https://github.com/Sigurd-git/Harborleaf/blob/main/SECURITY.md) · [MIT License](LICENSE)

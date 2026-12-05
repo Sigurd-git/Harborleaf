@@ -33,11 +33,22 @@ CI 定义在 [.github/workflows/harborleaf.yml](.github/workflows/harborleaf.yml
 
 ## 更新 README 截图和演示视频
 
-运行 `bash scripts/make-demo.sh` 可重新生成 `docs/media/` 中的 4K 配图、42 秒 MP4 和 README 动图。需要 uv、ffmpeg 和 Chrome 或 Chromium。Linux 主机还需安装简体中文字体（例如 Noto Sans CJK SC）。片中的文案、分镜和取景位置在 `scripts/demo/`。
+仓库首页 `README.md` 使用英语，`README.en.md` 保留同一份英文内容以兼容旧链接，`README.zh-CN.md` 提供对应的中文内容。更改说明时同步两种语言。英文配图、动图、4K 影片和字幕位于 `docs/media/en/`，中文素材位于 `docs/media/`。
 
-`scripts/demo/native/` 保存 macOS 上使用示例数据采集的原生窗口和 Finder 菜单。更新界面素材时，在 Mac 上用 `scripts/render-ui-previews.sh` 导出对应版本的 SwiftUI 视图，另行采集系统确认框及已启用扩展的 Finder 选区和菜单。保留原窗口比例，按新图核对 `timeline.js` 中以 macOS 点为单位的取景位置。
+安装 uv、FFmpeg、Chrome 或 Chromium，以及 Noto Sans CJK SC 和 Noto Serif CJK SC 字体后，在仓库根目录运行 `bash scripts/make-demo.sh`。脚本从乐谱合成配乐，再按相同的分镜生成两套 42 秒影片、单语字幕与 README 图像。分镜与文案位于 `scripts/demo/timeline.js`，视觉样式位于 `scripts/demo/stage.css`。[配乐来源与 CC0 授权](scripts/demo/MUSIC.md)
 
-字幕及镜头时间在 `scripts/demo/timeline.js`。调整后可用 `uv run --no-project --with playwright python scripts/demo/capture.py scripts/demo .test-work/ui/frames --frames 6,15.5,31,38.3` 检查 SSH、Finder、合并预览和最终确认的单帧。
+`scripts/demo/gtk/{en,zh}/` 保存了 Linux 桌面程序使用示例数据的实际界面。需要更新截图时，在装有 GTK 3、PyGObject、PyCairo、Xvfb 和 xauth 的 Linux 环境运行以下命令。Finder 镜头使用 `scripts/demo/native/finder-selected.png` 的文件夹选区和与当前语言对应的菜单节选。
+
+```sh
+xvfb-run -a -s '-screen 0 3200x2020x24' env GDK_SCALE=2 GTK_THEME=Adwaita /usr/bin/python3 scripts/demo/capture-gtk.py
+```
+
+要单独检查英文镜头，可运行以下命令。将 `--language en` 改为 `--language zh` 可查看同一时刻的中文画面。
+
+```sh
+uv run --no-project --with playwright --with Pillow python scripts/demo/capture.py \
+  scripts/demo .test-work/ui/frames --language en --frames 6,15.5,20.4,35.9
+```
 
 ## 发布新版本
 

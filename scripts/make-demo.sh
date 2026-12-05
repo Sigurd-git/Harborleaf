@@ -1,12 +1,19 @@
 #!/bin/bash
-# Rebuild the 4K film and README artwork from the editable motion-design stage.
+# Rebuild both 4K films, localized artwork, captions and silent README previews.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo"
-mkdir -p .test-work/ui docs/media
+mkdir -p .test-work/ui docs/media/en
 work=$(mktemp -d "$repo/.test-work/ui/demo-XXXXXX")
-uv run --no-project --with 'playwright>=1.49,<2' python scripts/demo/capture.py scripts/demo "$work" --gif
-for name in hero.png finder.png offline.png conflict.png harborleaf-demo.mp4 harborleaf-demo.gif; do
-    cp "$work/$name" "docs/media/$name"
+renderer=(uv run --no-project --with 'playwright>=1.49,<2' --with 'numpy>=1.24,<3' --with 'Pillow>=10,<13' python)
+"${renderer[@]}" scripts/demo/score.py "$work/score.wav"
+for lang in zh en; do
+    "${renderer[@]}" scripts/demo/capture.py scripts/demo "$work/$lang" \
+        --language "$lang" --music "$work/score.wav" --gif
 done
-ls -lh docs/media
+for lang in zh en; do
+    dest=docs/media
+    if [[ $lang == en ]]; then dest=docs/media/en; fi
+    cp "$work/$lang/"{hero,connection,finder,offline,conflict,language}.png "$dest/"
+    cp "$work/$lang/"harborleaf-demo.{mp4,gif,vtt} "$dest/"
+done

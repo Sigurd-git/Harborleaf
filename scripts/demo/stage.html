@@ -1,54 +1,37 @@
 <!doctype html>
-<html lang="zh-Hans">
+<html lang="en">
 <head>
-<meta charset="utf-8">
-<link rel="icon" href="data:,">
-<title>Harborleaf · macOS 文件工作流</title>
-<link rel="stylesheet" href="stage.css">
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,"><link rel="stylesheet" href="stage.css">
+  <title>Harborleaf</title>
 </head>
 <body>
-<main id="stage">
-  <header><div class="brand"><img src="native/app-icon.png" alt="">Harborleaf</div><span id="chapter"></span></header>
-
-  <section id="cover">
-    <div class="cover-copy">
-      <div class="label">macOS 文件工作流</div>
-      <h1>服务器文件，<br>就在 <em>Finder.</em></h1>
-      <p>沿用 SSH 别名连接。<br>两边都改过的文件，由 AI 起草合并。</p>
-    </div>
-    <div class="product-portrait">
-      <div class="disc"></div>
-      <img class="cover-object" src="folder.webp" alt="">
-      <img class="cover-window" src="native/main-several.png" alt="">
-    </div>
-  </section>
-
-  <section id="feature">
-    <div id="copy">
-      <div id="category" class="label"></div>
-      <h1 id="title"></h1>
-      <p id="description"></p>
-      <div id="detail"></div>
-      <div id="selection-crop" aria-label="Finder 中选中的 previews 文件夹"></div>
-    </div>
-    <div id="plate">
-      <div id="camera"><img id="native-shot" alt=""></div>
-      <div id="focus"></div>
-    </div>
-    <div id="source-label"></div>
-  </section>
-
-  <section id="outro">
-    <div class="cover-copy">
-      <div class="label">macOS 文件工作流</div><h1><em>Harborleaf.</em></h1>
-      <p>从 SSH 连接，到文件合并。<br>在 Finder 里继续工作。</p>
-      <div class="repo">github.com/Sigurd-git/Harborleaf</div>
-    </div>
-    <div class="end-art"><div class="disc"></div><div class="orbit"></div><img src="folder.webp" alt=""></div>
-  </section>
-
-  <footer><div class="running"><span id="subtitle" lang="en"></span><span id="runtime"></span></div><div id="progress"></div></footer>
-</main>
-<script src="timeline.js"></script>
+  <main id="stage">
+    <div id="coast"></div>
+    <header>
+      <div class="brand"><img src="native/app-icon.png" alt="">Harborleaf</div>
+      <span id="chapter"></span>
+    </header>
+    <section id="cover" class="scene">
+      <div class="cover-copy"><p class="medium">macOS <span> / </span> Linux</p><h1 id="cover-title"></h1><p id="cover-body"></p></div>
+    </section>
+    <section id="feature" class="scene">
+      <div class="copy"><p id="category"></p><h1 id="title"></h1><p id="description"></p><code id="detail"></code></div>
+      <div id="plate">
+        <div id="camera"><img id="shot" alt=""></div>
+        <div id="finder">
+          <div class="folder-row"></div>
+          <div class="menu-excerpt"><strong id="menu-title"></strong><div id="keep"></div><div id="release"></div><div id="sync"></div></div>
+        </div>
+      </div>
+      <p id="source"></p>
+    </section>
+    <section id="outro" class="scene">
+      <div class="cover-copy"><p class="medium">macOS <span> / </span> Linux</p><h1 id="outro-title"></h1><p id="outro-body"></p></div>
+    </section>
+    <footer><div class="footer-line"><span id="subtitle"></span><time id="runtime"></time></div><div id="progress"></div></footer>
+  </main>
+  <span id="language-button"><span class="globe" aria-hidden="true">◎</span><span id="language-label"></span></span>
+  <script src="timeline.js"></script>
 </body>
 </html>

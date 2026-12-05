@@ -1,176 +1,142 @@
-// All camera positions use points in the original macOS window, before scaling.
-const byId = (id) => document.getElementById(id);
-const clamp = (t, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, t));
-const ease = (t) => { const n = clamp(t); return n * n * (3 - 2 * n); };
-const lerp = (a, b, t) => a + (b - a) * t;
-const WINDOW_SIZE = {
-  'editor-filled-sftp': [640, 760], 'main-several': [1040, 720],
-  'main-offline': [1040, 720], 'main-uploading': [1040, 720], 'finder-selected': [916, 630], 'finder-context': [916, 630], 'finder-pin': [916, 630],
-  'recovery-merge-offered': [720, 600], 'merge-ready': [720, 600], 'confirm-system-0': [260, 276],
+// The two editions share artwork, camera positions and timing. Each has its own UI captures and text.
+const params = new URLSearchParams(location.search);
+const language = params.get('lang') === 'en' ? 'en' : 'zh';
+const $ = (id) => document.getElementById(id);
+const text = (english, chinese) => language === 'en' ? english : chinese;
+document.documentElement.lang = language === 'en' ? 'en' : 'zh-CN';
+const cover = {
+  heading: text('Remote folders,<br>at home in <em>Finder</em>', '让远端文件，<br>在 <em>Finder</em> 靠岸'),
+  body: text('Keep the files you need on your computer. Edit offline and sync when you reconnect.',
+             '把需要的文件留在本机。断网也能编辑，联网后自动上传。')
 };
-const chapters = [
-  {start: 0, page: 'cover', name: '产品演示', english: 'Your remote folders, right in Finder.'},
-  {start: 3.2, name: '连接', category: 'SFTP 连接', title: '同一个<br><em class="latin">SSH</em> 别名。',
-   body: '在「SSH 别名或主机」填入<br>终端里已经能用的别名。', detail: 'ssh lab-server',
-   source: 'Harborleaf · 新建连接', english: 'Use the same SSH alias that already works in Terminal.'},
-  {start: 11.5, name: '下载', category: 'Finder', title: '在 <em class="latin">Finder</em><br>留一份。',
-   body: '右键点 previews 文件夹。<br>选「下载到这台 Mac，<br>断网也能用」。',
-   source: 'macOS · Finder 右键菜单', english: 'Right-click previews and download the folder for offline use.'},
-  {start: 17, name: '同步', theme: 'mint', category: '离线编辑', title: '离线保存，<br><em>联网上传。</em>',
-   body: '完整下载的文件可以离线编辑。<br>联网后，修改自动上传。',
-   source: 'Harborleaf · 连接详情', english: 'Save offline. Changes upload automatically when you reconnect.'},
-  {start: 22, name: '冲突', theme: 'dark', category: '文本冲突', title: '一份文件，<br><em>两处修改。</em>',
-   body: '两份原稿都保留。开启<br>「AI 冲突建议」，让 Claude<br>起草合并。',
-   source: 'Harborleaf · 冲突处理', english: 'Both versions are kept. Ask Claude to draft a merge.'},
-  {start: 28.4, name: '核对', theme: 'dark', category: 'AI 合并预览', title: '两边的改动，<br><em>逐行核对。</em>',
-   body: '核对本机版改动的采样率，<br>以及服务器版新增的统计方法。',
-   source: 'Harborleaf · 合并预览', english: 'Check that both the sampling rate and the statistics section made it in.'},
-  {start: 34.9, name: '保存', theme: 'mint', category: '确认保存', title: '最后一步，<br><em>由你确认。</em>',
-   body: '确认后，合并稿会上传。<br>原来的本机版保留为副本。',
-   source: 'Harborleaf · 合并预览', english: 'Approve the replacement. Your original Mac copy is kept.'},
-  {start: 39.4, page: 'outro', theme: 'dark', name: '项目主页', english: 'Harborleaf for macOS and Linux'},
+const outro = {
+  heading: text('Start with<br>one <em>folder</em>', '从一个文件夹<br>开始'),
+  body: text('Get Harborleaf and follow the guide for your computer.', '下载 Harborleaf，按系统指南连接你的文件夹。')
+};
+const scenes = [
+  {start:0, page:'cover', chapter:text('Product film','产品演示'),
+   caption:text('Bring WebDAV, FTP, FTPS and SFTP folders to your computer.','把 WebDAV、FTP、FTPS 和 SFTP 文件夹接入本机。')},
+  {start:4, shot:'connection', chapter:'SFTP', theme:'paper',
+   category:text('Connection settings','连接设置'), title:text('Use your<br><em>SSH alias</em>','沿用你的<br><em>SSH</em> 别名'),
+   body:text('Enter the alias that works in Terminal. Harborleaf reuses your keys and jump hosts.',
+             '填入终端里已经能连通的别名，沿用本机的密钥和跳板机。'), detail:'ssh lab-server',
+   source:text('Linux desktop · Connection settings','Linux 桌面版 · 连接设置'),
+   caption:text('Test the connection, save it, then open the server folder.','测试成功后保存连接，再打开服务器文件夹。'),
+   focus:[.48,.28,.90]},
+  {start:10.2, shot:'finder', chapter:'Finder', theme:'paper',
+   category:text('Offline files','离线文件'),title:text('Take a folder<br><em>with you</em>','把文件夹<br>带在身边'),
+   body:text('In Finder, open the folder’s context menu and download it for offline use.',
+             '在 Finder 里右键点文件夹，选择下载到这台 Mac 供断网使用。'),
+   source:text('macOS · Finder menu excerpt','macOS · Finder 菜单节选'),
+   caption:text('Wait until every file you want to edit has finished downloading.','等需要编辑的文件全部下载完成，就可以离线使用。')},
+  {start:16.6, shot:'offline', chapter:text('Offline editing','离线编辑'),theme:'dark',
+   category:text('Local copy','本地副本'),title:text('Keep editing<br><em>offline</em>','断网以后，<br>照常保存'),
+   body:text('Open a fully downloaded file and save your changes. They stay on this computer.',
+             '打开已经完整下载的文件并保存修改。改动先留在这台电脑上。'),
+   source:text('Linux desktop · Transfer queue','Linux 桌面版 · 传输队列'),
+   caption:text('The change to methods.md is waiting to upload.','对 methods.md 的修改正在本机等待上传。'),focus:[.61,.255,.76]},
+  {start:22.4, shot:'uploading', chapter:text('Reconnecting','恢复连接'),theme:'paper',
+   category:text('Server copy','服务器副本'),title:text('Reconnect<br>to <em>sync</em>','重新联网，<br>自动上传'),
+   body:text('When the server is reachable again, Harborleaf sends the changes from the queue.',
+             '再次连上服务器时，Harborleaf 会自动上传队列里的修改。'),
+   source:text('Linux desktop · Transfer queue','Linux 桌面版 · 传输队列'),
+   caption:text('Watch the file move from pending to uploading.','文件从等待上传变为正在上传。'),focus:[.61,.255,.76]},
+  {start:27.3, shot:'conflict', chapter:text('File conflicts','文件冲突'),theme:'dark',
+   category:text('Two versions','两个版本'),title:text('Keep <em>both</em><br>versions','两边改过，<br>两份都留'),
+   body:text('The server keeps the original path. Your local edits are saved as a separate copy.',
+             '服务器版留在原路径，本机的修改另存为同目录下的副本。'),
+   source:text('Linux desktop · File conflicts','Linux 桌面版 · 文件冲突'),
+   caption:text('With AI suggestions enabled, you can ask Claude or ChatGPT to draft a text merge.','开启 AI 冲突建议后，可以请 Claude 或 ChatGPT 起草文本合并稿。'),focus:[.61,.45,.76]},
+  {start:32.7, shot:'merge', chapter:text('Merge review','核对合并稿'),theme:'dark',
+   category:text('Your approval','由你确认'),title:text('Review before<br>you <em>save</em>','核对合并稿，<br>再决定保存'),
+   body:text('Check the recording rate from the local file and the statistics from the server before accepting the draft.',
+             '核对本机版的采样率，以及服务器版新增的统计方法，确认后再保存。'),
+   source:text('Linux desktop · Merge preview','Linux 桌面版 · 合并预览'),
+   caption:text('The original local version remains available as a separate file.','保存合并结果后，原来的本机版仍会保留为副本。'),focus:[.40,.28,.84]},
+  {start:38.9, page:'outro', chapter:text('Get Harborleaf','获取 Harborleaf'),
+   caption:text('Downloads, guides and source code are available on GitHub.','在 GitHub 仓库中获取下载、使用指南和源码。')}
 ];
 window.DURATION = 42;
-window.GIF_RANGES = [[4.1, 9.8], [23, 27.7], [29.5, 33.75], [35.9, 38.85]];
-const stills = {hero: 2.1, finder: 15.4, offline: 19.4, conflict: 33.4};
-const stillCaptions = {hero: 'OpenSSH   /   Finder   /   AI-assisted merge', finder: 'Finder   /   Offline availability',
-  offline: 'Harborleaf   /   Offline status', conflict: 'Harborleaf   /   Merge preview'};
-
-const plate = byId('plate'), camera = byId('camera'), image = byId('native-shot');
-const progress = byId('progress');
-for (const [i, chapter] of chapters.entries()) {
+window.GIF_RANGES = [[.7,2.1],[5.5,7.2],[10.8,13.5],[17.1,19.4],[23.1,24.6],[28.2,29.8],[33.5,36.0]];
+window.SUBTITLES = scenes.map((s,i) => [s.start, scenes[i+1]?.start ?? window.DURATION, s.caption]);
+const stills = {hero:1.8,connection:7.3,finder:14,offline:20.4,conflict:35.9};
+const period = '<span class="period">' + text('.','。') + '</span>';
+$('cover-title').innerHTML = cover.heading + period;
+$('cover-body').textContent = cover.body;
+$('outro-title').innerHTML = outro.heading + period;
+$('outro-body').textContent = outro.body;
+$('menu-title').textContent = text('Harborleaf · Finder actions','Harborleaf · Finder 操作');
+$('keep').textContent = text('Download to This Mac for Offline Use','下载到这台 Mac，断网也能用');
+$('release').textContent = text('Stop Keeping on This Mac','不再保留在这台 Mac');
+$('sync').textContent = text('Sync Now','立即同步');
+$('language-label').textContent = text('简体中文','English');
+for (const [index, scene] of scenes.entries()) {
   const segment = document.createElement('i');
-  segment.style.flex = (chapters[i + 1]?.start ?? window.DURATION) - chapter.start;
-  progress.appendChild(segment);
+  segment.style.flexGrow = (scenes[index+1]?.start ?? window.DURATION) - scene.start;
+  $('progress').append(segment);
 }
+const sources = new Map();
+const clamp = (n,low,high) => Math.max(low,Math.min(n,high));
+function ease(n) { const t=clamp(n,0,1); return t*t*(3-2*t); }
 
-// A key is [time, centerX, centerY, visibleWidth]. "Full" leaves a little mat around the window.
-function keyFull(time, name) {
-  const [w, h] = WINDOW_SIZE[name];
-  const scale = Math.min((plate.clientWidth - 36) / w, (plate.clientHeight - 22) / h);
-  return [time, w / 2, h / 2, plate.clientWidth / scale];
-}
-function shot(name, t, keys) {
-  const [w, h] = WINDOW_SIZE[name], W = plate.clientWidth, H = plate.clientHeight;
-  const path = 'native/' + name + '.png';
-  if (image.getAttribute('src') !== path) image.src = path;
-  plate.dataset.shot = name;
-  let current = keys[0].slice(1);
-  for (let i = 1; i < keys.length; i++) {
-    const previous = keys[i - 1], next = keys[i];
-    const p = ease((t - previous[0]) / (next[0] - previous[0]));
-    current = previous.slice(1).map((v, j) => lerp(v, next[j + 1], p));
-    if (t < next[0]) break;
-  }
-  const [cx, cy, viewW] = current, scale = W / viewW;
-  const width = w * scale, height = h * scale;
-  const x = width <= W ? (W - width) / 2 : clamp(W / 2 - cx * scale, W - width, 0);
-  const y = height <= H ? (H - height) / 2 : clamp(H / 2 - cy * scale, H - height, 0);
-  camera.style.width = width.toFixed(2) + 'px';
-  camera.style.transform = 'translate(' + x.toFixed(2) + 'px,' + y.toFixed(2) + 'px)';
-  return {x, y, scale};
-}
-
-// The outlined rectangle is an editorial focus guide in the camera layer.
-function focus(view, bounds, strength) {
-  const indicator = byId('focus');
-  indicator.style.display = 'block';
-  indicator.style.left = (view.x + bounds[0] * view.scale).toFixed(2) + 'px';
-  indicator.style.top = (view.y + bounds[1] * view.scale).toFixed(2) + 'px';
-  indicator.style.width = (bounds[2] * view.scale).toFixed(2) + 'px';
-  indicator.style.height = (bounds[3] * view.scale).toFixed(2) + 'px';
-  indicator.style.opacity = strength.toFixed(2);
-}
-function filmCamera(index, t) {
-  byId('focus').style.display = 'none';
-  if (index === 1) {
-    const name = 'editor-filled-sftp';
-    const view = shot(name, t, [keyFull(0, name), keyFull(.8, name), [2.0, 459, 235, 361],
-      [5.7, 459, 235, 361], keyFull(6.9, name), keyFull(8.3, name)]);
-    if (t >= 3.6) byId('description').innerHTML = '账号、密钥和跳板机，<br>都沿用这台 Mac 的 SSH 配置。';
-    if (t >= 2 && t < 5.7) focus(view, [538, 242, 81, 27], ease((t - 2) / .28));
-    if (t >= 7) focus(view, [551, 713, 69, 32], ease((t - 7) / .25));
+function positionCamera(scene, local, still) {
+  const finder = scene.shot === 'finder';
+  $('finder').hidden = !finder;
+  $('camera').hidden = finder;
+  if (finder) {
+    document.querySelector('.menu-excerpt').classList.toggle('selected',still || local > 1.15);
     return;
   }
-  if (index === 2) {
-    const name = t < 1.6 ? 'finder-selected' : t < 3.1 ? 'finder-context' : 'finder-pin';
-    return shot(name, t, [keyFull(0, name), [.75, 548, 122, 520], [1.7, 548, 126, 520],
-      [3.35, 676, 449, 412], [5.5, 676, 449, 412]]);
-  }
-  if (index === 3) {
-    const online = t >= 3.3, name = online ? 'main-uploading' : 'main-offline';
-    return online ? shot(name, t, [[3.3, 490, 146, 426], [3.9, 490, 146, 426]])
-      : shot(name, t, [keyFull(0, name), [.9, 496, 146, 443]]);
-  }
-  if (index === 4) {
-    const name = 'recovery-merge-offered';
-    const view = shot(name, t, [keyFull(0, name), keyFull(.5, name), [1.5, 351, 198, 690],
-      [3.4, 351, 198, 690], [4.6, 170, 411, 325]]);
-    if (t >= 4.8) focus(view, [36, 451, 202, 28], ease((t - 4.8) / .28));
-    return;
-  }
-  if (index === 5) {
-    const name = 'merge-ready';
-    const view = shot(name, t, [keyFull(0, name), keyFull(.65, name), [1.9, 220, 290, 425],
-      [3.7, 220, 290, 425], [4.4, 222, 328, 430]]);
-    if (t >= 2 && t < 3.6) focus(view, [32, 282, 258, 20], ease((t - 2) / .24));
-    if (t >= 4.5) focus(view, [32, 312, 112, 20], ease((t - 4.5) / .25));
-    return;
-  }
-  if (index === 6) {
-    if (t < 1.5) {
-      const view = shot('merge-ready', t, [[0, 545, 493, 405], [.6, 548, 525, 356]]);
-      if (t >= .55) focus(view, [572, 549, 128, 35], ease((t - .55) / .22));
-    } else {
-      const name = 'confirm-system-0';
-      const view = shot(name, t, [keyFull(1.5, name), keyFull(1.85, name), [2.6, 130, 171, 430]]);
-      if (t >= 3.15) focus(view, [132, 231, 113, 32], ease((t - 3.15) / .28));
-      byId('source-label').textContent = 'macOS · 原生替换确认框';
-    }
-  }
+  const asset=sources.get(scene.shot);
+  if ($('shot').getAttribute('src') !== asset.getAttribute('src')) $('shot').src=asset.getAttribute('src');
+  const W=$('plate').clientWidth,H=$('plate').clientHeight,w=asset.naturalWidth,h=asset.naturalHeight;
+  const fit=Math.min((W-46)/w,(H-38)/h);
+  const [cx,cy,part]=scene.focus;
+  const zoom=W/(part*w);
+  const p=still ? 1 : ease((local-.45)/1.25);
+  const scale=fit+(zoom-fit)*p;
+  const x0=(W-w*fit)/2, y0=(H-h*fit)/2;
+  const x1=clamp(W/2-cx*w*zoom,W-w*zoom,0), y1=clamp(H/2-cy*h*zoom,H-h*zoom,0);
+  $('camera').style.width=(w*scale).toFixed(2)+'px';
+  $('camera').style.height=(h*scale).toFixed(2)+'px';
+  $('camera').style.transform='translate('+(x0+(x1-x0)*p).toFixed(2)+'px,'+(y0+(y1-y0)*p).toFixed(2)+'px)';
 }
 
-function render(time, still = '') {
-  const index = Math.max(0, chapters.findLastIndex((scene) => time >= scene.start));
-  const scene = chapters[index], local = time - scene.start;
-  const page = scene.page || 'feature';
-  for (const name of ['cover','feature','outro']) byId(name).classList.toggle('active', name === page);
-  byId('stage').className = scene.theme || '';
-  byId('chapter').innerHTML = still ? 'macOS 文件工作流' : '<b>' + String(index + 1).padStart(2, '0') + ' / 08</b>' + scene.name;
-  byId('subtitle').textContent = still ? stillCaptions[still] : scene.english;
-  byId('runtime').textContent = still ? '' : '0:' + String(Math.floor(time)).padStart(2,'0') + ' / 0:42';
-  progress.style.display = still ? 'none' : 'flex';
-  [...progress.children].forEach((s, i) => s.classList.toggle('played', i <= index));
-  const enter = still ? 1 : ease(local / .48);
-  if (page === 'feature') {
-    byId('category').textContent = scene.category;
-    byId('selection-crop').style.display = still === 'finder' ? 'block' : 'none';
-    byId('title').innerHTML = scene.title;
-    byId('description').innerHTML = scene.body;
-    byId('detail').textContent = scene.detail || '';
-    byId('detail').className = index === 1 ? 'command' : '';
-    byId('source-label').textContent = scene.source;
-    byId('copy').style.translate = '0 ' + ((1 - enter) * 12).toFixed(1) + 'px';
-    filmCamera(index, local);
+function render(time, still='') {
+  const index=Math.max(0,scenes.findLastIndex(s=>s.start<=time));
+  const scene=scenes[index], local=time-scene.start, page=scene.page||'feature';
+  $('stage').className=scene.page ? 'coastal' : scene.theme;
+  for (const name of ['cover','feature','outro']) $(name).classList.toggle('active',name===page);
+  $('chapter').textContent=scene.chapter;
+  $('runtime').textContent=still ? '' : '0:'+String(Math.floor(time)).padStart(2,'0')+' / 0:42';
+  $('progress').style.display=still ? 'none' : 'flex';
+  [...$('progress').children].forEach((s,i)=>s.classList.toggle('played',i<=index));
+  $('subtitle').textContent=page==='outro' ? 'github.com/Sigurd-git/Harborleaf' :
+    page==='cover' ? 'WebDAV  /  FTP(S)  /  SFTP' : scene.caption;
+  if (scene.page) {
+    const p=still ? 1 : ease(local/1.8);
+    $('coast').style.transform='scale('+(1.045-.045*p).toFixed(4)+')';
   } else {
-    const item = document.querySelector(page === 'cover' ? '.cover-window' : '.end-art img');
-    item.style.translate = '0 ' + ((1 - (still ? 1 : ease(local / 1.1))) * 19).toFixed(1) + 'px';
+    $('category').textContent=scene.category;
+    $('title').innerHTML=scene.title+period;
+    $('description').textContent=scene.body;
+    $('detail').textContent=scene.detail||'';
+    $('source').textContent=scene.source;
+    positionCamera(scene,local,Boolean(still));
   }
 }
-window.render = render;
-const params = new URLSearchParams(location.search);
+window.render=render;
 async function loadStage() {
-  // Decode the next window before the first timeline frame, even when a seek jumps directly to it.
-  const assets = [...new Set([...Object.keys(WINDOW_SIZE).map(n => 'native/' + n + '.png'), 'native/app-icon.png', 'folder.webp'])];
-  window.sourceImages = await Promise.all(assets.map(async (path) => {
-    const asset = new Image();
-    asset.src = path;
-    try { await asset.decode(); } catch { throw Error('Missing or invalid asset: ' + path); }
-    return asset;
+  const images=[...new Set(scenes.filter(s=>s.shot&&s.shot!=='finder').map(s=>s.shot))];
+  await Promise.all(images.map(async name=>{
+    const asset=new Image(); asset.src='gtk/'+language+'/'+name+'.png'; await asset.decode(); sources.set(name,asset);
   }));
-  const still = params.get('still');
-  render(still ? stills[still] : Number(params.get('t') || 0), still || '');
+  await Promise.all(['print/harbor-night.webp','native/finder-selected.png','native/app-icon.png'].map(async path=>{
+    const art=new Image();art.src=path;await art.decode();
+  }));
+  const still=params.get('still');
+  render(still ? stills[still] : Number(params.get('t')||0),still||'');
   await document.fonts.ready;
-  window.ready = true;
+  window.ready=true;
 }
-loadStage().catch((error) => { window.failed = String(error); });
+loadStage().catch(error=>{window.failed=String(error);});
