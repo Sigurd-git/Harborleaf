@@ -10,7 +10,7 @@ cd Engine
 toolchain=$(awk '$1 == "go" {print "go" $2; exit}' go.mod)
 CGO_ENABLED=1 GOTOOLCHAIN="$toolchain" "${HARBORLEAF_GO:-go}" build -mod=readonly -trimpath -buildvcs=false -o "$out/harborleaf" ./cmd/harborleaf-service
 cd "$repo"
-cp LICENSE docs/linux.md "$out/"
+cp LICENSE docs/linux.md docs/linux.en.md "$out/"
 mkdir -p "$out/ThirdPartyLicenses"
 cp -R Vendor/licenses/. "$out/ThirdPartyLicenses/"
 cp Vendor/rclone/LICENSE "$out/ThirdPartyLicenses/rclone-LICENSE"

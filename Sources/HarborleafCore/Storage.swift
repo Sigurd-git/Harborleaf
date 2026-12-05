@@ -23,7 +23,7 @@ public struct AppPaths: Sendable {
         try MountPathSafety.checkAncestors(journal, includeLeaf: false)
         guard lstat(journal.path, &info) != 0, errno == ENOENT,
               !LegacyMountEngine.hasMountConflict(mount(profile).path) else {
-            throw HarborleafError.pending("这个连接还连着，或者还没有完全断开。请先点“断开连接”再删除。")
+            throw HarborleafError.pending(L("这个连接还连着，或者还没有完全断开。请先点“断开连接”再删除。"))
         }
     }
 
@@ -37,20 +37,20 @@ public struct AppPaths: Sendable {
         do {
             try requireDetached(profile)
             guard try !ProfileStore(paths: self).load().contains(where: { $0.id == profile.id }) else {
-                throw HarborleafError.pending("这个连接还在列表里，所以没有移走它已下载的文件。")
+                throw HarborleafError.pending(L("这个连接还在列表里，所以没有移走它已下载的文件。"))
             }
         } catch { return [error.localizedDescription] }
         return connectionCacheLocations(profile.id).compactMap { url in
             do {
                 guard !LegacyMountEngine.hasMountConflict(url.path) else {
-                    throw HarborleafError.pending("这个文件夹里还有连着的连接。")
+                    throw HarborleafError.pending(L("这个文件夹里还有连着的连接。"))
                 }
                 try MountPathSafety.checkAncestors(url, includeLeaf: true)
                 var info = stat()
                 if lstat(url.path, &info) == 0 {
                     try moveToTrash(url)
                 } else if errno != ENOENT {
-                    throw HarborleafError.unavailable("没能检查已下载文件所在的文件夹。")
+                    throw HarborleafError.unavailable(L("没能检查已下载文件所在的文件夹。"))
                 }
                 return nil
             } catch { return "\(url.path)\n\(error.localizedDescription)" }
@@ -84,20 +84,20 @@ public struct AppPaths: Sendable {
         let url = URL(fileURLWithPath: path, isDirectory: true)
         try MountPathSafety.validateLocation(url, paths: self)
         try checkMountReservations(path, excluding: id)
-        guard !LegacyMountEngine.hasMountConflict(path) else { throw HarborleafError.pending("Finder 里的这个位置已经被别的磁盘占用了，请在高级选项里换一个位置。") }
+        guard !LegacyMountEngine.hasMountConflict(path) else { throw HarborleafError.pending(L("Finder 里的这个位置已经被别的磁盘占用了，请在高级选项里换一个位置。")) }
         try MountPathSafety.checkAncestors(url, includeLeaf: true)
         let parent = url.deletingLastPathComponent()
         var metadata = stat()
         guard lstat(parent.path, &metadata) == 0, metadata.st_mode & S_IFMT == S_IFDIR else {
-            throw HarborleafError.invalid("你选的位置的上一级文件夹不存在，请先把它建好。")
+            throw HarborleafError.invalid(L("你选的位置的上一级文件夹不存在，请先把它建好。"))
         }
         if lstat(path, &metadata) == 0 {
             guard metadata.st_mode & S_IFMT == S_IFDIR,
                   try FileManager.default.contentsOfDirectory(atPath: path).isEmpty else {
-                throw HarborleafError.invalid("Finder 中的位置必须是一个空文件夹，不能是文件，也不能是里面已经有东西的文件夹。")
+                throw HarborleafError.invalid(L("Finder 中的位置必须是一个空文件夹，不能是文件，也不能是里面已经有东西的文件夹。"))
             }
         } else {
-            guard errno == ENOENT else { throw HarborleafError.invalid("没能检查你选的 Finder 中的位置。") }
+            guard errno == ENOENT else { throw HarborleafError.invalid(L("没能检查你选的 Finder 中的位置。")) }
             try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         }
     }
@@ -109,11 +109,11 @@ public struct AppPaths: Sendable {
         for file in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil).sorted(by: { $0.path < $1.path }) {
             guard file.pathExtension == "json", let otherID = UUID(uuidString: file.deletingPathExtension().lastPathComponent), otherID != id else { continue }
             let record = try JSONDecoder().decode(Reservation.self, from: Data(contentsOf: file))
-            guard record.id == otherID else { throw HarborleafError.pending("其他连接的会话 ID 无法校验，请先处理原记录。") }
+            guard record.id == otherID else { throw HarborleafError.pending(L("其他连接的会话 ID 无法校验，请先处理原记录。")) }
             try MountPathSafety.validateSyntax(record.mountPath)
             guard !MountPathSafety.isSameOrDescendant(path, of: record.mountPath),
                   !MountPathSafety.isSameOrDescendant(record.mountPath, of: path) else {
-                throw HarborleafError.pending("另一个连接还在用这个位置。请先断开那个连接，或者换一个位置。")
+                throw HarborleafError.pending(L("另一个连接还在用这个位置。请先断开那个连接，或者换一个位置。"))
             }
         }
     }
@@ -123,7 +123,7 @@ public struct AppPaths: Sendable {
         struct Location: Decodable { let id: UUID; let mountPath: String }
         let record = try JSONDecoder().decode(Location.self, from: Data(contentsOf: session(id)))
         guard record.id == id, validSessionMountPath(record.mountPath, id: id) else {
-            throw HarborleafError.pending("连接会话的挂载位置无法校验，请先处理原记录。")
+            throw HarborleafError.pending(L("连接会话的挂载位置无法校验，请先处理原记录。"))
         }
         return record.mountPath
     }
@@ -141,7 +141,7 @@ public struct ProfileStore {
     public func load() throws -> [ConnectionProfile] {
         guard FileManager.default.fileExists(atPath: paths.profiles.path) else { return [] }
         var profiles = try JSONDecoder().decode([ConnectionProfile].self, from: Data(contentsOf: paths.profiles))
-        guard Set(profiles.map(\.id)).count == profiles.count else { throw HarborleafError.invalid("连接文件包含重复 ID，已停止载入。") }
+        guard Set(profiles.map(\.id)).count == profiles.count else { throw HarborleafError.invalid(L("连接文件包含重复 ID，已停止载入。")) }
         // Both keys absent identifies the old schema. Freeze its former path
         // in memory; no disk write or mount movement occurs during load.
         struct LegacyLocation: Decodable { let id: UUID; let mountPath: String }
@@ -163,7 +163,7 @@ public struct ProfileStore {
             if let old = previous.first(where: { $0.id == profile.id }),
                old.mountFolderName != profile.mountFolderName || old.localMountPath != profile.localMountPath,
                FileManager.default.fileExists(atPath: paths.session(profile.id).path) {
-                throw HarborleafError.pending("请先点“断开连接”，再修改 Finder 中的名称或位置。")
+                throw HarborleafError.pending(L("请先点“断开连接”，再修改 Finder 中的名称或位置。"))
             }
         }
         try validateMounts(profiles)
@@ -178,7 +178,7 @@ public struct ProfileStore {
         try paths.requireDetached(profile)
         let previous = try load()
         guard previous.first(where: { $0.id == profile.id }) == profile else {
-            throw HarborleafError.invalid("连接已变化，请重新执行删除。")
+            throw HarborleafError.invalid(L("连接已变化，请重新执行删除。"))
         }
         let updated = previous.filter { $0.id != profile.id }
         try validateMounts(updated)
@@ -187,19 +187,19 @@ public struct ProfileStore {
         catch {
             var messages = [error.localizedDescription]
             do { try save(previous) }
-            catch { messages.append("连接文件回滚失败：\(error.localizedDescription)") }
+            catch { messages.append(L("连接文件回滚失败：\(error.localizedDescription)")) }
             do { try restoreCredentials() }
-            catch { messages.append("凭据回滚失败：\(error.localizedDescription)") }
+            catch { messages.append(L("凭据回滚失败：\(error.localizedDescription)")) }
             throw HarborleafError.unavailable(messages.joined(separator: "\n"))
         }
         return updated
     }
 
     public func validateMounts(_ profiles: [ConnectionProfile]) throws {
-        guard Set(profiles.map(\.id)).count == profiles.count else { throw HarborleafError.invalid("连接文件包含重复 ID。") }
+        guard Set(profiles.map(\.id)).count == profiles.count else { throw HarborleafError.invalid(L("连接文件包含重复 ID。")) }
         var destinations: [(ConnectionProfile, String)] = []
         for profile in profiles {
-            if let name = profile.mountName, !name.isEmpty, !NFSExportName.isValid(name) { throw HarborleafError.invalid("Finder 中的名称不能用。请只用文字、数字、空格、下划线和短横线。") }
+            if let name = profile.mountName, !name.isEmpty, !NFSExportName.isValid(name) { throw HarborleafError.invalid(L("Finder 中的名称不能用。请只用文字、数字、空格、下划线和短横线。")) }
             if let custom = profile.localMountPath, !custom.isEmpty { try MountPathSafety.validateSyntax(expandedPath(custom)) }
             let url = try paths.sessionMountPath(profile.id).map { URL(fileURLWithPath: $0, isDirectory: true) } ?? paths.mount(profile)
             try MountPathSafety.validateLocation(url, paths: paths)
@@ -207,7 +207,7 @@ public struct ProfileStore {
             let path = MountPathSafety.comparisonKey(url.path)
             for (other, otherPath) in destinations {
                 guard path != otherPath, !path.hasPrefix(otherPath + "/"), !otherPath.hasPrefix(path + "/") else {
-                    throw HarborleafError.invalid("“\(profile.name)”与“\(other.name)”在 Finder 中的位置相同。请在高级选项里给其中一个换个名称或位置。")
+                    throw HarborleafError.invalid(L("“\(profile.name)”与“\(other.name)”在 Finder 中的位置相同。请在高级选项里给其中一个换个名称或位置。"))
                 }
             }
             destinations.append((profile, path))
@@ -251,7 +251,7 @@ enum MountPathSafety {
                                         mounts: [(path: String, filesystem: String)]) throws -> [String] {
         try validateSyntax(path)
         guard !mounts.contains(where: { $0.filesystem == "nfs" && !samePath(path, $0.path) && isSameOrDescendant(path, of: $0.path) }) else {
-            throw HarborleafError.invalid("Finder 中的位置不能选在另一个连接的文件夹里面。")
+            throw HarborleafError.invalid(L("Finder 中的位置不能选在另一个连接的文件夹里面。"))
         }
         let canonical = localURL(path).path
         var components = canonical.split(separator: "/")
@@ -279,7 +279,7 @@ enum MountPathSafety {
         guard path.hasPrefix("/"), path.split(separator: "/").count >= 2, path.utf8.count < Int(MAXPATHLEN),
               !path.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
               !path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }) else {
-            throw HarborleafError.invalid("Finder 中的位置要写完整路径（以 / 或 ~/ 开头），不能包含 . 或 .. 这样的片段。")
+            throw HarborleafError.invalid(L("Finder 中的位置要写完整路径（以 / 或 ~/ 开头），不能包含 . 或 .. 这样的片段。"))
         }
     }
 
@@ -291,7 +291,7 @@ enum MountPathSafety {
         let defaultChild = canonical.deletingLastPathComponent().path == mountRoot
         guard target != mountRoot, target != home, !home.hasPrefix(target + "/"),
               target != dataRoot, (defaultChild || !target.hasPrefix(dataRoot + "/")), !dataRoot.hasPrefix(target + "/") else {
-            throw HarborleafError.invalid("请选一个专门给它用的文件夹。不能直接用你的个人文件夹、~/Harborleaf 本身，或 Harborleaf 存放数据的文件夹。")
+            throw HarborleafError.invalid(L("请选一个专门给它用的文件夹。不能直接用你的个人文件夹、~/Harborleaf 本身，或 Harborleaf 存放数据的文件夹。"))
         }
     }
 
@@ -300,9 +300,9 @@ enum MountPathSafety {
         for path in paths {
             var metadata = stat()
             if lstat(path, &metadata) == 0 {
-                guard metadata.st_mode & S_IFMT == S_IFDIR else { throw HarborleafError.invalid("Finder 中的位置和它的上级文件夹都必须是真正的文件夹，不能是替身（符号链接）或文件。") }
+                guard metadata.st_mode & S_IFMT == S_IFDIR else { throw HarborleafError.invalid(L("Finder 中的位置和它的上级文件夹都必须是真正的文件夹，不能是替身（符号链接）或文件。")) }
             } else {
-                guard errno == ENOENT else { throw HarborleafError.invalid("没能检查你选的位置的上一级文件夹。") }
+                guard errno == ENOENT else { throw HarborleafError.invalid(L("没能检查你选的位置的上一级文件夹。")) }
                 break
             }
         }
@@ -348,6 +348,6 @@ public struct SecretStore {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: id.uuidString]
     }
     private func keychainError(_ status: OSStatus) -> Error {
-        HarborleafError.unavailable("钥匙串操作失败：" + ((SecCopyErrorMessageString(status, nil) as String?) ?? String(status)))
+        HarborleafError.unavailable(L("钥匙串操作失败：") + ((SecCopyErrorMessageString(status, nil) as String?) ?? String(status)))
     }
 }

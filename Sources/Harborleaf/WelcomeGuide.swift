@@ -1,7 +1,9 @@
+import HarborleafCore
 import SwiftUI
 
 /// The whole product in three steps, for someone opening it for the first time.
 struct WelcomeGuide: View {
+    @Environment(\.harborleafLocalizer) private var L
     /// Closes the guide and opens the form for the first connection.
     let start: () -> Void
     let close: () -> Void
@@ -12,7 +14,7 @@ struct WelcomeGuide: View {
         _page = State(initialValue: page)
     }
 
-    static let pages: [(symbol: String, title: String, text: String, hint: String)] = [
+    static let pages: [(symbol: String, title: HarborleafText, text: HarborleafText, hint: HarborleafText)] = [
         ("plus", "添加一个连接",
          "告诉 Harborleaf 你的服务器在哪里、用哪个账号登录。只需要填一次。",
          "不知道该填什么？把这个窗口给发你账号的人看，请对方帮你填。"),
@@ -31,10 +33,10 @@ struct WelcomeGuide: View {
                 IconTile(symbol: current.symbol, size: 84)
                     .shadow(color: Theme.accent.opacity(0.35), radius: 14, y: 6)
                     .padding(.bottom, 8)
-                Text("第 \(page + 1) 步，共 \(Self.pages.count) 步").font(.caption.weight(.medium)).foregroundStyle(Theme.accent)
-                Text(current.title).font(.system(size: 26, weight: .bold))
-                Text(current.text).font(.title3).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                Text(current.hint).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Text(L("第 \(page + 1) 步，共 \(Self.pages.count) 步")).font(.caption.weight(.medium)).foregroundStyle(Theme.accent)
+                Text(L(current.title)).font(.system(size: 26, weight: .bold))
+                Text(L(current.text)).font(.title3).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                Text(L(current.hint)).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 40).padding(.top, 40)
@@ -48,13 +50,13 @@ struct WelcomeGuide: View {
                     }
                 }
                 HStack {
-                    Button("以后再看", action: close).keyboardShortcut(.cancelAction)
+                    Button(L("以后再看"), action: close).keyboardShortcut(.cancelAction)
                     Spacer()
-                    if page > 0 { Button("上一步") { withAnimation(.easeInOut(duration: 0.2)) { page -= 1 } } }
+                    if page > 0 { Button(L("上一步")) { withAnimation(.easeInOut(duration: 0.2)) { page -= 1 } } }
                     if last {
-                        Button("添加第一个连接", action: start).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                        Button(L("添加第一个连接"), action: start).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                     } else {
-                        Button("下一步") { withAnimation(.easeInOut(duration: 0.2)) { page += 1 } }
+                        Button(L("下一步")) { withAnimation(.easeInOut(duration: 0.2)) { page += 1 } }
                             .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                     }
                 }

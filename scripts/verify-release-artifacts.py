@@ -9,12 +9,13 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
-DOCUMENTS = ("README.md", "CHANGELOG.md", "docs/guide.md", "docs/troubleshooting.md", "docs/linux.md", "LICENSE")
-ENTRY = "安装与迁移.md"
+DOCUMENTS = ("README.md", "README.en.md", "CHANGELOG.md", "LICENSE", "docs/guide.md", "docs/guide.en.md",
+             "docs/troubleshooting.md", "docs/troubleshooting.en.md", "docs/linux.md", "docs/linux.en.md")
+ENTRIES = ("安装与迁移.md", "Install and Upgrade.md")
 
 
 def verify_docs(root: Path) -> None:
-    allowed = (root / ENTRY, *(root / "Documentation" / item for item in DOCUMENTS))
+    allowed = (*(root / entry for entry in ENTRIES), *(root / "Documentation" / item for item in DOCUMENTS))
     for source in allowed:
         body = source.read_text(encoding="utf-8")
         if re.search(r"(?:/Users/|/Volumes/)[^\s/`]+/", body):
@@ -35,9 +36,9 @@ def verify(root: Path, expected_manifest: Path) -> None:
         raise ValueError("Packaged build manifest differs from generated manifest")
     manifest = json.loads(actual_manifest.read_text())
     resources = root / "Harborleaf.app/Contents/Resources"
-    entry = (root / ENTRY).read_text()
-    if f"Harborleaf {manifest['version']}" not in entry:
-        raise ValueError("Installation guide version differs from the app")
+    for entry in ENTRIES:
+        if f"Harborleaf {manifest['version']}" not in (root / entry).read_text():
+            raise ValueError(f"Installation guide version differs from the app: {entry}")
     shortcut = root / "Applications"
     if not shortcut.is_symlink() or shortcut.readlink() != Path("/Applications"):
         raise ValueError("Expected Applications symlink")
@@ -46,9 +47,9 @@ def verify(root: Path, expected_manifest: Path) -> None:
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         if digest != manifest["source_files"][name]:
             raise ValueError(f"Packaged documentation differs from build sources: {name}")
-    if (resources / "troubleshooting.md").read_bytes() != (
-            root / "Documentation/docs/troubleshooting.md").read_bytes():
-        raise ValueError("In-app troubleshooting differs from packaged guide")
+    for name in ("troubleshooting.md", "troubleshooting.en.md"):
+        if (resources / name).read_bytes() != (root / "Documentation/docs" / name).read_bytes():
+            raise ValueError(f"In-app troubleshooting differs from packaged guide: {name}")
     if (resources / "LICENSE").read_bytes() != (root / "Documentation/LICENSE").read_bytes():
         raise ValueError("In-app license differs from packaged license")
     verify_docs(root)

@@ -3,6 +3,7 @@ import HarborleafCore
 import SwiftUI
 
 struct MainView: View {
+    @Environment(\.harborleafLocalizer) private var L
     @ObservedObject var model: AppModel
 
     private var rootNotice: Binding<AppNotice?> {
@@ -26,27 +27,27 @@ struct MainView: View {
             ToolbarItemGroup(placement: .primaryAction) {
                 if let profile = model.selectedProfile {
                     if model.snapshots[profile.id]?.phase == .mounted {
-                        Button { model.openFinder(profile.id) } label: { Label("在 Finder 中打开", systemImage: "folder") }
-                            .help("在 Finder 里查看这个连接的文件").disabled(model.isBusy(profile.id))
+                        Button { model.openFinder(profile.id) } label: { Label(L("在 Finder 中打开"), systemImage: "folder") }
+                            .help(L("在 Finder 里查看这个连接的文件")).disabled(model.isBusy(profile.id))
                     } else {
                         Button { Task { await model.perform(.connect, id: profile.id) } } label: {
-                            Label(model.isReconnection(profile.id) ? "重新连接" : "连接", systemImage: "link.circle")
-                        }.help("连上服务器，让文件出现在 Finder 里").disabled(!model.canConnect(profile.id))
+                            Label(model.isReconnection(profile.id) ? L("重新连接") : L("连接"), systemImage: "link.circle")
+                        }.help(L("连上服务器，让文件出现在 Finder 里")).disabled(!model.canConnect(profile.id))
                     }
                     if model.hasConnection(profile.id) {
                         Button { Task { await model.perform(.disconnect, id: profile.id) } } label: {
-                            Label("一键断开", systemImage: "eject")
+                            Label(L("一键断开"), systemImage: "eject")
                         }
-                        .help("断开“\(profile.name)”并保留本地文件")
+                        .help(L("断开“\(profile.name)”并保留本地文件"))
                         .disabled(model.isBusy(profile.id))
                     }
                     Menu {
                         ConnectionActions(model: model, profile: profile, logs: { model.logID = profile.id })
-                    } label: { Label("更多", systemImage: "ellipsis.circle") }
-                        .help("编辑、上传、断开连接等")
+                    } label: { Label(L("更多"), systemImage: "ellipsis.circle") }
+                        .help(L("编辑、上传、断开连接等"))
                 }
-                Button { model.newProfile() } label: { Label("新建连接", systemImage: "plus") }
-                    .help("新建连接（⌘N）").disabled(!model.storageReady || model.blocked)
+                Button { model.newProfile() } label: { Label(L("新建连接"), systemImage: "plus") }
+                    .help(L("新建连接（⌘N）")).disabled(!model.storageReady || model.blocked)
             }
         }
         .labelStyle(.titleAndIcon)
@@ -66,24 +67,24 @@ struct MainView: View {
             WelcomeGuide(start: { model.finishGuide(); model.newProfile() }, close: { model.finishGuide() })
         }
         .alert(item: rootNotice) { notice in
-            Alert(title: Text(notice.title), message: Text(notice.message), dismissButton: .default(Text("知道了")))
+            Alert(title: Text(notice.title), message: Text(notice.message), dismissButton: .default(Text(L("知道了"))))
         }
-        .confirmationDialog(model.deletion.map { "删除“\($0.name)”？" } ?? "删除连接？",
+        .confirmationDialog(model.deletion.map { L("删除“\($0.name)”？") } ?? L("删除连接？"),
                             isPresented: Binding(get: { model.deletion != nil }, set: { if !$0 { model.deletion = nil } }),
                             titleVisibility: .visible) {
             if let profile = model.deletion {
-                Button("删除连接，保留已下载的文件") {
+                Button(L("删除连接，保留已下载的文件")) {
                     model.deletion = nil
                     Task { await model.deleteProfile(profile, keepCache: true) }
                 }
-                Button("删除连接，并把已下载的文件移到废纸篓", role: .destructive) {
+                Button(L("删除连接，并把已下载的文件移到废纸篓"), role: .destructive) {
                     model.deletion = nil
                     Task { await model.deleteProfile(profile, keepCache: false) }
                 }
             }
-            Button("取消", role: .cancel) { model.deletion = nil }
+            Button(L("取消"), role: .cancel) { model.deletion = nil }
         } message: {
-            Text("删除后，这个连接不再同步。这台 Mac 上可能还有没上传的修改，建议保留已下载的文件。这个操作只影响这台 Mac，服务器上的文件不会动。")
+            Text(L("删除后，这个连接不再同步。这台 Mac 上可能还有没上传的修改，建议保留已下载的文件。这个操作只影响这台 Mac，服务器上的文件不会动。"))
         }
         .tint(Theme.accent)
         .frame(minWidth: 860, minHeight: 600)
@@ -91,21 +92,21 @@ struct MainView: View {
 
     @ViewBuilder private var detail: some View {
         if let fatal = model.fatalError {
-            UnavailableView(title: "无法启动 Harborleaf", message: fatal, fatal: true)
+            UnavailableView(title: L("无法启动 Harborleaf"), message: fatal, fatal: true)
         } else if model.booting {
             VStack(spacing: 16) {
                 ProgressView().controlSize(.large)
                 Text(model.activity).foregroundStyle(.secondary)
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if !model.storageReady {
-            UnavailableView(title: "连接文件无法载入", message: "请检查连接文件与访问权限。为避免覆盖原文件，保存操作已停用。\n\(model.paths.profiles.path)", fatal: false)
+            UnavailableView(title: L("连接文件无法载入"), message: L("请检查连接文件与访问权限。为避免覆盖原文件，保存操作已停用。\n\(model.paths.profiles.path)"), fatal: false)
         } else if let profile = model.selectedProfile {
             ConnectionDetail(model: model, profile: profile) { model.logID = profile.id }
         } else if model.profiles.isEmpty {
             OnboardingView(model: model)
         } else {
-            ContentUnavailableView("选择一个连接", systemImage: "externaldrive.badge.icloud",
-                                   description: Text("在左边选一个连接，查看它的状态和正在传输的文件。"))
+            ContentUnavailableView(L("选择一个连接"), systemImage: "externaldrive.badge.icloud",
+                                   description: Text(L("在左边选一个连接，查看它的状态和正在传输的文件。")))
         }
     }
 }
@@ -113,11 +114,12 @@ struct MainView: View {
 /// The list of connections. Each row says how that connection is doing; the
 /// bar at the bottom adds one and sums up what is in flight.
 private struct Sidebar: View {
+    @Environment(\.harborleafLocalizer) private var L
     @ObservedObject var model: AppModel
 
     var body: some View {
         List(selection: $model.selection) {
-            Section("连接") {
+            Section(L("连接")) {
                 ForEach(model.profiles) { profile in
                     ConnectionRow(profile: profile, snapshot: model.snapshots[profile.id],
                                   busy: model.busyIDs.contains(profile.id))
@@ -137,13 +139,13 @@ private struct Sidebar: View {
             Divider()
             VStack(alignment: .leading, spacing: 6) {
                 if model.pendingCount > 0 {
-                    summary("等待 / 正在上传", count: model.pendingCount, symbol: "arrow.up.circle", color: .secondary)
+                    summary(L("等待 / 正在上传"), count: model.pendingCount, symbol: "arrow.up.circle", color: .secondary)
                 }
                 if model.attentionCount > 0 {
-                    summary("需要你处理", count: model.attentionCount, symbol: "exclamationmark.triangle.fill", color: .orange)
+                    summary(L("需要你处理"), count: model.attentionCount, symbol: "exclamationmark.triangle.fill", color: .orange)
                 }
                 Button { model.newProfile() } label: {
-                    Label("新建连接", systemImage: "plus.circle.fill")
+                    Label(L("新建连接"), systemImage: "plus.circle.fill")
                         .font(.callout.weight(.medium))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
@@ -169,34 +171,36 @@ private struct Sidebar: View {
 
 /// Everything that can be done with one connection, in the same order wherever it is offered.
 struct ConnectionActions: View {
+    @Environment(\.harborleafLocalizer) private var L
     @ObservedObject var model: AppModel
     let profile: ConnectionProfile
     let logs: () -> Void
 
     var body: some View {
         let mounted = model.snapshots[profile.id]?.phase == .mounted
-        Button(model.isReconnection(profile.id) ? "重新连接" : "连接") { Task { await model.perform(.connect, id: profile.id) } }
+        Button(model.isReconnection(profile.id) ? L("重新连接") : L("连接")) { Task { await model.perform(.connect, id: profile.id) } }
             .disabled(!model.canConnect(profile.id))
-        Button("在 Finder 中打开") { model.openFinder(profile.id) }.disabled(!mounted || model.isBusy(profile.id))
-        Button("断开连接") { Task { await model.perform(.disconnect, id: profile.id) } }
+        Button(L("在 Finder 中打开")) { model.openFinder(profile.id) }.disabled(!mounted || model.isBusy(profile.id))
+        Button(L("断开连接")) { Task { await model.perform(.disconnect, id: profile.id) } }
             .disabled(!model.hasConnection(profile.id) || model.isBusy(profile.id))
         Divider()
-        Button("上传文件…") { model.chooseUpload(profile.id) }.disabled(!model.canUpload(profile.id))
-        Button("刷新文件列表") { Task { await model.perform(.refresh, id: profile.id) } }
+        Button(L("上传文件…")) { model.chooseUpload(profile.id) }.disabled(!model.canUpload(profile.id))
+        Button(L("刷新文件列表")) { Task { await model.perform(.refresh, id: profile.id) } }
             .disabled(!model.hasConnection(profile.id) || model.isBusy(profile.id))
-        Button("没传完的再试一次") { Task { await model.perform(.retry, id: profile.id) } }.disabled(!model.canRetry(profile.id))
+        Button(L("没传完的再试一次")) { Task { await model.perform(.retry, id: profile.id) } }.disabled(!model.canRetry(profile.id))
         Divider()
-        Button("编辑连接…") { Task { await model.editProfile(profile.id) } }.disabled(!model.canEdit(profile.id))
-        Button("查看日志") { logs() }
-        Button("查看帮助") { model.showTroubleshooting() }
+        Button(L("编辑连接…")) { Task { await model.editProfile(profile.id) } }.disabled(!model.canEdit(profile.id))
+        Button(L("查看日志")) { logs() }
+        Button(L("查看帮助")) { model.showTroubleshooting() }
         Divider()
-        Button("删除连接…", role: .destructive) { model.deletion = profile }
+        Button(L("删除连接…"), role: .destructive) { model.deletion = profile }
             .disabled(model.isBusy(profile.id) || !model.storageReady)
     }
 }
 
 /// The tile takes the colour of the connection's state, so the list can be read at a glance.
 private struct ConnectionRow: View {
+    @Environment(\.harborleafLocalizer) private var L
     let profile: ConnectionProfile
     let snapshot: MountSnapshot?
     let busy: Bool
@@ -209,7 +213,7 @@ private struct ConnectionRow: View {
             IconTile(symbol: Theme.icon(profile.kind), size: 30, color: color)
             VStack(alignment: .leading, spacing: 2) {
                 Text(profile.name).font(.body.weight(.medium)).lineLimit(1)
-                Text(snapshot?.statusTitle ?? "等待读取状态").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(snapshot?.statusTitle ?? L("等待读取状态")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
             if busy {
@@ -217,7 +221,7 @@ private struct ConnectionRow: View {
             } else if waiting > 0 {
                 Text("\(waiting)").font(.caption.monospacedDigit().weight(.medium))
                     .padding(.horizontal, 7).padding(.vertical, 2).background(.quaternary, in: Capsule())
-                    .help("\(waiting) 个文件等待或正在上传")
+                    .help(L("\(waiting) 个文件等待或正在上传"))
             }
         }
         .padding(.vertical, 4)
@@ -226,11 +230,12 @@ private struct ConnectionRow: View {
 }
 
 private struct OnboardingView: View {
+    @Environment(\.harborleafLocalizer) private var L
     @ObservedObject var model: AppModel
     private let descriptions: [RemoteProtocol: String] = [
-        .webdav: "网盘和很多 NAS 用这种方式。地址通常以 https:// 开头。",
-        .ftp: "老式的文件服务器。你会有一个地址、用户名和密码。",
-        .sftp: "学校、实验室和公司的服务器常用这种方式，也就是平时说的 SSH。"
+        .webdav: L("网盘和很多 NAS 用这种方式。地址通常以 https:// 开头。"),
+        .ftp: L("老式的文件服务器。你会有一个地址、用户名和密码。"),
+        .sftp: L("学校、实验室和公司的服务器常用这种方式，也就是平时说的 SSH。")
     ]
 
     var body: some View {
@@ -246,22 +251,22 @@ private struct OnboardingView: View {
             VStack(spacing: 14) {
                 IconTile(symbol: "externaldrive.badge.icloud", size: 76)
                     .shadow(color: Theme.accent.opacity(0.35), radius: 14, y: 6)
-                Text("让服务器上的文件，出现在 Finder 里").font(.system(size: 28, weight: .bold))
+                Text(L("让服务器上的文件，出现在 Finder 里")).font(.system(size: 28, weight: .bold))
                     .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                Text("只要三步：添加一个连接，点“连接”，然后像平常一样在 Finder 里打开和修改文件。修改会自动上传。")
+                Text(L("只要三步：添加一个连接，点“连接”，然后像平常一样在 Finder 里打开和修改文件。修改会自动上传。"))
                     .font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 560)
-                Button("看一遍使用引导") { model.showingGuide = true }.buttonStyle(.link)
+                Button(L("看一遍使用引导")) { model.showingGuide = true }.buttonStyle(.link)
             }
             VStack(spacing: 14) {
-                Text("你的服务器是哪一种？").font(.headline)
+                Text(L("你的服务器是哪一种？")).font(.headline)
                 HStack(alignment: .top, spacing: 14) {
                     ForEach(RemoteProtocol.allCases, id: \.self) { kind in
                         Button { model.newProfile(kind: kind) } label: { choice(kind) }
                             .buttonStyle(CardButtonStyle()).disabled(model.blocked)
                     }
                 }
-                Label("不确定选哪种？问一下给你账号的人。关掉这个窗口后，Harborleaf 仍在屏幕顶部的菜单栏里。", systemImage: "questionmark.circle")
+                Label(L("不确定选哪种？问一下给你账号的人。关掉这个窗口后，Harborleaf 仍在屏幕顶部的菜单栏里。"), systemImage: "questionmark.circle")
                     .font(.caption).foregroundStyle(.secondary).padding(.top, 4)
             }
             if let error = model.engineError {
@@ -279,7 +284,7 @@ private struct OnboardingView: View {
                 .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, minHeight: 58, alignment: .topLeading)
             HStack(spacing: 4) {
-                Text("添加这种连接")
+                Text(L("添加这种连接"))
                 Image(systemName: "arrow.right")
             }
             .font(.callout.weight(.medium)).foregroundStyle(Theme.accent)
@@ -290,6 +295,7 @@ private struct OnboardingView: View {
 }
 
 private struct UnavailableView: View {
+    @Environment(\.harborleafLocalizer) private var L
     let title: String
     let message: String
     let fatal: Bool
@@ -300,12 +306,13 @@ private struct UnavailableView: View {
             Text(title).font(.title2.bold())
             Text(message).multilineTextAlignment(.center).textSelection(.enabled).foregroundStyle(.secondary)
                 .frame(maxWidth: 530)
-            if fatal { Button("退出此实例") { NSApp.terminate(nil) }.buttonStyle(.borderedProminent).controlSize(.large) }
+            if fatal { Button(L("退出此实例")) { NSApp.terminate(nil) }.buttonStyle(.borderedProminent).controlSize(.large) }
         }.padding(36).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
 struct LogViewer: View {
+    @Environment(\.harborleafLocalizer) private var L
     let profile: ConnectionProfile
     let paths: AppPaths
     @Environment(\.dismiss) private var dismiss
@@ -319,16 +326,16 @@ struct LogViewer: View {
             HStack(spacing: 12) {
                 SymbolDisc(symbol: "doc.text.magnifyingglass", size: 36)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("\(profile.name) · 日志").font(.title3.bold())
-                    Text("这里显示日志的最后一部分（最多 64 KiB），排查问题时用。").font(.caption).foregroundStyle(.secondary)
+                    Text(L("\(profile.name) · 日志")).font(.title3.bold())
+                    Text(L("这里显示日志的最后一部分（最多 64 KiB），排查问题时用。")).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 if reading { ProgressView().controlSize(.small) }
-                Button("刷新") { Task { await readLog() } }.disabled(reading)
-                Button("完成") { dismiss() }.keyboardShortcut(.cancelAction).buttonStyle(.borderedProminent)
+                Button(L("刷新")) { Task { await readLog() } }.disabled(reading)
+                Button(L("完成")) { dismiss() }.keyboardShortcut(.cancelAction).buttonStyle(.borderedProminent)
             }
             if let diagnosis = ConnectionDiagnosis.latestStartupCode(in: rawContents) {
-                Notice("最近一次记录的启动问题。\(diagnosis.message)", symbol: "info.circle.fill", color: .orange)
+                Notice(L("最近一次记录的启动问题。\(diagnosis.message)"), symbol: "info.circle.fill", color: .orange)
             }
             ScrollView([.horizontal, .vertical]) {
                 Text(showRaw ? rawContents : contents).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
@@ -341,9 +348,9 @@ struct LogViewer: View {
                     .lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 8)
                 if profile.usesOpenSSH {
-                    Toggle("显示重复的 SSH 库提示", isOn: $showRaw).toggleStyle(.checkbox)
+                    Toggle(L("显示重复的 SSH 库提示"), isOn: $showRaw).toggleStyle(.checkbox)
                 }
-                Button("显示完整日志文件") {
+                Button(L("显示完整日志文件")) {
                     NSWorkspace.shared.activateFileViewerSelecting([paths.log(profile.id)])
                 }.disabled(rawContents.isEmpty)
             }
@@ -356,14 +363,14 @@ struct LogViewer: View {
         reading = true
         let url = paths.log(profile.id)
         let log = await Task.detached(priority: .utility) {
-            guard FileManager.default.fileExists(atPath: url.path) else { return "还没有日志。连接之后这里会有记录。" }
+            guard FileManager.default.fileExists(atPath: url.path) else { return L("还没有日志。连接之后这里会有记录。") }
             do {
                 let handle = try FileHandle(forReadingFrom: url)
                 defer { try? handle.close() }
                 let size = try handle.seekToEnd()
                 try handle.seek(toOffset: size > 65_536 ? size - 65_536 : 0)
                 return String(decoding: try handle.readToEnd() ?? Data(), as: UTF8.self)
-            } catch { return "读取日志失败：\(error.localizedDescription)" }
+            } catch { return L("读取日志失败：\(error.localizedDescription)") }
         }.value
         rawContents = log
         if profile.usesOpenSSH {
@@ -373,7 +380,7 @@ struct LogViewer: View {
             contents = filtered.joined(separator: "\n")
             let removed = lines.count - filtered.count
             if removed > 0 {
-                contents = "已收起 \(removed) 条重复的提示。这个连接由这台 Mac 的 SSH 设置核对服务器身份。\n\n" + contents
+                contents = L("已收起 \(removed) 条重复的提示。这个连接由这台 Mac 的 SSH 设置核对服务器身份。\n\n") + contents
             }
         } else { contents = log }
         reading = false

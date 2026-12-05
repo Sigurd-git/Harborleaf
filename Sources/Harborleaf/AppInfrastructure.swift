@@ -13,15 +13,15 @@ final class InstanceLock {
         let lockURL = paths.root.appendingPathComponent("app.lock")
         let file = open(lockURL.path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR)
         guard file >= 0 else {
-            throw HarborleafError.unavailable("无法打开应用锁：\(String(cString: strerror(errno)))。请检查 \(paths.root.path) 的权限。")
+            throw HarborleafError.unavailable(L("无法打开应用锁：\(String(cString: strerror(errno)))。请检查 \(paths.root.path) 的权限。"))
         }
         guard flock(file, LOCK_EX | LOCK_NB) == 0 else {
             let reason = errno
             close(file)
             if reason == EWOULDBLOCK {
-                throw HarborleafError.unavailable("Harborleaf 已在运行。请使用已有窗口或菜单栏图标管理连接。此窗口不会接管或停止另一个实例。")
+                throw HarborleafError.unavailable(L("Harborleaf 已在运行。请使用已有窗口或菜单栏图标管理连接。此窗口不会接管或停止另一个实例。"))
             }
-            throw HarborleafError.unavailable("无法取得应用锁：\(String(cString: strerror(reason)))。")
+            throw HarborleafError.unavailable(L("无法取得应用锁：\(String(cString: strerror(reason)))。"))
         }
         descriptor = file
     }
@@ -50,7 +50,7 @@ enum AppResources {
         let candidates = [Bundle.main.resourceURL?.appendingPathComponent("harborleaf-service"),
                           URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Engine/bin/harborleaf-service")]
         for candidate in candidates.compactMap({ $0 }) where FileManager.default.isExecutableFile(atPath: candidate.path) { return candidate }
-        throw HarborleafError.unavailable("找不到离线文件服务。请运行 scripts/build-app.sh，或先构建 Engine/bin/harborleaf-service。")
+        throw HarborleafError.unavailable(L("找不到离线文件服务。请运行 scripts/build-app.sh，或先构建 Engine/bin/harborleaf-service。"))
     }
     static func rcloneURL() throws -> URL {
         let bundled = Bundle.main.resourceURL?.appendingPathComponent("rclone")
@@ -68,7 +68,7 @@ enum AppResources {
         for candidate in [bundled, development, legacy].compactMap({ $0 }) {
             if FileManager.default.isExecutableFile(atPath: candidate.path) { return candidate }
         }
-        throw HarborleafError.unavailable("找不到可执行的 rclone。应用包需包含 Resources/rclone；使用 swift run 时，请从包含 Vendor/rclone/\(architecture)/rclone 的项目目录运行（也兼容 Vendor/rclone/rclone）。")
+        throw HarborleafError.unavailable(L("找不到可执行的 rclone。应用包需包含 Resources/rclone；使用 swift run 时，请从包含 Vendor/rclone/\(architecture)/rclone 的项目目录运行（也兼容 Vendor/rclone/rclone）。"))
     }
 }
 
@@ -83,13 +83,13 @@ enum HostTrust {
     static func scan(_ profile: ConnectionProfile) async throws -> HostVerification {
         try profile.validate(requireHostTrust: false)
         guard profile.kind == .sftp, let url = profile.serverURL, let rawHost = url.host else {
-            throw HarborleafError.invalid("请填写有效的 SFTP 地址。")
+            throw HarborleafError.invalid(L("请填写有效的 SFTP 地址。"))
         }
         // URL.host may retain IPv6 brackets; ssh-keyscan expects the address without them.
         let host = rawHost.hasPrefix("[") && rawHost.hasSuffix("]") ? String(rawHost.dropFirst().dropLast()) : rawHost
         let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-:_")
         guard !host.isEmpty, !host.hasPrefix("-"), host.unicodeScalars.allSatisfy({ allowed.contains($0) }) else {
-            throw HarborleafError.invalid("主机名包含不支持的字符，或以 '-' 开头。请填写 DNS 主机名或 IP 地址。")
+            throw HarborleafError.invalid(L("主机名包含不支持的字符，或以 '-' 开头。请填写 DNS 主机名或 IP 地址。"))
         }
         let scan = try await ProcessRunner.run(executable: URL(fileURLWithPath: "/usr/bin/ssh-keyscan"),
             arguments: ["-T", "5", "-p", String(url.port ?? 22), host], timeout: 20)
@@ -108,13 +108,13 @@ enum HostTrust {
             let fingerprint = try await ProcessRunner.run(executable: URL(fileURLWithPath: "/usr/bin/ssh-keygen"),
                 arguments: ["-E", "sha256", "-lf", "-"], input: Data((key + "\n").utf8), timeout: 10)
             guard fingerprint.status == 0, fingerprint.output.contains("SHA256:") else {
-                throw HarborleafError.engine("无法计算主机密钥指纹：\(fingerprint.error)")
+                throw HarborleafError.engine(L("无法计算主机密钥指纹：\(fingerprint.error)"))
             }
             keys.append(key)
             fingerprints.append(fingerprint.output.trimmingCharacters(in: .whitespacesAndNewlines))
         }
         guard scan.status == 0, !keys.isEmpty else {
-            throw HarborleafError.engine("未取得有效主机密钥。请检查地址、端口和网络。\n\(scan.error)")
+            throw HarborleafError.engine(L("未取得有效主机密钥。请检查地址、端口和网络。\n\(scan.error)"))
         }
         return HostVerification(endpoint: profile.endpoint, keys: keys.joined(separator: ","),
                                 fingerprints: fingerprints.joined(separator: "\n"))
@@ -130,7 +130,7 @@ enum DisplayFormat {
         return formatter.string(fromByteCount: max(0, value))
     }
     static func speed(_ value: Double) -> String {
-        guard value.isFinite, value >= 0, value < Double(Int64.max) else { return "不可用" }
+        guard value.isFinite, value >= 0, value < Double(Int64.max) else { return L("不可用") }
         return bytes(Int64(value)) + "/s"
     }
 }

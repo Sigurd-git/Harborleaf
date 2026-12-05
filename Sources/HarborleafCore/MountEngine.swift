@@ -11,8 +11,8 @@ public extension PerformanceMode {
     var offlineTransferDescription: String {
         let maximum = offlineTransfers >= 4 ? min(32, offlineTransfers * 2) : offlineTransfers
         return maximum == offlineTransfers
-            ? "最多 \(maximum) 路传输"
-            : "起始 \(offlineTransfers) 路，自动调整至最多 \(maximum) 路传输"
+            ? L("最多 \(maximum) 路传输")
+            : L("起始 \(offlineTransfers) 路，自动调整至最多 \(maximum) 路传输")
     }
 }
 
@@ -177,27 +177,27 @@ public actor MountEngine {
     public func connect(_ profile: ConnectionProfile, secret: ConnectionSecret) async throws {
         try profile.validate()
         try ProfileStore(paths: paths).validateMounts(try ProfileStore(paths: paths).load().filter { $0.id != profile.id } + [profile])
-        guard disconnects[profile.id] == nil, busy.insert(profile.id).inserted else { throw HarborleafError.pending("该连接正在处理。") }
+        guard disconnects[profile.id] == nil, busy.insert(profile.id).inserted else { throw HarborleafError.pending(L("该连接正在处理。")) }
         defer { busy.remove(profile.id); startMonitor() }
         try await waitForObservation(profile.id)
-        guard !invalidJournals.contains(profile.id) else { throw HarborleafError.engine("会话无法校验，请先处理原记录。") }
+        guard !invalidJournals.contains(profile.id) else { throw HarborleafError.engine(L("会话无法校验，请先处理原记录。")) }
         detachedIDs.remove(profile.id)
         failures.removeValue(forKey: profile.id)
-        guard profile.engineVersion == nil || [1, 2].contains(profile.engineVersion!) else { throw HarborleafError.invalid("连接引擎版本无效。") }
+        guard profile.engineVersion == nil || [1, 2].contains(profile.engineVersion!) else { throw HarborleafError.invalid(L("连接引擎版本无效。")) }
         let version = try sessionVersion(profile.id)
         if version == 2 {
-            guard offlineBinaryURL != nil else { throw HarborleafError.unavailable("此连接需要离线服务程序，不能交给旧引擎。") }
+            guard offlineBinaryURL != nil else { throw HarborleafError.unavailable(L("此连接需要离线服务程序，不能交给旧引擎。")) }
             if profile.engineVersion == 1 {
                 let failed = try readOffline(profile.id); try validate(failed, id: profile.id)
                 guard !failed.owned, !failed.initialized, !failed.everMounted, !LegacyMountEngine.anyMount(failed.mountPath),
                       let backup = try readLegacyBackup(profile.id) else {
-                    throw HarborleafError.pending("只有已退出、尚未初始化且从未挂载的离线服务可以回退旧引擎。")
+                    throw HarborleafError.pending(L("只有已退出、尚未初始化且从未挂载的离线服务可以回退旧引擎。"))
                 }
                 // Explicit fallback preserves the entire Go store, including a
                 // baseline committed immediately before a pre-status crash.
                 try protectedAtomicWrite(JSONEncoder().encode(backup), to: paths.session(profile.id))
                 offline.removeValue(forKey: profile.id)
-                legacyMigration[profile.id] = "离线基线尚未确认；已选择旧引擎回退，旧缓存和离线存储均保留，迁移尚未完成。"
+                legacyMigration[profile.id] = L("离线基线尚未确认；已选择旧引擎回退，旧缓存和离线存储均保留，迁移尚未完成。")
                 try await connectLegacy(profile, secret: secret)
                 return
             }
@@ -211,7 +211,7 @@ public actor MountEngine {
         if offlineBinaryURL == nil || profile.engineVersion == 1 || dirty ||
             legacySession.map({ LegacyMountEngine.owned($0) || LegacyMountEngine.anyMount($0.mountPath) || !$0.jobs.isEmpty }) == true {
             if offlineBinaryURL != nil {
-                legacyMigration[profile.id] = "旧服务或缓存仍在使用；请安全断开并排空写回后再迁移到离线引擎。"
+                legacyMigration[profile.id] = L("旧服务或缓存仍在使用；请安全断开并排空写回后再迁移到离线引擎。")
             }
             try await connectLegacy(profile, secret: secret)
             return
@@ -220,7 +220,7 @@ public actor MountEngine {
             // Keep the old journal for an uninitialized-service fallback and keep
             // its mount path even when the display name was subsequently changed.
             guard legacySession.id == profile.id, LegacyMountEngine.compatibleBinary(legacySession.binaryPath, with: binaryURL),
-                  paths.validSessionMountPath(legacySession.mountPath, id: profile.id) else { throw HarborleafError.engine("旧会话身份或路径无效，拒绝迁移。") }
+                  paths.validSessionMountPath(legacySession.mountPath, id: profile.id) else { throw HarborleafError.engine(L("旧会话身份或路径无效，拒绝迁移。")) }
             try protectedAtomicWrite(Data(contentsOf: paths.session(profile.id)), to: paths.legacySession(profile.id))
         }
         try await legacy.releaseForMigration(profile.id)
@@ -233,7 +233,7 @@ public actor MountEngine {
             // Only a fully stopped, never-initialized service can yield ownership.
             if offline[profile.id] == nil, fallbackRecord != nil,
                try sessionVersion(profile.id) != 2 {
-                legacyMigration[profile.id] = "离线初始目录基线未成功；已保留旧缓存并回退旧引擎，迁移尚未完成。"
+                legacyMigration[profile.id] = L("离线初始目录基线未成功；已保留旧缓存并回退旧引擎，迁移尚未完成。")
                 failures.removeValue(forKey: profile.id)
                 try await connectLegacy(profile, secret: secret)
                 return
@@ -257,7 +257,7 @@ public actor MountEngine {
                 if version != 2 {
                     if let record = try readLegacy(profile.id) { try validateLegacy(record, id: profile.id) }
                     oldProfiles.append(profile)
-                    if offlineBinaryURL != nil { legacyMigration[profile.id] = "旧连接已保留；请安全断开、排空写回后迁移。" }
+                    if offlineBinaryURL != nil { legacyMigration[profile.id] = L("旧连接已保留；请安全断开、排空写回后迁移。") }
                     continue
                 }
                 busy.insert(profile.id)
@@ -271,7 +271,7 @@ public actor MountEngine {
                 else {
                     runtime.record.phase = .failed
                     runtime.record.message = record.startupDiagnosis?.message
-                        ?? "离线服务已退出；存储及原 NFS 端口已保留，可重新连接恢复。"
+                        ?? L("离线服务已退出；存储及原 NFS 端口已保留，可重新连接恢复。")
                 }
             } catch {
                 if let runtime = offline[profile.id] { fail(runtime, error) }
@@ -324,7 +324,7 @@ public actor MountEngine {
             guard LegacyMountEngine.mounted(record.mountPath, exportName: record.exportName) else { return false }
             path = record.mountPath
         } else {
-            guard !invalidJournals.contains(id) else { throw HarborleafError.engine("会话记录无法校验。") }
+            guard !invalidJournals.contains(id) else { throw HarborleafError.engine(L("会话记录无法校验。")) }
             guard let record = try readLegacy(id) else { return false }
             try validateLegacy(record, id: id)
             guard LegacyMountEngine.mounted(record) else { return false }
@@ -338,7 +338,7 @@ public actor MountEngine {
         let id = profile.id
         if let runtime = offline[id], runtime.record.owned {
             guard disconnects[id] == nil, busy.insert(id).inserted else {
-                throw HarborleafError.pending("连接仍在执行操作。")
+                throw HarborleafError.pending(L("连接仍在执行操作。"))
             }
             defer { busy.remove(id) }
             try await waitForObservation(id)
@@ -365,45 +365,45 @@ public actor MountEngine {
     private func disconnectOwned(_ id: UUID, timeout: TimeInterval, alreadyReserved: Bool = false,
                                  confirmAdministratorRetry: MountUnmount.ConfirmAdministratorRetry? = nil) async throws {
         if !alreadyReserved {
-            guard busy.insert(id).inserted else { throw HarborleafError.pending("连接仍在执行操作。") }
+            guard busy.insert(id).inserted else { throw HarborleafError.pending(L("连接仍在执行操作。")) }
         }
         defer { if !alreadyReserved { busy.remove(id) } }
         try await waitForObservation(id, timeout: min(5, max(0, timeout)))
         guard let runtime = offline[id] else {
-            if invalidJournals.contains(id) { throw HarborleafError.engine("会话记录无法校验，拒绝卸载或删除。") }
+            if invalidJournals.contains(id) { throw HarborleafError.engine(L("会话记录无法校验，拒绝卸载或删除。")) }
             let old = try readLegacy(id)
-            if old != nil, !legacyIDs.contains(id) { throw HarborleafError.pending("请先恢复旧会话，再安全断开。") }
+            if old != nil, !legacyIDs.contains(id) { throw HarborleafError.pending(L("请先恢复旧会话，再安全断开。")) }
             try await legacy.disconnect(id, timeout: timeout, confirmAdministratorRetry: confirmAdministratorRetry)
             legacyIDs = Set(await legacy.activeIDs())
             detachedIDs.insert(id)
             if let old, offlineBinaryURL != nil {
                 // Written only after the legacy volume detaches and its cache drains.
                 try protectedAtomicWrite(JSONEncoder().encode(old), to: paths.legacySession(id))
-                legacyMigration[id] = "旧服务已安全断开；下次连接将建立离线目录基线，旧缓存保留。"
+                legacyMigration[id] = L("旧服务已安全断开；下次连接将建立离线目录基线，旧缓存保留。")
             }
             return
         }
         do {
             try await unmount(runtime.record, confirmAdministratorRetry: confirmAdministratorRetry)
             runtime.record.phase = .draining
-            runtime.record.message = "已断开，正在保存还没上传的修改"
+            runtime.record.message = L("已断开，正在保存还没上传的修改")
             try save(runtime)
             if runtime.record.owned {
                 try await runtime.record.control.action(OfflineAction(action: "flush"))
                 let status = try await runtime.record.control.status()
                 runtime.value = status.snapshot(mountPath: runtime.record.mountPath, phase: .disconnected, migrationMessage: migrationMessage(runtime.record))
                 try await runtime.record.control.action(OfflineAction(action: "shutdown"))
-                runtime.record.message = "本地队列已持久保存，正在等待离线服务关闭"
+                runtime.record.message = L("本地队列已持久保存，正在等待离线服务关闭")
                 // Allow a bounded SFTP reconnect to unwind before the final checkpoint.
                 try await waitForExit(runtime.record, timeout: min(20, max(0, timeout)))
             }
             guard !runtime.record.owned, !LegacyMountEngine.anyMount(runtime.record.mountPath) else {
-                throw HarborleafError.pending("服务或挂载仍存在，已保留会话与离线存储。")
+                throw HarborleafError.pending(L("服务或挂载仍存在，已保留会话与离线存储。"))
             }
             try FileManager.default.removeItem(at: paths.session(id))
             var value = runtime.value
             value.phase = .disconnected; value.online = false
-            value.message = value.hasPendingWrites ? "已断开；待同步数据保存在离线存储，下次连接继续同步" : "已断开；离线存储已保留"
+            value.message = value.hasPendingWrites ? L("已断开；待同步数据保存在离线存储，下次连接继续同步") : L("已断开；离线存储已保留")
             failures[id] = value
             offline.removeValue(forKey: id); detachedIDs.insert(id)
         } catch is CancellationError where LegacyMountEngine.mounted(runtime.record.mountPath, exportName: runtime.record.exportName) {
@@ -419,7 +419,7 @@ public actor MountEngine {
         try request.validate()
         if try isOffline(id) { try await action(id, request) }
         else {
-            guard path.isEmpty else { throw HarborleafError.unavailable("旧引擎不支持按路径刷新。") }
+            guard path.isEmpty else { throw HarborleafError.unavailable(L("旧引擎不支持按路径刷新。")) }
             try beginLegacy(id); defer { busy.remove(id) }
             try await legacy.refresh(id)
         }
@@ -434,7 +434,7 @@ public actor MountEngine {
     public func upload(_ id: UUID, source: URL) async throws {
         if try isOffline(id) {
             guard source.isFileURL, FileManager.default.fileExists(atPath: source.path), offline[id]?.record.readOnly == false else {
-                throw HarborleafError.invalid("导入需要存在的本地文件及可写连接。")
+                throw HarborleafError.invalid(L("导入需要存在的本地文件及可写连接。"))
             }
             try await action(id, OfflineAction(action: "import", path: "", source: source.path))
         } else {
@@ -455,20 +455,20 @@ public actor MountEngine {
                                       progress: (@Sendable (SharedDirectoryVerification.Progress) -> Void)? = nil) async throws -> SharedDirectoryVerification {
         try profile.validate()
         guard disconnects[profile.id] == nil, busy.insert(profile.id).inserted else {
-            throw HarborleafError.pending("这个连接正在忙别的事，请稍等片刻再试。")
+            throw HarborleafError.pending(L("这个连接正在忙别的事，请稍等片刻再试。"))
         }
         defer { busy.remove(profile.id); startMonitor() }
         try await waitForObservation(profile.id)
         guard profile.usesOpenSSH, let binary = offlineBinaryURL,
               let runtime = offline[profile.id], runtime.record.owned else {
-            throw HarborleafError.unavailable("请先点“连接”连上它，再核对并恢复同步。")
+            throw HarborleafError.unavailable(L("请先点“连接”连上它，再核对并恢复同步。"))
         }
         let status = try await runtime.record.control.status()
         guard status.initialized, status.identityBlocked else {
-            throw HarborleafError.invalid("这个连接的同步没有暂停，不需要核对。")
+            throw HarborleafError.invalid(L("这个连接的同步没有暂停，不需要核对。"))
         }
         guard status.queued == 0, status.uploading == 0, status.errors == 0, status.conflicts == 0 else {
-            throw HarborleafError.pending("这台 Mac 上还有没同步的修改或没处理的冲突。请先处理冲突，或把未同步的修改导出到本机，然后再核对。")
+            throw HarborleafError.pending(L("这台 Mac 上还有没同步的修改或没处理的冲突。请先处理冲突，或把未同步的修改导出到本机，然后再核对。"))
         }
         let mountPath = runtime.record.mountPath
         try await disconnectOwned(profile.id, timeout: 120, alreadyReserved: true)
@@ -496,15 +496,15 @@ public actor MountEngine {
             failures.removeValue(forKey: profile.id)
         } catch {
             if verificationError != nil {
-                throw HarborleafError.engine("这次没有恢复同步，重新连接也没有成功。已下载的文件都还在，请点“连接”后再看一下状态。")
+                throw HarborleafError.engine(L("这次没有恢复同步，重新连接也没有成功。已下载的文件都还在，请点“连接”后再看一下状态。"))
             }
-            throw HarborleafError.engine("文件已经核对无误，同步设置也已更新，只是重新连接没有成功：\(error.localizedDescription)。请点“连接”再试一次。")
+            throw HarborleafError.engine(L("文件已经核对无误，同步设置也已更新，只是重新连接没有成功：\(error.localizedDescription)。请点“连接”再试一次。"))
         }
         if let verificationError { throw verificationError }
         if offline[profile.id]?.value.identityBlocked == true {
-            throw HarborleafError.engine("核对完成后 SSH 设置又变了一次，所以同步仍然暂停。请等节点稳定下来再试。")
+            throw HarborleafError.engine(L("核对完成后 SSH 设置又变了一次，所以同步仍然暂停。请等节点稳定下来再试。"))
         }
-        guard let verification else { throw HarborleafError.engine("没有拿到核对结果，请再试一次。") }
+        guard let verification else { throw HarborleafError.engine(L("没有拿到核对结果，请再试一次。")) }
         return verification
     }
 
@@ -529,17 +529,17 @@ public actor MountEngine {
 
     public func exportChanges(_ id: UUID, to parent: URL) async throws -> OfflineExportReceipt {
         guard parent.isFileURL, disconnects[id] == nil, busy.insert(id).inserted else {
-            throw HarborleafError.pending("此连接正在执行其他操作。")
+            throw HarborleafError.pending(L("此连接正在执行其他操作。"))
         }
         defer { busy.remove(id) }
         try await waitForObservation(id)
         guard let runtime = offline[id], runtime.record.owned else {
-            throw HarborleafError.unavailable("请先点“连接”，连上后再保存到这台 Mac。")
+            throw HarborleafError.unavailable(L("请先点“连接”，连上后再保存到这台 Mac。"))
         }
         guard !LegacyMountEngine.mountLocations().contains(where: {
             $0.filesystem == "nfs" && MountPathSafety.isSameOrDescendant(parent.path, of: $0.path)
         }) else {
-            throw HarborleafError.invalid("请选择本机磁盘上的普通文件夹。")
+            throw HarborleafError.invalid(L("请选择本机磁盘上的普通文件夹。"))
         }
         let localParent = MountPathSafety.localURL(parent.resolvingSymlinksInPath().path)
         return try await runtime.record.control.exportChanges(to: localParent)
@@ -553,25 +553,25 @@ public actor MountEngine {
 
     private func action(_ id: UUID, _ action: OfflineAction) async throws {
         try action.validate()
-        guard let runtime = offline[id] else { throw HarborleafError.unavailable("该操作需要已恢复的离线引擎会话。") }
-        guard disconnects[id] == nil, busy.insert(id).inserted else { throw HarborleafError.pending("该连接正在执行操作。") }
+        guard let runtime = offline[id] else { throw HarborleafError.unavailable(L("该操作需要已恢复的离线引擎会话。")) }
+        guard disconnects[id] == nil, busy.insert(id).inserted else { throw HarborleafError.pending(L("该连接正在执行操作。")) }
         defer { busy.remove(id) }
         try await waitForObservation(id)
-        guard runtime.record.owned else { throw HarborleafError.engine("离线服务已退出或 PID 身份改变，拒绝操作。") }
+        guard runtime.record.owned else { throw HarborleafError.engine(L("离线服务已退出或 PID 身份改变，拒绝操作。")) }
         do { try await runtime.record.control.action(action) }
         catch { fail(runtime, error); throw error }
     }
 
     private func connectOffline(_ profile: ConnectionProfile, secret: ConnectionSecret, legacyMountPath: String? = nil) async throws {
         try profile.validate()
-        guard let binary = offlineBinaryURL else { throw HarborleafError.unavailable("缺少离线服务程序。") }
-        if let current = offline[profile.id], current.record.owned { throw HarborleafError.pending("该连接已有活跃的离线服务。") }
+        guard let binary = offlineBinaryURL else { throw HarborleafError.unavailable(L("缺少离线服务程序。")) }
+        if let current = offline[profile.id], current.record.owned { throw HarborleafError.pending(L("该连接已有活跃的离线服务。")) }
         let previous: OfflineEngineSession? = try sessionVersion(profile.id) == 2 ? readOffline(profile.id) : nil
         if let previous {
             try validate(previous, id: profile.id)
-            guard !previous.owned else { throw HarborleafError.pending("已有服务，请先恢复或断开。") }
+            guard !previous.owned else { throw HarborleafError.pending(L("已有服务，请先恢复或断开。")) }
             guard !LegacyMountEngine.anyMount(previous.mountPath) || (previous.everMounted && LegacyMountEngine.mounted(previous.mountPath, exportName: previous.exportName)) else {
-                throw HarborleafError.pending("该路径存在未确认的挂载，拒绝接管。")
+                throw HarborleafError.pending(L("该路径存在未确认的挂载，拒绝接管。"))
             }
         }
         let backup = try readLegacyBackup(profile.id)
@@ -583,7 +583,7 @@ public actor MountEngine {
         try MountPathSafety.validateSyntax(mountPath)
         guard (previous == nil && legacyMountPath == nil || paths.validSessionMountPath(mountPath, id: profile.id)),
               previous != nil || !LegacyMountEngine.anyMount(mountPath) else {
-            throw HarborleafError.pending("Finder 里的这个位置已经被占用了，所以没有连接。请在“编辑连接”的高级选项里换一个位置。")
+            throw HarborleafError.pending(L("Finder 里的这个位置已经被占用了，所以没有连接。请在“编辑连接”的高级选项里换一个位置。"))
         }
         let nfsPort = try previous?.nfsPort ?? LegacyMountEngine.port()
         var controlPort = try previous?.controlPort ?? LegacyMountEngine.port()
@@ -657,9 +657,9 @@ public actor MountEngine {
             }
             guard let status else {
                 if runtime.record.migrationPending {
-                    throw HarborleafError.engine("离线服务未完成初始目录基线。旧缓存已保留，请查看日志后重试迁移。")
+                    throw HarborleafError.engine(L("离线服务未完成初始目录基线。旧缓存已保留，请查看日志后重试迁移。"))
                 }
-                throw HarborleafError.engine("等了很久也没能读到服务器上的文件夹。请在“编辑连接”里点“测试连接”，确认服务器上的文件夹没填错，然后再试。")
+                throw HarborleafError.engine(L("等了很久也没能读到服务器上的文件夹。请在“编辑连接”里点“测试连接”，确认服务器上的文件夹没填错，然后再试。"))
             }
             // Initialized stores remain mountable without a network preflight.
             if !LegacyMountEngine.mounted(mountPath, exportName: record.exportName) {
@@ -679,7 +679,7 @@ public actor MountEngine {
     private func observe(_ runtime: OfflineRuntime) async throws -> MountSnapshot {
         guard runtime.record.owned else {
             throw HarborleafError.engine(runtime.record.startupDiagnosis?.message
-                ?? "离线服务已退出或 PID 身份改变；存储和原端口已保留。")
+                ?? L("离线服务已退出或 PID 身份改变；存储和原端口已保留。"))
         }
         let status = try await runtime.record.control.status()
         runtime.record.initialized = runtime.record.initialized || status.initialized
@@ -718,10 +718,10 @@ public actor MountEngine {
 
     private func unmount(_ record: OfflineEngineSession, confirmAdministratorRetry: MountUnmount.ConfirmAdministratorRetry? = nil) async throws {
         guard LegacyMountEngine.mounted(record.mountPath, exportName: record.exportName) else {
-            guard !LegacyMountEngine.anyMount(record.mountPath) else { throw HarborleafError.pending("挂载路径被其他卷使用，拒绝卸载。") }
+            guard !LegacyMountEngine.anyMount(record.mountPath) else { throw HarborleafError.pending(L("挂载路径被其他卷使用，拒绝卸载。")) }
             return
         }
-        guard record.everMounted else { throw HarborleafError.pending("未确认的挂载，拒绝卸载。") }
+        guard record.everMounted else { throw HarborleafError.pending(L("未确认的挂载，拒绝卸载。")) }
         try await MountUnmount.unmount(mountPath: record.mountPath, isMounted: { LegacyMountEngine.anyMount(record.mountPath) },
                                        ownedDevice: { LegacyMountEngine.mountedDevice(record.mountPath, exportName: record.exportName) },
                                        confirmAdministratorRetry: confirmAdministratorRetry)
@@ -737,7 +737,7 @@ public actor MountEngine {
     private func waitForExit(_ record: OfflineEngineSession, timeout: TimeInterval) async throws {
         let deadline = ProcessInfo.processInfo.systemUptime + timeout
         while record.owned, ProcessInfo.processInfo.systemUptime < deadline { try await Task.sleep(nanoseconds: 100_000_000) }
-        guard !record.owned else { throw HarborleafError.pending("离线服务尚未退出；会话和存储已保留。") }
+        guard !record.owned else { throw HarborleafError.pending(L("离线服务尚未退出；会话和存储已保留。")) }
     }
     private func save(_ runtime: OfflineRuntime) throws { try protectedAtomicWrite(JSONEncoder().encode(runtime.record), to: paths.session(runtime.record.id)) }
     private func fail(_ runtime: OfflineRuntime, _ error: Error) {
@@ -746,12 +746,12 @@ public actor MountEngine {
         try? save(runtime)
     }
     private func migrationMessage(_ record: OfflineEngineSession) -> String {
-        record.migrationPending ? "离线初始在线基线尚未确认；旧缓存保留，迁移尚未完成。" : ""
+        record.migrationPending ? L("离线初始在线基线尚未确认；旧缓存保留，迁移尚未完成。") : ""
     }
     private func obscure(_ secret: String) async throws -> String {
         guard !secret.isEmpty else { return "" }
         let result = try await ProcessRunner.run(executable: binaryURL, arguments: ["obscure", "-"], input: Data(secret.utf8))
-        guard result.status == 0 else { throw HarborleafError.engine("凭据混淆失败，未启动离线服务。") }
+        guard result.status == 0 else { throw HarborleafError.engine(L("凭据混淆失败，未启动离线服务。")) }
         return result.output.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -772,7 +772,7 @@ public actor MountEngine {
         return ["SSH_ASKPASS_REQUIRE": "never", "PATH": path + ":/opt/homebrew/bin:/usr/local/bin"]
     }
     private func beginLegacy(_ id: UUID) throws {
-        guard !invalidJournals.contains(id), disconnects[id] == nil, busy.insert(id).inserted else { throw HarborleafError.pending("该连接正在执行操作或会话无法校验。") }
+        guard !invalidJournals.contains(id), disconnects[id] == nil, busy.insert(id).inserted else { throw HarborleafError.pending(L("该连接正在执行操作或会话无法校验。")) }
     }
     private func waitForObservation(_ id: UUID, timeout: TimeInterval = 5) async throws {
         // Callers reserve busy before suspending, so snapshots and the monitor
@@ -781,7 +781,7 @@ public actor MountEngine {
         while observing.contains(id) {
             try Task.checkCancellation()
             guard ProcessInfo.processInfo.systemUptime < deadline else {
-                throw HarborleafError.pending("等待连接状态请求结束超时，请重试。")
+                throw HarborleafError.pending(L("等待连接状态请求结束超时，请重试。"))
             }
             try await Task.sleep(nanoseconds: 10_000_000)
         }
@@ -795,7 +795,7 @@ public actor MountEngine {
         let url = paths.session(id)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         let header = try JSONDecoder().decode(SessionHeader.self, from: Data(contentsOf: url))
-        guard header.id == id, header.engineVersion == nil || [1, 2].contains(header.engineVersion!) else { throw HarborleafError.engine("会话 ID 或引擎版本无效，拒绝接管。") }
+        guard header.id == id, header.engineVersion == nil || [1, 2].contains(header.engineVersion!) else { throw HarborleafError.engine(L("会话 ID 或引擎版本无效，拒绝接管。")) }
         return header.engineVersion ?? 1
     }
     private struct SessionHeader: Decodable { let id: UUID; let engineVersion: Int? }
@@ -812,7 +812,7 @@ public actor MountEngine {
         try MountPathSafety.validateLocation(URL(fileURLWithPath: record.mountPath, isDirectory: true), paths: paths)
         guard record.id == id, record.engineVersion == nil || record.engineVersion == 1,
               LegacyMountEngine.compatibleBinary(record.binaryPath, with: binaryURL) else {
-            throw HarborleafError.engine("旧迁移备份校验失败，已保留原文件。")
+            throw HarborleafError.engine(L("旧迁移备份校验失败，已保留原文件。"))
         }
         return record
     }
@@ -822,7 +822,7 @@ public actor MountEngine {
               record.storePath == paths.offline(id).path, record.nfsPort > 0, record.controlPort > 0,
               record.nfsPort != record.controlPort, record.identity.count == 64,
               record.exportName.map(NFSExportName.isValid) ?? true else {
-            throw HarborleafError.engine("离线会话路径、版本或端口无效，拒绝接管。")
+            throw HarborleafError.engine(L("离线会话路径、版本或端口无效，拒绝接管。"))
         }
         // Validate the authentication material even for a dead child.
         _ = try OfflineControl(port: record.controlPort, token: record.token, volumeID: id, pid: max(1, record.pid)).request("status")
@@ -831,13 +831,13 @@ public actor MountEngine {
         guard record.id == id, record.engineVersion == nil || record.engineVersion == 1,
               paths.validSessionMountPath(record.mountPath, id: id), LegacyMountEngine.compatibleBinary(record.binaryPath, with: binaryURL),
               record.nfsPort > 0, record.rcPort > 0, record.nfsPort != record.rcPort, record.rcToken.count >= 32 else {
-            throw HarborleafError.engine("旧会话路径或身份校验失败，拒绝接管。")
+            throw HarborleafError.engine(L("旧会话路径或身份校验失败，拒绝接管。"))
         }
     }
     private static func privateLog(_ url: URL) throws -> FileHandle {
         let descriptor = open(url.path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
-        guard descriptor >= 0 else { throw HarborleafError.engine("无法打开私有离线日志。") }
-        guard fchmod(descriptor, mode_t(0o600)) == 0 else { close(descriptor); throw HarborleafError.engine("无法保护离线日志。") }
+        guard descriptor >= 0 else { throw HarborleafError.engine(L("无法打开私有离线日志。")) }
+        guard fchmod(descriptor, mode_t(0o600)) == 0 else { close(descriptor); throw HarborleafError.engine(L("无法保护离线日志。")) }
         return FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
     }
 
@@ -857,8 +857,8 @@ public actor MountEngine {
             do {
                 result = try await ProcessRunner.run(executable: URL(fileURLWithPath: "/usr/bin/ssh", isDirectory: false), arguments: ["-G"] + ssh.arguments, timeout: 8)
             } catch is CancellationError { throw CancellationError() }
-            catch { throw HarborleafError.invalid("无法解析 OpenSSH 有效目标配置。") }
-            guard result.status == 0 else { throw HarborleafError.invalid("无法解析 OpenSSH 有效目标配置。") }
+            catch { throw HarborleafError.invalid(L("无法解析 OpenSSH 有效目标配置。")) }
+            guard result.status == 0 else { throw HarborleafError.invalid(L("无法解析 OpenSSH 有效目标配置。")) }
             let keys = Set(["hostname", "user", "port", "identityfile", "proxyjump", "controlpath",
                             "proxycommand", "identityagent", "certificatefile"])
             var effective: [String: String] = [:]
@@ -868,7 +868,7 @@ public actor MountEngine {
                 let key = String(pair[0]), value = String(pair[1])
                 effective[key] = effective[key].map { $0 + "\n" + value } ?? value
             }
-            guard effective["hostname"] != nil, effective["user"] != nil, effective["port"] != nil else { throw HarborleafError.invalid("OpenSSH 有效目标配置不完整。") }
+            guard effective["hostname"] != nil, effective["user"] != nil, effective["port"] != nil else { throw HarborleafError.invalid(L("OpenSSH 有效目标配置不完整。")) }
             target.merge(effective) { _, value in value }
             sshIdentity = effective
         } else {

@@ -20,11 +20,6 @@ final class HarborleafFinderSync: FIFinderSync {
         super.init()
         onMain {
             record("init", detail: FinderEnvironment.appGroup)
-            let controller = FIFinderSyncController.default()
-            for badge in FinderBadge.allCases {
-                controller.setBadgeImage(BadgeImages.image(for: badge), label: badge.label,
-                                         forBadgeIdentifier: badge.rawValue)
-            }
             // Even an absent snapshot must register an empty directory set.
             reloadSnapshot(force: true)
             let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
@@ -88,7 +83,7 @@ final class HarborleafFinderSync: FIFinderSync {
                 menu.addItem(header)
             }
             for action in FinderAction.allCases {
-                let item = NSMenuItem(title: action.title, action: #selector(performCommand(_:)), keyEquivalent: "")
+                let item = NSMenuItem(title: action.title(english: snapshot.english), action: #selector(performCommand(_:)), keyEquivalent: "")
                 item.target = self
                 // A command queued while the app is not running would run at
                 // some later launch, long after the user chose it.
@@ -128,7 +123,7 @@ final class HarborleafFinderSync: FIFinderSync {
             }
             do {
                 let command = FinderCommand(action: selection.action, paths: paths)
-                try FinderCommandQueue.enqueue(command, container: container)
+                try FinderCommandQueue.enqueue(command, container: container, english: snapshot.english)
                 record("commandQueued", paths: paths, detail: "\(command.action.rawValue) \(command.id.uuidString)")
             } catch {
                 record("commandError", detail: error.localizedDescription)
@@ -162,6 +157,13 @@ final class HarborleafFinderSync: FIFinderSync {
             updated = .empty
         }
         let rootsChanged = force || snapshot.roots != updated.roots
+        if force || snapshot.english != updated.english {
+            let controller = FIFinderSyncController.default()
+            for badge in FinderBadge.allCases {
+                controller.setBadgeImage(BadgeImages.image(for: badge), label: badge.label(english: updated.english),
+                                         forBadgeIdentifier: badge.rawValue)
+            }
+        }
         snapshot = updated
         stale = updated.isStale()
         // Clear removed-root badges while their old directory registration is

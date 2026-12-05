@@ -14,15 +14,15 @@ public struct OpenSSHOptions: Codable, Equatable, Sendable {
     public func validate() throws {
         let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-:[]")
         guard !host.isEmpty, !host.hasPrefix("-"), host.unicodeScalars.allSatisfy(allowed.contains) else {
-            throw HarborleafError.invalid("请输入 SSH 配置中的主机别名或主机名，不含用户名、空格或命令参数。")
+            throw HarborleafError.invalid(L("请输入 SSH 配置中的主机别名或主机名，不含用户名、空格或命令参数。"))
         }
         for path in [configFile, controlPath] {
             guard !path.contains("\0"), !path.contains("\n"), !path.contains("\r") else {
-                throw HarborleafError.invalid("SSH 配置路径不能包含换行或空字符。")
+                throw HarborleafError.invalid(L("SSH 配置路径不能包含换行或空字符。"))
             }
         }
         if !configFile.isEmpty && !FileManager.default.isReadableFile(atPath: expandedPath(configFile)) {
-            throw HarborleafError.invalid("找不到或无法读取指定的 SSH config 文件。")
+            throw HarborleafError.invalid(L("找不到或无法读取指定的 SSH config 文件。"))
         }
     }
 

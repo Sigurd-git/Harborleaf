@@ -1,5 +1,7 @@
 # Harborleaf
 
+[English](README.en.md)
+
 *Mount WebDAV, FTP / FTPS and SFTP folders in Finder. Files you keep on your Mac stay usable offline and upload when you reconnect.*
 
 Harborleaf 让 WebDAV、FTP / FTPS 和 SFTP 服务器上的文件夹出现在 Finder 里。设为“断网也能用”并且已经完整下载到这台 Mac 的文件，断网时仍能打开和保存，恢复联网后自动上传到服务器。没有完整下载的文件断网时打不开。连到的服务器地址和上次不一样时，同步会暂停：已下载的文件仍可打开，在恢复同步之前不能保存到原位置。

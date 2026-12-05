@@ -91,14 +91,14 @@ struct OfflineAction: Codable, Sendable {
 
     func validate() throws {
         guard ["pin", "unpin", "evict", "pause", "resume", "retry", "sync", "import", "resolve", "flush", "shutdown", "delete", "restore", "export"].contains(action) else {
-            throw HarborleafError.invalid("未知离线服务操作。")
+            throw HarborleafError.invalid(L("未知离线服务操作。"))
         }
         if action == "export" {
             guard let path else { throw FileIntegrationError.invalidPath }
             try MountPathSafety.validateSyntax(path)
         } else if let path { try OfflineControl.validatePath(path) }
         if ["pin", "unpin", "evict", "sync", "import", "delete"].contains(action), path == nil {
-            throw HarborleafError.invalid("该操作需要连接根目录内的相对路径。")
+            throw HarborleafError.invalid(L("该操作需要连接根目录内的相对路径。"))
         }
         if action == "delete" {
             guard path?.isEmpty == false else { throw FileIntegrationError.invalidPath }
@@ -111,14 +111,14 @@ struct OfflineAction: Codable, Sendable {
             guard let source, source.hasPrefix("/"), !source.contains("\0"),
                   !source.contains("\n"), !source.contains("\r"),
                   !source.split(separator: "/").contains(where: { $0 == ".." || $0 == "." }) else {
-                throw HarborleafError.invalid("导入源必须是本地绝对路径。")
+                throw HarborleafError.invalid(L("导入源必须是本地绝对路径。"))
             }
-        } else if source != nil { throw HarborleafError.invalid("只有导入操作接受本地源路径。") }
+        } else if source != nil { throw HarborleafError.invalid(L("只有导入操作接受本地源路径。")) }
         if action == "resolve" {
             guard let operationID, UUID(uuidString: operationID) != nil,
                   let resolution, !resolution.isEmpty, resolution.count <= 64,
                   resolution.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || "_-".unicodeScalars.contains($0) }) else {
-                throw HarborleafError.invalid("冲突处理需要有效的操作 UUID 和处理方式。")
+                throw HarborleafError.invalid(L("冲突处理需要有效的操作 UUID 和处理方式。"))
             }
         }
     }
@@ -151,7 +151,7 @@ struct OfflineControl: Sendable {
         guard !path.hasPrefix("/"), !path.contains("\\"), !path.contains("\0"), !path.contains("\n"), !path.contains("\r"),
               !path.split(separator: "/", omittingEmptySubsequences: false).contains(where: { $0 == "." || $0 == ".." }),
               path.isEmpty || !path.split(separator: "/", omittingEmptySubsequences: false).contains("") else {
-            throw HarborleafError.invalid("路径必须是连接根目录内的相对路径，不能包含 . 或 ..。")
+            throw HarborleafError.invalid(L("路径必须是连接根目录内的相对路径，不能包含 . 或 ..。"))
         }
     }
 
@@ -160,7 +160,7 @@ struct OfflineControl: Sendable {
               token.unicodeScalars.allSatisfy({ CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/=_-").contains($0) }),
               ["status", "action", "trash"].contains(endpoint), (body?.count ?? 0) <= 1_048_576,
               timeout > 0, timeout <= 1800 else {
-            throw HarborleafError.invalid("离线控制地址、认证或请求大小无效。")
+            throw HarborleafError.invalid(L("离线控制地址、认证或请求大小无效。"))
         }
         var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/v1/\(endpoint)")!)
         request.httpMethod = body == nil ? "GET" : "POST"
@@ -173,16 +173,16 @@ struct OfflineControl: Sendable {
 
     private func call<T: Decodable>(_ endpoint: String, body: Data? = nil, timeout: TimeInterval = 5, as: T.Type = T.self) async throws -> T {
         let (data, response) = try await session.data(for: request(endpoint, body: body, timeout: timeout))
-        guard data.count <= 16_777_216 else { throw HarborleafError.engine("离线控制响应超过大小限制。") }
+        guard data.count <= 16_777_216 else { throw HarborleafError.engine(L("离线控制响应超过大小限制。")) }
         guard let http = response as? HTTPURLResponse, http.url?.host == "127.0.0.1", http.url?.port == Int(port),
               (200..<300).contains(http.statusCode) else {
             // Never echo arbitrary remote diagnostics: they may contain secrets.
             if (response as? HTTPURLResponse)?.statusCode == 401 {
-                throw HarborleafError.engine("离线控制认证失败（unauthorized）。")
+                throw HarborleafError.engine(L("离线控制认证失败（unauthorized）。"))
             }
             if (response as? HTTPURLResponse)?.statusCode == 409 {
                 switch (try? JSONDecoder().decode(ControlError.self, from: data))?.code {
-                case "identity_changed": throw HarborleafError.invalid("SSH 设置和上次连接时仍然不一样，所以还不能继续同步。如果只是换了计算节点、文件夹还是原来那个，请选“核对并恢复同步”。")
+                case "identity_changed": throw HarborleafError.invalid(L("SSH 设置和上次连接时仍然不一样，所以还不能继续同步。如果只是换了计算节点、文件夹还是原来那个，请选“核对并恢复同步”。"))
                 case "exists": throw FileIntegrationError.collision
                 case "needs_network": throw FileIntegrationError.needsNetwork
                 case "busy": throw FileIntegrationError.busy
@@ -199,7 +199,7 @@ struct OfflineControl: Sendable {
                 default: throw FileIntegrationError.rejected
                 }
             }
-            throw HarborleafError.engine("离线控制失败，请检查服务状态后重试。")
+            throw HarborleafError.engine(L("离线控制失败，请检查服务状态后重试。"))
         }
         return try JSONDecoder().decode(T.self, from: data)
     }
@@ -207,7 +207,7 @@ struct OfflineControl: Sendable {
     func status() async throws -> OfflineStatus {
         let status: OfflineStatus = try await call("status")
         guard status.version == 2, status.pid == pid, status.volumeID == volumeID else {
-            throw HarborleafError.engine("离线服务版本、PID 或卷 ID 与会话不一致，拒绝操作。")
+            throw HarborleafError.engine(L("离线服务版本、PID 或卷 ID 与会话不一致，拒绝操作。"))
         }
         return status
     }
@@ -218,7 +218,7 @@ struct OfflineControl: Sendable {
         _ = try await status()
         let timeout: TimeInterval = ["import", "delete", "evict"].contains(action.action) ? 1800 : (action.action == "resume" ? 30 : 5)
         let result: ActionResult = try await call("action", body: JSONEncoder().encode(action), timeout: timeout)
-        guard result.ok else { throw HarborleafError.engine("离线服务未确认操作成功。") }
+        guard result.ok else { throw HarborleafError.engine(L("离线服务未确认操作成功。")) }
         return result.eviction
     }
 
@@ -230,7 +230,7 @@ struct OfflineControl: Sendable {
         do {
             receipt = try await call("action", body: JSONEncoder().encode(action), timeout: 1800)
         } catch FileIntegrationError.rejected {
-            throw HarborleafError.engine("未能完成导出。请选择可写的本机文件夹，并核对可用空间。")
+            throw HarborleafError.engine(L("未能完成导出。请选择可写的本机文件夹，并核对可用空间。"))
         }
         let directory = URL(fileURLWithPath: receipt.directory, isDirectory: true).standardizedFileURL
         guard receipt.ok, receipt.directory.hasPrefix("/"), receipt.completeFiles >= 0, receipt.incompleteFiles >= 0,

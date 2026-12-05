@@ -53,8 +53,10 @@ base="Harborleaf-$version-$arch"
 if [[ "$mode" == local ]]; then
   base="$base-local"
   provenance="此包用于本机试用，发行签名及公证状态见正式 Release。"
+  provenance_en="This preview uses ad hoc signing and has not been notarized by Apple."
 else
   provenance="此包使用 Developer ID 签名并通过 Apple 公证。"
+  provenance_en="This package is signed with Developer ID and notarized by Apple."
 fi
 
 release_url=https://github.com/Sigurd-git/Harborleaf/releases
@@ -83,8 +85,8 @@ stage="$lock/package"
 mkdir -p "$stage/Documentation/docs"
 /usr/bin/ditto "$app" "$stage/Harborleaf.app"
 ln -s /Applications "$stage/Applications"
-cp README.md CHANGELOG.md LICENSE "$stage/Documentation/"
-cp docs/guide.md docs/troubleshooting.md docs/linux.md "$stage/Documentation/docs/"
+cp README.md README.en.md CHANGELOG.md LICENSE "$stage/Documentation/"
+cp docs/{guide,troubleshooting,linux}{,.en}.md "$stage/Documentation/docs/"
 cp "$manifest" "$stage/Documentation/build-manifest.json"
 cat > "$stage/安装与迁移.md" <<INSTRUCTIONS
 # Harborleaf $version 安装与迁移
@@ -95,7 +97,21 @@ $provenance
 
 从更名前的版本迁移时，先在旧应用里同步或导出未上传的修改，断开所有连接并退出，备份配置和数据，再把 Harborleaf.app 拖入「应用程序」。首次打开后需要重新建立连接并启用 Finder 扩展。详细步骤见[从旧版更新](Documentation/docs/guide.md#update)。
 
-[首次使用与迁移](Documentation/docs/guide.md) · [按提示排错](Documentation/docs/troubleshooting.md) · [更新日志](Documentation/CHANGELOG.md)
+[首次使用与迁移](Documentation/docs/guide.md) · [按提示排错](Documentation/docs/troubleshooting.md) · [更新日志](Documentation/CHANGELOG.md) · [English](<Install and Upgrade.md>)
+
+INSTRUCTIONS
+cat > "$stage/Install and Upgrade.md" <<INSTRUCTIONS
+# Harborleaf $version Installation and Upgrades
+
+Build $build for $arch. Minimum deployment target is macOS $minimum. See the changelog for the versions tested.
+
+$provenance_en
+
+Drag Harborleaf.app to Applications. Open **Harborleaf → Settings → 通用 (General) → 语言 (Language)** and choose **English**.
+
+Before upgrading, finish pending uploads or export them, disconnect all connections, and quit. If you are moving from the app's old name, back up its data first and recreate your connections in Harborleaf.
+
+[User Guide](Documentation/docs/guide.en.md) · [Troubleshooting](Documentation/docs/troubleshooting.en.md) · [Changelog](Documentation/CHANGELOG.md) · [简体中文](安装与迁移.md)
 
 INSTRUCTIONS
 

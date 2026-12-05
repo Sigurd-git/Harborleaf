@@ -4,6 +4,7 @@ import SwiftUI
 /// One place for "something needs you": a paused connection and files that were
 /// changed in two places. Every action says in plain words what it will do.
 struct RecoveryPanel: View {
+    @Environment(\.harborleafLocalizer) private var L
     @ObservedObject var model: AppModel
     let profile: ConnectionProfile
     @Environment(\.dismiss) private var dismiss
@@ -20,7 +21,7 @@ struct RecoveryPanel: View {
                 SymbolDisc(symbol: titleSymbol, size: 40, color: titleColor)
                 Text(title).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
                 Spacer()
-                Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L("完成")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
@@ -34,10 +35,10 @@ struct RecoveryPanel: View {
                         }
                         if snapshot.conflicts > 0 { conflicts(snapshot) }
                         if !snapshot.identityBlocked, snapshot.conflicts == 0, model.recoveryResults[profile.id] == nil {
-                            Notice("这个连接现在没有需要你处理的事情。", symbol: "checkmark.circle.fill", color: Theme.accent)
+                            Notice(L("这个连接现在没有需要你处理的事情。"), symbol: "checkmark.circle.fill", color: Theme.accent)
                         }
                     } else {
-                        Text("正在读取连接状态…").foregroundStyle(.secondary)
+                        Text(L("正在读取连接状态…")).foregroundStyle(.secondary)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -47,36 +48,36 @@ struct RecoveryPanel: View {
                     Text(message).font(.callout).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
-                Button { model.showTroubleshooting() } label: { Label("查看帮助", systemImage: "questionmark.circle") }
+                Button { model.showTroubleshooting() } label: { Label(L("查看帮助"), systemImage: "questionmark.circle") }
                     .buttonStyle(.link)
             }
         }.padding(24).frame(width: 720, height: 600).tint(Theme.accent)
-        .confirmationDialog("核对并恢复“\(profile.name)”的同步？", isPresented: $confirmingDirectory, titleVisibility: .visible) {
-            Button("开始核对") { Task { await model.perform(.rebindSharedDirectory, id: profile.id) } }
-            Button("取消", role: .cancel) {}
+        .confirmationDialog(L("核对并恢复“\(profile.name)”的同步？"), isPresented: $confirmingDirectory, titleVisibility: .visible) {
+            Button(L("开始核对")) { Task { await model.perform(.rebindSharedDirectory, id: profile.id) } }
+            Button(L("取消"), role: .cancel) {}
         } message: {
-            Text("请确认账号和文件夹都和以前一样，只是换了连接的节点。\n\nHarborleaf 会先暂时断开这个连接，逐个核对已下载的文件，通过后自动重新连上。这几分钟里，Finder 中的这个文件夹会暂时消失。服务器上的文件不会被改动。")
+            Text(L("请确认账号和文件夹都和以前一样，只是换了连接的节点。\n\nHarborleaf 会先暂时断开这个连接，逐个核对已下载的文件，通过后自动重新连上。这几分钟里，Finder 中的这个文件夹会暂时消失。服务器上的文件不会被改动。"))
         }
         // `batch` was fixed when the dialog opened: what is carried out is exactly what the dialog lists.
-        .confirmationDialog("按建议处理这 \(batch.entries.count) 个文件？", isPresented: $confirmingAll, titleVisibility: .visible) {
-            Button("同意并处理") {
+        .confirmationDialog(L("按建议处理这 \(batch.entries.count) 个文件？"), isPresented: $confirmingAll, titleVisibility: .visible) {
+            Button(L("同意并处理")) {
                 let approved = batch.entries
                 Task { await model.applyAdvice(approved, connectionID: profile.id) }
             }
-            Button("取消", role: .cancel) {}
+            Button(L("取消"), role: .cancel) {}
         } message: {
             Text(ConflictApproval.summary(batch))
         }
         .alert(item: $model.notice) { notice in
-            Alert(title: Text(notice.title), message: Text(notice.message), dismissButton: .default(Text("知道了")))
+            Alert(title: Text(notice.title), message: Text(notice.message), dismissButton: .default(Text(L("知道了"))))
         }
     }
 
     private var title: String {
         guard let snapshot else { return profile.name }
-        if snapshot.identityBlocked { return "“\(profile.name)”的同步暂停了" }
-        if snapshot.conflicts > 0 { return "“\(profile.name)”有 \(snapshot.conflicts) 个文件等你选择" }
-        return "“\(profile.name)”一切正常"
+        if snapshot.identityBlocked { return L("“\(profile.name)”的同步暂停了") }
+        if snapshot.conflicts > 0 { return L("“\(profile.name)”有 \(snapshot.conflicts) 个文件等你选择") }
+        return L("“\(profile.name)”一切正常")
     }
 
     private var titleSymbol: String {
@@ -93,10 +94,10 @@ struct RecoveryPanel: View {
     private var pausedExplanation: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(profile.usesOpenSSH
-                 ? "Harborleaf 发现这次连到的服务器地址和上次不一样，比如换了一个计算节点。为了不把文件存到错误的地方，它先暂停了同步。"
-                 : "Harborleaf 发现这个连接的服务器设置和上次不一样。为了不把文件存到错误的地方，它先暂停了同步。")
+                 ? L("Harborleaf 发现这次连到的服务器地址和上次不一样，比如换了一个计算节点。为了不把文件存到错误的地方，它先暂停了同步。")
+                 : L("Harborleaf 发现这个连接的服务器设置和上次不一样。为了不把文件存到错误的地方，它先暂停了同步。"))
                 .font(.callout).fixedSize(horizontal: false, vertical: true)
-            Notice("你的文件是安全的：已经下载的文件照常可以打开，只是新的修改暂时不会上传。", symbol: "checkmark.shield.fill", color: Theme.accent)
+            Notice(L("你的文件是安全的：已经下载的文件照常可以打开，只是新的修改暂时不会上传。"), symbol: "checkmark.shield.fill", color: Theme.accent)
         }
     }
 
@@ -105,10 +106,10 @@ struct RecoveryPanel: View {
         let waiting = snapshot.queued + snapshot.uploading
         let notReady = max(0, snapshot.pinTotal - snapshot.pinReady)
         return VStack(alignment: .leading, spacing: 6) {
-            if let downloaded { fact(true, "\(downloaded.formatted()) 个文件已下载到这台 Mac，可以照常打开") }
-            fact(waiting == 0, waiting == 0 ? "没有还没上传的修改" : "有 \(waiting) 项修改还没上传，恢复同步后会继续")
-            if snapshot.conflicts > 0 { fact(false, "有 \(snapshot.conflicts) 个文件两边都改过，等你在下面选择") }
-            if notReady > 0 { fact(false, "有 \(notReady) 项“离线可用”的内容还没下载完，恢复同步后会继续") }
+            if let downloaded { fact(true, L("\(downloaded.formatted()) 个文件已下载到这台 Mac，可以照常打开")) }
+            fact(waiting == 0, waiting == 0 ? L("没有还没上传的修改") : L("有 \(waiting) 项修改还没上传，恢复同步后会继续"))
+            if snapshot.conflicts > 0 { fact(false, L("有 \(snapshot.conflicts) 个文件两边都改过，等你在下面选择")) }
+            if notReady > 0 { fact(false, L("有 \(notReady) 项“离线可用”的内容还没下载完，恢复同步后会继续")) }
         }.font(.callout).inset(padding: 14)
     }
 
@@ -120,34 +121,34 @@ struct RecoveryPanel: View {
     }
 
     @ViewBuilder private func choices(_ snapshot: MountSnapshot) -> some View {
-        let unavailable = snapshot.phase != .mounted ? "这个连接还没有连上。请先在主窗口点“连接”，再回到这里。" : nil
+        let unavailable = snapshot.phase != .mounted ? L("这个连接还没有连上。请先在主窗口点“连接”，再回到这里。") : nil
         VStack(alignment: .leading, spacing: 12) {
-            Text("接下来怎么做？选符合你情况的一项").font(.headline)
+            Text(L("接下来怎么做？选符合你情况的一项")).font(.headline)
             if profile.usesOpenSSH {
                 ChoiceCard(
                     symbol: "arrow.triangle.2.circlepath", recommended: !snapshot.hasLocalChanges,
-                    title: "还是原来那个文件夹，只是换了节点",
-                    detail: "Harborleaf 会把这台 Mac 上已下载的文件和服务器上的逐个核对，通过后恢复同步。服务器上被改过或删掉的文件会自动跟着更新。整个过程只读取，不改动服务器上的任何文件，大约需要几分钟。",
-                    button: "核对并恢复同步",
+                    title: L("还是原来那个文件夹，只是换了节点"),
+                    detail: L("Harborleaf 会把这台 Mac 上已下载的文件和服务器上的逐个核对，通过后恢复同步。服务器上被改过或删掉的文件会自动跟着更新。整个过程只读取，不改动服务器上的任何文件，大约需要几分钟。"),
+                    button: L("核对并恢复同步"),
                     blocked: unavailable ?? (snapshot.hasLocalChanges
-                        ? "还不能用：这台 Mac 上有没上传的修改或没选择的冲突。请先处理下面的冲突，或用最后一项把修改保存到这台 Mac。" : nil),
+                        ? L("还不能用：这台 Mac 上有没上传的修改或没选择的冲突。请先处理下面的冲突，或用最后一项把修改保存到这台 Mac。") : nil),
                     busy: busy) { confirmingDirectory = true }
             }
             ChoiceCard(
                 symbol: "arrow.uturn.backward", recommended: false,
-                title: profile.usesOpenSSH ? "我已经把 SSH 设置改回原来的样子" : "我已经把服务器设置改回原来的样子",
-                detail: "如果设置被改动过，现在已经改回去了，让 Harborleaf 重新检查一次。检查通过就会继续同步。",
-                button: "重新检查", blocked: unavailable, busy: busy) {
+                title: profile.usesOpenSSH ? L("我已经把 SSH 设置改回原来的样子") : L("我已经把服务器设置改回原来的样子"),
+                detail: L("如果设置被改动过，现在已经改回去了，让 Harborleaf 重新检查一次。检查通过就会继续同步。"),
+                button: L("重新检查"), blocked: unavailable, busy: busy) {
                     Task { await model.perform(.resume, id: profile.id) }
                 }
             if snapshot.hasLocalChanges {
                 ChoiceCard(
                     symbol: "square.and.arrow.down", recommended: false,
-                    title: "先把还没上传的修改保存到这台 Mac",
-                    detail: "把还没上传的文件复制到你选的一个普通文件夹里。这样无论之后怎么处理，这些修改都不会丢。",
-                    button: "选择文件夹并保存…", blocked: unavailable, busy: busy) { model.chooseExport(profile.id) }
+                    title: L("先把还没上传的修改保存到这台 Mac"),
+                    detail: L("把还没上传的文件复制到你选的一个普通文件夹里。这样无论之后怎么处理，这些修改都不会丢。"),
+                    button: L("选择文件夹并保存…"), blocked: unavailable, busy: busy) { model.chooseExport(profile.id) }
             }
-            Text("正在编辑的文档，也可以直接在编辑软件里用“另存为”存到这台 Mac 的其他文件夹。")
+            Text(L("正在编辑的文档，也可以直接在编辑软件里用“另存为”存到这台 Mac 的其他文件夹。"))
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -162,30 +163,30 @@ struct RecoveryPanel: View {
 
     /// Says when it happened: the result stays on screen for a while afterwards.
     static func headline(_ outcome: RecoveryOutcome) -> String {
-        "同步已在 \(outcome.finishedAt.formatted(date: .omitted, time: .shortened)) 恢复"
+        HarborleafCore.L("同步已在 \(outcome.finishedAt.formatted(date: .omitted, time: .shortened)) 恢复")
     }
 
     /// Only what the check found at that moment, in the past tense. Nothing
     /// here promises what will happen next, so it cannot go out of date.
     static func summary(_ report: SharedDirectoryVerification) -> String {
-        var parts = ["当时核对了 \(report.verifiedFiles.formatted()) 个文件（\(DisplayFormat.bytes(report.verifiedBytes))），内容都和服务器上的一致。"]
-        if report.remoteUpdatedFiles > 0 { parts.append("服务器上有 \(report.remoteUpdatedFiles.formatted()) 个文件在暂停期间更新过，这台 Mac 已改用它们的新版本。") }
-        if report.remoteRemovedItems > 0 { parts.append("有 \(report.remoteRemovedItems.formatted()) 个文件或文件夹在暂停期间已从服务器上删除，这台 Mac 上也随之移除。") }
+        var parts = [HarborleafCore.L("当时核对了 \(report.verifiedFiles.formatted()) 个文件（\(DisplayFormat.bytes(report.verifiedBytes))），内容都和服务器上的一致。")]
+        if report.remoteUpdatedFiles > 0 { parts.append(HarborleafCore.L("服务器上有 \(report.remoteUpdatedFiles.formatted()) 个文件在暂停期间更新过，这台 Mac 已改用它们的新版本。")) }
+        if report.remoteRemovedItems > 0 { parts.append(HarborleafCore.L("有 \(report.remoteRemovedItems.formatted()) 个文件或文件夹在暂停期间已从服务器上删除，这台 Mac 上也随之移除。")) }
         return parts.joined(separator: "")
     }
 
     private func conflicts(_ snapshot: MountSnapshot) -> some View {
         let items = snapshot.transferItems.filter { $0.state == "conflict" }
         return VStack(alignment: .leading, spacing: 10) {
-            Text("两边都改过的文件").font(.headline)
-            Text("同一个文件在服务器上和这台 Mac 上都被改过。两个版本都还在，请为每个文件选一个处理方式。")
+            Text(L("两边都改过的文件")).font(.headline)
+            Text(L("同一个文件在服务器上和这台 Mac 上都被改过。两个版本都还在，请为每个文件选一个处理方式。"))
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             let ready = model.adviceBatch(profile.id)
             if ready.entries.count > 1 {
                 HStack {
-                    Label("有 \(ready.entries.count) 个文件的建议可以一起处理", systemImage: "sparkles").font(.callout)
+                    Label(L("有 \(ready.entries.count) 个文件的建议可以一起处理"), systemImage: "sparkles").font(.callout)
                     Spacer()
-                    Button("全部按建议处理…") { batch = ready; confirmingAll = true }.buttonStyle(.borderedProminent)
+                    Button(L("全部按建议处理…")) { batch = ready; confirmingAll = true }.buttonStyle(.borderedProminent)
                         .disabled(busy || snapshot.phase != .mounted)
                 }.padding(12).background(Theme.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
@@ -193,7 +194,7 @@ struct RecoveryPanel: View {
                 ConflictDetails(model: model, profile: profile, snapshot: snapshot, item: item).card(padding: 14)
             }
             if items.count < snapshot.conflicts {
-                Text("这里先显示 \(items.count) 个，共 \(snapshot.conflicts) 个。处理完这些后，其余的会接着出现。")
+                Text(L("这里先显示 \(items.count) 个，共 \(snapshot.conflicts) 个。处理完这些后，其余的会接着出现。"))
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -203,6 +204,7 @@ struct RecoveryPanel: View {
 /// A choice the user can read like a sentence: what the situation is, what
 /// will happen, and when it cannot be used, why not.
 private struct ChoiceCard: View {
+    @Environment(\.harborleafLocalizer) private var L
     let symbol: String
     let recommended: Bool
     let title: String
@@ -218,7 +220,7 @@ private struct ChoiceCard: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     Text(title).font(.callout.weight(.semibold))
-                    if recommended { Chip(text: "最常见", color: Theme.accent) }
+                    if recommended { Chip(text: L("最常见"), color: Theme.accent) }
                 }
                 Text(detail).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 if let blocked {
@@ -240,6 +242,7 @@ private struct ChoiceCard: View {
 }
 
 struct ConflictDetails: View {
+    @Environment(\.harborleafLocalizer) private var L
     @ObservedObject var model: AppModel
     @ObservedObject private var settings: AppSettings
     let profile: ConnectionProfile
@@ -258,8 +261,8 @@ struct ConflictDetails: View {
     private var isDelete: Bool { item.kind == "delete" }
     private var advice: ConflictAdviceState? { model.currentAdvice(item) }
     private var unavailable: String? {
-        if snapshot.phase != .mounted { return "这个连接还没有连上，请先在主窗口点“连接”。" }
-        if profile.readOnly { return "这个连接是只读的，不能在这里处理冲突。" }
+        if snapshot.phase != .mounted { return L("这个连接还没有连上，请先在主窗口点“连接”。") }
+        if profile.readOnly { return L("这个连接是只读的，不能在这里处理冲突。") }
         return nil
     }
     private var keepLocalBlocked: String? {
@@ -272,35 +275,35 @@ struct ConflictDetails: View {
                 SymbolDisc(symbol: item.isDirectory ? "folder" : "doc", size: 32)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(fileName).font(.callout.weight(.semibold)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                    Text(folder.isEmpty ? "在这个连接的最外层" : "在“\(folder)”文件夹里").font(.caption).foregroundStyle(.secondary)
+                    Text(folder.isEmpty ? L("在这个连接的最外层") : L("在“\(folder)”文件夹里")).font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     if isDelete {
-                        Text("你在这台 Mac 上删除了它，但服务器上的它之后又被改过。").font(.caption).foregroundStyle(.orange)
+                        Text(L("你在这台 Mac 上删除了它，但服务器上的它之后又被改过。")).font(.caption).foregroundStyle(.orange)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
             // The two versions side by side, so they can be compared at a glance.
             HStack(alignment: .top, spacing: 8) {
-                version("server.rack", "服务器上的版本", item.conflictOriginal,
-                        note: "就在原来的位置", newer: newer(item.conflictOriginal, than: item.conflictCopy))
+                version("server.rack", L("服务器上的版本"), item.conflictOriginal,
+                        note: L("就在原来的位置"), newer: newer(item.conflictOriginal, than: item.conflictCopy))
                 if let copy = item.conflictCopy {
-                    version("laptopcomputer", "这台 Mac 上的版本", copy,
-                            note: "已另存为旁边的副本：" + (copy.path as NSString).lastPathComponent, newer: newer(copy, than: item.conflictOriginal))
+                    version("laptopcomputer", L("这台 Mac 上的版本"), copy,
+                            note: L("已另存为旁边的副本：") + (copy.path as NSString).lastPathComponent, newer: newer(copy, than: item.conflictOriginal))
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
             adviceView
             HStack(spacing: 8) {
-                Button(isDelete ? "保留服务器上的文件" : "用服务器上的版本") { resolve("keepRemote") }
-                Button(isDelete ? "仍然删除…" : "用这台 Mac 上的版本…") { confirmOverwrite() }
+                Button(isDelete ? L("保留服务器上的文件") : L("用服务器上的版本")) { resolve("keepRemote") }
+                Button(isDelete ? L("仍然删除…") : L("用这台 Mac 上的版本…")) { confirmOverwrite() }
                     .disabled(keepLocalBlocked != nil)
-                if !isDelete { Button("两个都留着") { resolve("keepBoth") } }
+                if !isDelete { Button(L("两个都留着")) { resolve("keepBoth") } }
                 Spacer(minLength: 0)
                 Button {
                     model.revealFiles([item.conflictOriginal?.path ?? item.path, item.conflictCopy?.path].compactMap { $0 },
                                       connectionID: profile.id)
-                } label: { Label("在 Finder 里看看", systemImage: "folder") }.disabled(snapshot.phase != .mounted)
+                } label: { Label(L("在 Finder 里看看"), systemImage: "folder") }.disabled(snapshot.phase != .mounted)
             }.controlSize(.small).disabled(unavailable != nil || model.isBusy(profile.id))
             if let reason = unavailable ?? keepLocalBlocked {
                 Text(reason).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -310,9 +313,9 @@ struct ConflictDetails: View {
                     Button {
                         model.requestMerge(item, connectionID: profile.id)
                         showingMerge = true
-                    } label: { Label("让 \(settings.aiProvider.title) 把两个版本合在一起…", systemImage: "arrow.triangle.merge") }
+                    } label: { Label(L("让 \(settings.aiProvider.title) 把两个版本合在一起…"), systemImage: "arrow.triangle.merge") }
                         .controlSize(.small).disabled(unavailable != nil || model.isBusy(profile.id))
-                    Text("两边的修改都想留时用。先给你看合并结果，你同意后才保存。").font(.caption).foregroundStyle(.secondary)
+                    Text(L("两边的修改都想留时用。先给你看合并结果，你同意后才保存。")).font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -322,14 +325,14 @@ struct ConflictDetails: View {
         }
         // Asked again whenever either version changes, so advice never describes older files.
         .task(id: AppModel.adviceBasis(item) + item.id) { model.requestAdvice(item, connectionID: profile.id, automatic: true) }
-        .confirmationDialog(isDelete ? "仍然删除服务器上的这个文件？" : "用这台 Mac 上的版本替换服务器上的版本？",
+        .confirmationDialog(isDelete ? L("仍然删除服务器上的这个文件？") : L("用这台 Mac 上的版本替换服务器上的版本？"),
                             isPresented: $confirmingOverwrite, titleVisibility: .visible) {
             // Carried out only if both versions are still the ones this dialog was opened for.
-            Button(isDelete ? "删除" : "替换", role: .destructive) { resolve("keepLocal", basis: overwriteBasis) }
-            Button("取消", role: .cancel) {}
+            Button(isDelete ? L("删除") : L("替换"), role: .destructive) { resolve("keepLocal", basis: overwriteBasis) }
+            Button(L("取消"), role: .cancel) {}
         } message: {
-            Text(isDelete ? "服务器上的这个文件会被删除，之后无法通过 Harborleaf 找回。"
-                 : "服务器上现在的版本会被这台 Mac 上的版本替换。如果服务器上的文件在上传前又变了，Harborleaf 会再来问你。")
+            Text(isDelete ? L("服务器上的这个文件会被删除，之后无法通过 Harborleaf 找回。")
+                 : L("服务器上现在的版本会被这台 Mac 上的版本替换。如果服务器上的文件在上传前又变了，Harborleaf 会再来问你。"))
         }
     }
 
@@ -356,12 +359,12 @@ struct ConflictDetails: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(label).font(.callout.weight(.medium))
-                    if newer { Chip(text: "改得更晚", color: Theme.accent) }
+                    if newer { Chip(text: L("改得更晚"), color: Theme.accent) }
                 }
                 if let version, !version.isDirectory {
                     Text([DisplayFormat.bytes(version.size),
-                          version.modifiedAt > 0 ? "修改于 " + Date(timeIntervalSince1970: Double(version.modifiedAt)).formatted(date: .abbreviated, time: .shortened) : nil,
-                          version.complete ? nil : "还没有完整下载到这台 Mac"].compactMap { $0 }.joined(separator: " · "))
+                          version.modifiedAt > 0 ? L("修改于 ") + Date(timeIntervalSince1970: Double(version.modifiedAt)).formatted(date: .abbreviated, time: .shortened) : nil,
+                          version.complete ? nil : L("还没有完整下载到这台 Mac")].compactMap { $0 }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Text(note).font(.caption).foregroundStyle(.secondary)
@@ -378,7 +381,7 @@ struct ConflictDetails: View {
         case .loading(let usingAI):
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text(usingAI ? "正在请 \(settings.aiProvider.title) 看看这两个版本…" : "正在比较两个版本…")
+                Text(usingAI ? L("正在请 \(settings.aiProvider.title) 看看这两个版本…") : L("正在比较两个版本…"))
                     .font(.caption).foregroundStyle(.secondary)
             }
         case .ready(let advice):
@@ -388,7 +391,7 @@ struct ConflictDetails: View {
                 Label(message, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
-                Button("再试一次") { model.requestAdvice(item, connectionID: profile.id, automatic: false) }.controlSize(.small)
+                Button(L("再试一次")) { model.requestAdvice(item, connectionID: profile.id, automatic: false) }.controlSize(.small)
             }
         case .compared(let comparison):
             askRow(comparison)
@@ -400,14 +403,14 @@ struct ConflictDetails: View {
     @ViewBuilder private func askRow(_ comparison: ConflictEvidence.Comparison) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             if comparison == .different {
-                Text("两个版本的内容不一样。").font(.caption).foregroundStyle(.secondary)
+                Text(L("两个版本的内容不一样。")).font(.caption).foregroundStyle(.secondary)
             }
             if settings.aiAdvice {
                 Button { model.requestAdvice(item, connectionID: profile.id, automatic: false) } label: {
-                    Label("让 \(settings.aiProvider.title) 看看该留哪个", systemImage: "sparkles")
+                    Label(L("让 \(settings.aiProvider.title) 看看该留哪个"), systemImage: "sparkles")
                 }.controlSize(.small)
             } else {
-                SettingsLink { Label("拿不准？可以在设置里开启 AI 建议", systemImage: "sparkles") }
+                SettingsLink { Label(L("拿不准？可以在设置里开启 AI 建议"), systemImage: "sparkles") }
                     .buttonStyle(.link).font(.caption)
             }
         }
@@ -417,7 +420,7 @@ struct ConflictDetails: View {
         let fromAI: AIProvider? = { if case .ai(let provider) = advice.source { return provider }; return nil }()
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Label((fromAI.map { "\($0.title) 的建议：" } ?? "建议：") + choiceTitle(advice.recommendation),
+                Label((fromAI.map { L("\($0.title) 的建议：") } ?? L("建议：")) + choiceTitle(advice.recommendation),
                       systemImage: fromAI == nil ? "equal.circle" : "sparkles")
                     .font(.callout.weight(.semibold)).foregroundStyle(Theme.accent)
                 Chip(text: confidenceTitle(advice.confidence))
@@ -428,17 +431,17 @@ struct ConflictDetails: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             HStack(spacing: 10) {
-                Button { approve(advice) } label: { Label("同意，按建议处理", systemImage: "checkmark") }
+                Button { approve(advice) } label: { Label(L("同意，按建议处理"), systemImage: "checkmark") }
                     .buttonStyle(.borderedProminent).controlSize(.small)
                     .disabled(unavailable != nil || model.isBusy(profile.id) || (advice.recommendation == .keepLocal && keepLocalBlocked != nil))
                 if fromAI != nil {
-                    Button("重新询问") { model.requestAdvice(item, connectionID: profile.id, automatic: false) }
+                    Button(L("重新询问")) { model.requestAdvice(item, connectionID: profile.id, automatic: false) }
                         .buttonStyle(.link).font(.caption)
                 }
                 Spacer(minLength: 0)
             }.padding(.top, 2)
-            Text(fromAI == nil ? "由 Harborleaf 在这台 Mac 上比较得出，没有发送任何内容。"
-                 : "AI 的判断可能出错。你点“同意”之后才会处理；不同意就用下面的按钮自己选。")
+            Text(fromAI == nil ? L("由 Harborleaf 在这台 Mac 上比较得出，没有发送任何内容。")
+                 : L("AI 的判断可能出错。你点“同意”之后才会处理；不同意就用下面的按钮自己选。"))
                 .font(.caption2).foregroundStyle(.tertiary).fixedSize(horizontal: false, vertical: true)
         }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -446,14 +449,14 @@ struct ConflictDetails: View {
 
     private func choiceTitle(_ choice: ConflictAdvice.Choice) -> String {
         switch choice {
-        case .keepRemote: return isDelete ? "保留服务器上的文件" : "用服务器上的版本"
-        case .keepLocal: return isDelete ? "仍然删除" : "用这台 Mac 上的版本"
-        case .keepBoth: return "两个都留着"
+        case .keepRemote: return isDelete ? L("保留服务器上的文件") : L("用服务器上的版本")
+        case .keepLocal: return isDelete ? L("仍然删除") : L("用这台 Mac 上的版本")
+        case .keepBoth: return L("两个都留着")
         }
     }
 
     private func confidenceTitle(_ confidence: ConflictAdvice.Confidence) -> String {
-        switch confidence { case .high: return "把握较大"; case .medium: return "有一定把握"; case .low: return "不太确定" }
+        switch confidence { case .high: return L("把握较大"); case .medium: return L("有一定把握"); case .low: return L("不太确定") }
     }
 
     private func confirmOverwrite() {
@@ -469,6 +472,7 @@ struct ConflictDetails: View {
 /// Shows the merged text in full before anything is saved. The person reads it,
 /// sees which of their lines it left out, and only then decides.
 struct MergePreview: View {
+    @Environment(\.harborleafLocalizer) private var L
     @ObservedObject var model: AppModel
     @ObservedObject private var settings: AppSettings
     let profile: ConnectionProfile
@@ -487,34 +491,34 @@ struct MergePreview: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 SymbolDisc(symbol: "arrow.triangle.merge", size: 40)
-                Text("合并“\(fileName)”的两个版本").font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
+                Text(L("合并“\(fileName)”的两个版本")).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
                 Spacer()
-                Button("取消") { model.discardMerge(item.id); close() }.keyboardShortcut(.cancelAction)
+                Button(L("取消")) { model.discardMerge(item.id); close() }.keyboardShortcut(.cancelAction)
             }
             switch model.merges[item.id] {
             case .ready(let merge): ready(merge)
             case .failed(let message):
                 Notice(message, symbol: "exclamationmark.triangle.fill", color: .orange)
-                Button("再试一次") { model.discardMerge(item.id); model.requestMerge(item, connectionID: profile.id) }
+                Button(L("再试一次")) { model.discardMerge(item.id); model.requestMerge(item, connectionID: profile.id) }
                 Spacer()
             case .loading, .none:
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
-                    Text("正在请 \(settings.aiProvider.title) 合并，通常需要十几秒。两个版本的文字已发送给它。")
+                    Text(L("正在请 \(settings.aiProvider.title) 合并，通常需要十几秒。两个版本的文字已发送给它。"))
                 }.foregroundStyle(.secondary)
                 Spacer()
             }
         }.padding(24).frame(width: 720, height: 600).tint(Theme.accent)
-        .confirmationDialog("用合并后的内容替换服务器上的版本？", isPresented: $confirming, titleVisibility: .visible) {
-            Button("替换", role: .destructive) {
+        .confirmationDialog(L("用合并后的内容替换服务器上的版本？"), isPresented: $confirming, titleVisibility: .visible) {
+            Button(L("替换"), role: .destructive) {
                 Task { if await model.applyMerge(item, connectionID: profile.id) { close() } }
             }
-            Button("取消", role: .cancel) {}
+            Button(L("取消"), role: .cancel) {}
         } message: {
-            Text("服务器上现在的版本会被合并后的内容替换。这台 Mac 上的版本仍保留为旁边的副本文件，不会被删除。保存前 Harborleaf 会再核对一次：两个版本要是又变了，就不会保存。")
+            Text(L("服务器上现在的版本会被合并后的内容替换。这台 Mac 上的版本仍保留为旁边的副本文件，不会被删除。保存前 Harborleaf 会再核对一次：两个版本要是又变了，就不会保存。"))
         }
         .alert(item: $model.notice) { notice in
-            Alert(title: Text(notice.title), message: Text(notice.message), dismissButton: .default(Text("知道了")))
+            Alert(title: Text(notice.title), message: Text(notice.message), dismissButton: .default(Text(L("知道了"))))
         }
     }
 
@@ -527,43 +531,43 @@ struct MergePreview: View {
             }.foregroundStyle(.secondary)
         }
         if merge.missingFromServerCount + merge.missingFromMineCount == 0 {
-            Notice("两个版本里的每一行，都能在合并结果里找到。", symbol: "checkmark.circle.fill", color: Theme.accent)
+            Notice(L("两个版本里的每一行，都能在合并结果里找到。"), symbol: "checkmark.circle.fill", color: Theme.accent)
         } else {
             VStack(alignment: .leading, spacing: 6) {
-                Label("合并结果里少了一些原有的行：服务器上的版本 \(merge.missingFromServerCount) 行，这台 Mac 上的版本 \(merge.missingFromMineCount) 行。请看一下是不是你想要的。",
+                Label(L("合并结果里少了一些原有的行：服务器上的版本 \(merge.missingFromServerCount) 行，这台 Mac 上的版本 \(merge.missingFromMineCount) 行。请看一下是不是你想要的。"),
                       systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-                DisclosureGroup("查看少了哪些行") {
+                DisclosureGroup(L("查看少了哪些行")) {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 4) {
-                            missing("服务器上的版本", merge.missingFromServer, total: merge.missingFromServerCount)
-                            missing("这台 Mac 上的版本", merge.missingFromMine, total: merge.missingFromMineCount)
+                            missing(L("服务器上的版本"), merge.missingFromServer, total: merge.missingFromServerCount)
+                            missing(L("这台 Mac 上的版本"), merge.missingFromMine, total: merge.missingFromMineCount)
                         }.frame(maxWidth: .infinity, alignment: .leading)
                     }.frame(maxHeight: 110)
                 }.font(.callout)
             }.padding(12).background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
-        Text("合并结果（保存前不会改动任何文件）").font(.caption).foregroundStyle(.secondary)
+        Text(L("合并结果（保存前不会改动任何文件）")).font(.caption).foregroundStyle(.secondary)
         ScrollView {
             Text(merge.text).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .topLeading).padding(12)
         }.background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.hairline))
         HStack {
-            Text("AI 的合并可能出错，请先读一遍。").font(.caption).foregroundStyle(.tertiary)
+            Text(L("AI 的合并可能出错，请先读一遍。")).font(.caption).foregroundStyle(.tertiary)
             Spacer()
-            Button("重新合并") { model.discardMerge(item.id); model.requestMerge(item, connectionID: profile.id) }
-            Button("用合并后的内容…") { confirming = true }.buttonStyle(.borderedProminent)
+            Button(L("重新合并")) { model.discardMerge(item.id); model.requestMerge(item, connectionID: profile.id) }
+            Button(L("用合并后的内容…")) { confirming = true }.buttonStyle(.borderedProminent)
                 .disabled(model.isBusy(profile.id))
         }
     }
 
     @ViewBuilder private func missing(_ title: String, _ lines: [String], total: Int) -> some View {
         if total > 0 {
-            Text("\(title)（\(total) 行）").font(.caption.weight(.semibold))
+            Text(L("\(title)（\(total) 行）")).font(.caption.weight(.semibold))
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                 Text(line).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary).lineLimit(2)
             }
-            if lines.count < total { Text("…还有 \(total - lines.count) 行没有列出").font(.caption).foregroundStyle(.secondary) }
+            if lines.count < total { Text(L("…还有 \(total - lines.count) 行没有列出")).font(.caption).foregroundStyle(.secondary) }
         }
     }
 }

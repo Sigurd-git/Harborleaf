@@ -67,11 +67,11 @@ public actor LegacyMountEngine {
     /// Live mounts, uncertain journals and unfinished jobs always keep ownership.
     func releaseForMigration(_ id: UUID) async throws {
         guard let runtime = sessions[id] else { return }
-        guard disconnects[id] == nil, busy.insert(id).inserted else { throw HarborleafError.pending("旧连接仍在处理。") }
+        guard disconnects[id] == nil, busy.insert(id).inserted else { throw HarborleafError.pending(L("旧连接仍在处理。")) }
         defer { busy.remove(id) }
         guard runtime.validJournal, !Self.owned(runtime.record), !Self.anyMount(runtime.record.mountPath),
               runtime.record.jobs.isEmpty, try await !pendingCache(id) else {
-            throw HarborleafError.pending("旧会话、操作或缓存仍需保留，不能迁移。")
+            throw HarborleafError.pending(L("旧会话、操作或缓存仍需保留，不能迁移。"))
         }
         sessions.removeValue(forKey: id)
     }
@@ -79,10 +79,10 @@ public actor LegacyMountEngine {
     public func connect(_ profile: ConnectionProfile, secret: ConnectionSecret) async throws {
         try profile.validate()
         try ProfileStore(paths: paths).validateMounts(try ProfileStore(paths: paths).load().filter { $0.id != profile.id } + [profile])
-        guard disconnects[profile.id] == nil, busy.insert(profile.id).inserted else { throw HarborleafError.pending("该连接正在处理，请稍后重试。") }
+        guard disconnects[profile.id] == nil, busy.insert(profile.id).inserted else { throw HarborleafError.pending(L("该连接正在处理，请稍后重试。")) }
         defer { busy.remove(profile.id); startMonitor() }
         if let existing = sessions[profile.id], Self.owned(existing.record) {
-            throw HarborleafError.pending("该连接已有仍活着的服务，请先断开。")
+            throw HarborleafError.pending(L("该连接已有仍活着的服务，请先断开。"))
         }
         let fingerprint = try Self.fingerprint(profile)
         let previous = try await Task.detached { () -> EngineSession? in
@@ -92,15 +92,15 @@ public actor LegacyMountEngine {
         var resumedMount: EngineSession?
         if let previous {
             try validate(previous)
-            guard previous.id == profile.id else { throw HarborleafError.engine("会话 ID 校验失败。") }
-            guard !Self.owned(previous) else { throw HarborleafError.pending("已有该连接的服务；请先恢复或断开，避免两进程访问同一缓存。") }
+            guard previous.id == profile.id else { throw HarborleafError.engine(L("会话 ID 校验失败。")) }
+            guard !Self.owned(previous) else { throw HarborleafError.pending(L("已有该连接的服务；请先恢复或断开，避免两进程访问同一缓存。")) }
             if previous.fingerprint != fingerprint, try await pendingCache(profile.id) {
-                throw HarborleafError.pending("远端设置已改变，但旧缓存仍有待写数据；请恢复原设置后写回。")
+                throw HarborleafError.pending(L("远端设置已改变，但旧缓存仍有待写数据；请恢复原设置后写回。"))
             }
             if Self.mounted(previous) {
-                guard previous.everMounted else { throw HarborleafError.pending("该路径存在未经确认的挂载，拒绝接管或卸载。") }
+                guard previous.everMounted else { throw HarborleafError.pending(L("该路径存在未经确认的挂载，拒绝接管或卸载。")) }
                 guard previous.fingerprint == fingerprint else {
-                    throw HarborleafError.pending("上一次的连接还在。请把服务器设置改回原样后重新连接。")
+                    throw HarborleafError.pending(L("上一次的连接还在。请把服务器设置改回原样后重新连接。"))
                 }
                 // A hard NFS client can wait forever for a dead service. Restore the same
                 // endpoint and disk-backed handles before asking the client to detach.
@@ -109,7 +109,7 @@ public actor LegacyMountEngine {
         }
         let mountPath = previous?.mountPath ?? paths.mount(profile).path
         guard resumedMount != nil || !Self.anyMount(mountPath) else {
-            throw HarborleafError.pending("Finder 里的这个位置已经被别的磁盘占用了，请给连接换个名称再试。")
+            throw HarborleafError.pending(L("Finder 里的这个位置已经被别的磁盘占用了，请给连接换个名称再试。"))
         }
         let token = try Self.token()
         let nfsPort = try resumedMount?.nfsPort ?? Self.port()
@@ -152,14 +152,14 @@ public actor LegacyMountEngine {
                    diagnostic.status != 0, !diagnostic.error.isEmpty {
                     detail = diagnostic.error + "\n" + detail
                 }
-                throw HarborleafError.engine("打不开服务器上的文件夹：\(detail)")
+                throw HarborleafError.engine(L("打不开服务器上的文件夹：\(detail)"))
             }
             let arguments = RemoteConfiguration.serveArguments(profile: profile, paths: paths, nfsPort: record.nfsPort, rcPort: record.rcPort)
             let launchRecord = record, launchEnvironment = environment, logURL = paths.log(profile.id), journalURL = paths.session(profile.id)
             let launched = try await Task.detached { () -> (Process, EngineSession, String?) in
                 let fd = open(logURL.path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, mode_t(0o600))
-                guard fd >= 0 else { throw HarborleafError.engine("无法打开私有服务日志。") }
-                guard fchmod(fd, mode_t(0o600)) == 0 else { close(fd); throw HarborleafError.engine("无法保护服务日志。") }
+                guard fd >= 0 else { throw HarborleafError.engine(L("无法打开私有服务日志。")) }
+                guard fchmod(fd, mode_t(0o600)) == 0 else { close(fd); throw HarborleafError.engine(L("无法保护服务日志。")) }
                 let log = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
                 defer { try? log.close() }
                 let process = Process(); process.executableURL = self.binaryURL; process.arguments = arguments
@@ -170,12 +170,12 @@ public actor LegacyMountEngine {
                 try process.run()
                 var started = launchRecord; started.pid = process.processIdentifier; started.processBirth = Self.birth(started.pid)
                 do { try protectedAtomicWrite(JSONEncoder().encode(started), to: journalURL); return (process, started, nil) }
-                catch { return (process, started, "启动后的会话记录失败：\(error.localizedDescription)") }
+                catch { return (process, started, L("启动后的会话记录失败：\(error.localizedDescription)")) }
             }.value
             runtime.process = launched.0; runtime.record = launched.1; record = launched.1
             if let error = launched.2 { throw HarborleafError.engine(error) }
             let deadline = ProcessInfo.processInfo.systemUptime + 25
-            var readinessError = "服务未就绪"
+            var readinessError = L("服务未就绪")
             while ProcessInfo.processInfo.systemUptime < deadline {
                 guard Self.owned(record) else { throw HarborleafError.engine(exitMessage(runtime)) }
                 do {
@@ -185,13 +185,13 @@ public actor LegacyMountEngine {
                 } catch { readinessError = error.localizedDescription }
                 try await Task.sleep(nanoseconds: 250_000_000)
             }
-            guard readinessError.isEmpty else { throw HarborleafError.engine("服务启动超时：\(readinessError)；服务和缓存已保留。") }
+            guard readinessError.isEmpty else { throw HarborleafError.engine(L("服务启动超时：\(readinessError)；服务和缓存已保留。")) }
             if resumedMount == nil || !Self.mounted(record) {
                 try paths.prepareMountDirectory(record.mountPath, id: profile.id)
                 try await MountUnmount.attach(mountPath: record.mountPath, port: record.nfsPort,
                                               source: "127.0.0.1:/") { Self.mounted(record) }
             }
-            runtime.record.everMounted = true; runtime.record.phase = .mounted; runtime.record.message = "已连接"
+            runtime.record.everMounted = true; runtime.record.phase = .mounted; runtime.record.message = L("已连接")
             try await record.rc.verify(pid: record.pid)
             let _: RCVFSStats = try await record.rc.call("vfs/stats")
             try save(runtime)
@@ -217,7 +217,7 @@ public actor LegacyMountEngine {
     func restoreMountedSession(_ id: UUID) async throws -> Bool {
         guard let runtime = sessions[id], Self.owned(runtime.record) else { return false }
         guard disconnects[id] == nil, busy.insert(id).inserted else {
-            throw HarborleafError.pending("连接仍在执行操作。")
+            throw HarborleafError.pending(L("连接仍在执行操作。"))
         }
         defer { busy.remove(id) }
         let record = runtime.record
@@ -229,7 +229,7 @@ public actor LegacyMountEngine {
         }
         runtime.record.detachedAt = nil
         runtime.record.phase = .mounted
-        runtime.record.message = "已连接"
+        runtime.record.message = L("已连接")
         runtime.record.lastError = ""
         try save(runtime)
         return true
@@ -238,14 +238,14 @@ public actor LegacyMountEngine {
     private func disconnectOwned(_ id: UUID, timeout: TimeInterval,
                                  confirmAdministratorRetry: MountUnmount.ConfirmAdministratorRetry?) async throws {
         guard let runtime = sessions[id] else { return }
-        guard busy.insert(id).inserted else { throw HarborleafError.pending("连接仍在执行操作，请完成后重试断开。") }
+        guard busy.insert(id).inserted else { throw HarborleafError.pending(L("连接仍在执行操作，请完成后重试断开。")) }
         defer { busy.remove(id) }
         do {
             try await unmount(runtime.record, confirmAdministratorRetry: confirmAdministratorRetry)
             runtime.record.detachedAt = runtime.record.detachedAt ?? Date()
-            runtime.record.phase = .draining; runtime.record.message = "已断开，正在上传剩下的修改"; try save(runtime)
+            runtime.record.phase = .draining; runtime.record.message = L("已断开，正在上传剩下的修改"); try save(runtime)
             guard Self.owned(runtime.record) else {
-                throw HarborleafError.pending("这个连接在后台停掉了。没上传的修改都还在，请点“重新连接”把它们传完。")
+                throw HarborleafError.pending(L("这个连接在后台停掉了。没上传的修改都还在，请点“重新连接”把它们传完。"))
             }
             let deadline = ProcessInfo.processInfo.systemUptime + max(0, timeout)
             var clean = 0
@@ -257,14 +257,14 @@ public actor LegacyMountEngine {
                     clean += 1
                 } else { clean = 0 }
                 if clean >= 2 {
-                    guard !Self.mounted(runtime.record) else { throw HarborleafError.pending("挂载重新出现，已保留服务。") }
+                    guard !Self.mounted(runtime.record) else { throw HarborleafError.pending(L("挂载重新出现，已保留服务。")) }
                     try await stop(runtime.record)
                     try FileManager.default.removeItem(at: paths.session(id))
                     sessions.removeValue(forKey: id); return
                 }
                 try await Task.sleep(nanoseconds: 1_000_000_000)
             }
-            throw HarborleafError.pending("还有修改没上传完，所以没有断开。已下载的文件和没上传的修改都还在，可以等一会儿再点“断开连接”。")
+            throw HarborleafError.pending(L("还有修改没上传完，所以没有断开。已下载的文件和没上传的修改都还在，可以等一会儿再点“断开连接”。"))
         } catch is CancellationError where Self.mounted(runtime.record) {
             throw CancellationError()
         } catch {
@@ -321,11 +321,11 @@ public actor LegacyMountEngine {
         let runtime = try begin(id); defer { busy.remove(id) }
         do {
             try await verified(runtime)
-            guard runtime.record.readOnly == false else { throw HarborleafError.invalid("只读或未知权限的连接不能批量上传。") }
+            guard runtime.record.readOnly == false else { throw HarborleafError.invalid(L("只读或未知权限的连接不能批量上传。")) }
             let snapshot = try await observe(runtime)
-            guard snapshot.phase == .mounted else { throw HarborleafError.pending("请先点“连接”，连上后再上传。") }
+            guard snapshot.phase == .mounted else { throw HarborleafError.pending(L("请先点“连接”，连上后再上传。")) }
             guard !snapshot.hasPendingWrites, snapshot.queue.isEmpty, try await !pendingCache(id), runtime.record.jobs.isEmpty else {
-                throw HarborleafError.pending("还有修改正在上传，请等它们传完再上传新的文件。")
+                throw HarborleafError.pending(L("还有修改正在上传，请等它们传完再上传新的文件。"))
             }
             let isDirectory = try await Task.detached { try source.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true }.value
             let parameters: [String: Any] = isDirectory
@@ -353,16 +353,16 @@ public actor LegacyMountEngine {
                 }.value
                 guard var record else { continue }
                 try validate(record)
-                guard record.id == profile.id else { throw HarborleafError.engine("会话 ID 校验失败。") }
+                guard record.id == profile.id else { throw HarborleafError.engine(L("会话 ID 校验失败。")) }
                 if record.readOnly == nil { record.readOnly = profile.readOnly }
                 let runtime = EngineRuntime(record); sessions[profile.id] = runtime
                 do {
-                    guard record.fingerprint == (try Self.fingerprint(profile)) else { throw HarborleafError.pending("会话对应的远端设置已改变，请恢复原设置后处理缓存。") }
+                    guard record.fingerprint == (try Self.fingerprint(profile)) else { throw HarborleafError.pending(L("会话对应的远端设置已改变，请恢复原设置后处理缓存。")) }
                     if Self.owned(record) {
                         try await verified(runtime)
                         _ = try await observe(runtime); _ = try await pollJobs(runtime)
                     } else {
-                        throw HarborleafError.pending("这个连接在后台停掉了。已下载的文件和没上传的修改都还在，请点“重新连接”。")
+                        throw HarborleafError.pending(L("这个连接在后台停掉了。已下载的文件和没上传的修改都还在，请点“重新连接”。"))
                     }
                 } catch { fail(runtime, error) }
             } catch {
@@ -400,8 +400,8 @@ public actor LegacyMountEngine {
         try await runtime.record.rc.verify(pid: runtime.record.pid)
     }
     private func begin(_ id: UUID) throws -> EngineRuntime {
-        guard let runtime = sessions[id] else { throw HarborleafError.unavailable("连接不存在。") }
-        guard disconnects[id] == nil, busy.insert(id).inserted else { throw HarborleafError.pending("该连接正在执行操作。") }
+        guard let runtime = sessions[id] else { throw HarborleafError.unavailable(L("连接不存在。")) }
+        guard disconnects[id] == nil, busy.insert(id).inserted else { throw HarborleafError.pending(L("该连接正在执行操作。")) }
         return runtime
     }
     private func awaitJob(_ runtime: EngineRuntime, _ id: Int64) async throws {
@@ -410,9 +410,9 @@ public actor LegacyMountEngine {
             let status: RCJobStatus = try await runtime.record.rc.call("job/status", parameters: ["jobid": id])
             if status.finished {
                 runtime.record.jobs.removeAll { $0 == id }; try save(runtime)
-                guard status.success else { throw HarborleafError.engine("服务器没有完成这个操作：\(status.error)") }
+                guard status.success else { throw HarborleafError.engine(L("服务器没有完成这个操作：\(status.error)")) }
                 if let output = status.output, let result = output.result, let failure = result.values.first(where: { $0 != "OK" }) {
-                    throw HarborleafError.engine("目录刷新失败：\(failure)")
+                    throw HarborleafError.engine(L("目录刷新失败：\(failure)"))
                 }
                 return
             }
@@ -424,7 +424,7 @@ public actor LegacyMountEngine {
             let status: RCJobStatus = try await runtime.record.rc.call("job/status", parameters: ["jobid": id])
             if status.finished {
                 runtime.record.jobs.removeAll { $0 == id }
-                if !status.success { runtime.record.lastError = "服务器没有完成这个操作：\(status.error)"; runtime.record.message = runtime.record.lastError }
+                if !status.success { runtime.record.lastError = L("服务器没有完成这个操作：\(status.error)"); runtime.record.message = runtime.record.lastError }
                 try save(runtime)
             }
         }
@@ -437,12 +437,12 @@ public actor LegacyMountEngine {
     private func obscure(_ secret: String) async throws -> String {
         guard !secret.isEmpty else { return "" }
         let output = try await ProcessRunner.run(executable: binaryURL, arguments: ["obscure", "-"], input: Data(secret.utf8))
-        guard output.status == 0 else { throw HarborleafError.engine("rclone 密码混淆失败（状态 \(output.status)）：\(output.error)") }
+        guard output.status == 0 else { throw HarborleafError.engine(L("rclone 密码混淆失败（状态 \(output.status)）：\(output.error)")) }
         return output.output.trimmingCharacters(in: .whitespacesAndNewlines)
     }
     private func unmount(_ record: EngineSession, confirmAdministratorRetry: MountUnmount.ConfirmAdministratorRetry? = nil) async throws {
         guard Self.mounted(record) else {
-            guard !Self.anyMount(record.mountPath) else { throw HarborleafError.pending("挂载路径被其他卷使用，拒绝卸载。") }
+            guard !Self.anyMount(record.mountPath) else { throw HarborleafError.pending(L("挂载路径被其他卷使用，拒绝卸载。")) }
             return
         }
         try await MountUnmount.unmount(mountPath: record.mountPath, isMounted: { Self.anyMount(record.mountPath) },
@@ -450,14 +450,14 @@ public actor LegacyMountEngine {
                                        confirmAdministratorRetry: record.everMounted ? confirmAdministratorRetry : nil)
     }
     private func stop(_ record: EngineSession) async throws {
-        guard Self.owned(record) else { throw HarborleafError.engine("停止前服务身份已改变，拒绝发送信号。") }
+        guard Self.owned(record) else { throw HarborleafError.engine(L("停止前服务身份已改变，拒绝发送信号。")) }
         kill(record.pid, SIGTERM)
         let deadline = ProcessInfo.processInfo.systemUptime + 10
         while Self.owned(record), ProcessInfo.processInfo.systemUptime < deadline { try await Task.sleep(nanoseconds: 100_000_000) }
-        guard !Self.owned(record) else { throw HarborleafError.pending("写回已排空，但服务尚未退出；会话保留，可再次断开。") }
+        guard !Self.owned(record) else { throw HarborleafError.pending(L("写回已排空，但服务尚未退出；会话保留，可再次断开。")) }
     }
     private func save(_ runtime: EngineRuntime) throws {
-        guard runtime.validJournal else { throw HarborleafError.engine("原会话记录无法校验，已保留原文件。") }
+        guard runtime.validJournal else { throw HarborleafError.engine(L("原会话记录无法校验，已保留原文件。")) }
         let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
         let data = try encoder.encode(runtime.record)
         guard data != runtime.lastSavedData else { return }
@@ -478,19 +478,19 @@ public actor LegacyMountEngine {
             if FileManager.default.fileExists(atPath: paths.session(record.id).path) { try FileManager.default.removeItem(at: paths.session(record.id)) }
             sessions.removeValue(forKey: record.id)
         } catch {
-            runtime.record.message += "；未能清理启动会话：\(error.localizedDescription)"
+            runtime.record.message += L("；未能清理启动会话：\(error.localizedDescription)")
             try? save(runtime)
         }
     }
     private func exitMessage(_ runtime: EngineRuntime) -> String {
-        if let process = runtime.process, !process.isRunning { return "rclone 服务已退出（状态 \(process.terminationStatus)）；缓存及日志已保留。" }
-        return "rclone 服务已退出或 PID 身份改变；缓存及日志已保留。"
+        if let process = runtime.process, !process.isRunning { return L("rclone 服务已退出（状态 \(process.terminationStatus)）；缓存及日志已保留。") }
+        return L("rclone 服务已退出或 PID 身份改变；缓存及日志已保留。")
     }
     private func validate(_ record: EngineSession) throws {
         guard paths.validSessionMountPath(record.mountPath, id: record.id),
               Self.compatibleBinary(record.binaryPath, with: binaryURL),
               record.engineVersion == nil || record.engineVersion == 1,
-              record.nfsPort > 0, record.rcPort > 0, record.nfsPort != record.rcPort, record.rcToken.count >= 32 else { throw HarborleafError.engine("会话路径或端口校验失败，拒绝接管。") }
+              record.nfsPort > 0, record.rcPort > 0, record.nfsPort != record.rcPort, record.rcToken.count >= 32 else { throw HarborleafError.engine(L("会话路径或端口校验失败，拒绝接管。")) }
     }
     private func startMonitor() {
         guard automaticMonitoring, monitor == nil else { return }
@@ -518,16 +518,16 @@ public actor LegacyMountEngine {
     }
     static func token() throws -> String {
         var bytes = [UInt8](repeating: 0, count: 32)
-        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { throw HarborleafError.engine("无法生成 RC 认证令牌。") }
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { throw HarborleafError.engine(L("无法生成 RC 认证令牌。")) }
         return Data(bytes).base64EncodedString()
     }
     static func port() throws -> UInt16 {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else { throw HarborleafError.engine("无法分配端口。") }; defer { close(fd) }
+        guard fd >= 0 else { throw HarborleafError.engine(L("无法分配端口。")) }; defer { close(fd) }
         var address = sockaddr_in(); address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size); address.sin_family = sa_family_t(AF_INET); address.sin_addr.s_addr = inet_addr("127.0.0.1")
         let result = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-        guard result == 0, withUnsafeMutablePointer(to: &address, { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) } }) == 0 else { throw HarborleafError.engine("无法取得随机端口。") }
+        guard result == 0, withUnsafeMutablePointer(to: &address, { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) } }) == 0 else { throw HarborleafError.engine(L("无法取得随机端口。")) }
         return UInt16(bigEndian: address.sin_port)
     }
     static func birth(_ pid: Int32) -> String {

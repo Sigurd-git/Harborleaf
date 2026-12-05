@@ -12,14 +12,14 @@ enum FinderEnvironment {
 enum FinderBadge: String, Codable, CaseIterable {
     case ready, downloading, online, pending, conflict, error
 
-    var label: String {
+    func label(english: Bool) -> String {
         switch self {
-        case .ready: return "已下载，断网也能用"
-        case .downloading: return "正在下载"
-        case .online: return "还没下载，打开时再下载"
-        case .pending: return "等待上传"
-        case .conflict: return "两边都改过，等你选择"
-        case .error: return "上传出了问题"
+        case .ready: return english ? "Downloaded and Available Offline" : "已下载，断网也能用"
+        case .downloading: return english ? "Downloading" : "正在下载"
+        case .online: return english ? "Downloads When Opened" : "还没下载，打开时再下载"
+        case .pending: return english ? "Waiting to Upload" : "等待上传"
+        case .conflict: return english ? "Both Versions Changed" : "两边都改过，等你选择"
+        case .error: return english ? "Upload Failed" : "上传出了问题"
         }
     }
 }
@@ -38,6 +38,9 @@ struct FinderSnapshot: Codable, Equatable {
     var publishedAt: Double? = nil
     /// One short, already localized status line per mounted root.
     var summaries: [String: String]? = nil
+    /// Absent in snapshots from versions before language selection.
+    var language: String? = nil
+    var english: Bool { language == "en" }
 
     static let empty = FinderSnapshot(roots: [], badges: [:])
 
@@ -57,7 +60,7 @@ struct FinderSnapshot: Codable, Equatable {
             normalizedSummaries[root] = text
         }
         return FinderSnapshot(roots: normalizedRoots, badges: normalizedBadges, publishedAt: publishedAt,
-                              summaries: normalizedSummaries.isEmpty ? nil : normalizedSummaries)
+                              summaries: normalizedSummaries.isEmpty ? nil : normalizedSummaries, language: language)
     }
 
     /// A clock set backwards must not make a live host look stale forever, so
@@ -69,11 +72,13 @@ struct FinderSnapshot: Codable, Equatable {
 
     /// The line shown at the top of the Finder menu for the current selection.
     func statusLine(for paths: [String], stale: Bool) -> String? {
-        if stale { return "Harborleaf 没有在运行，状态可能不是最新的" }
+        if stale {
+            return english ? "Harborleaf is not running. Status may be out of date." : "Harborleaf 没有在运行，状态可能不是最新的"
+        }
         guard paths.count == 1, let path = paths.first else { return nil }
         if roots.contains(path), let summary = summaries?[path] { return summary }
         guard let badge = badges[path].flatMap(FinderBadge.init(rawValue:)) else { return nil }
-        return "当前状态：" + badge.label
+        return (english ? "Status: " : "当前状态：") + badge.label(english: english)
     }
 
     func contains(_ path: String) -> Bool {

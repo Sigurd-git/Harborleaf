@@ -10,7 +10,7 @@ public enum RemoteConfiguration {
         for key in values.keys.sorted() {
             let value = values[key]!
             guard !value.contains("\n"), !value.contains("\r"), !value.contains("\0") else {
-                throw HarborleafError.invalid("连接配置不能包含换行或空字符。")
+                throw HarborleafError.invalid(L("连接配置不能包含换行或空字符。"))
             }
             // goconfig supports raw backtick values and locates their final closing backtick.
             lines.append(String(key.dropFirst(prefix.count)).lowercased() + " = `" + value + "`")
@@ -26,7 +26,7 @@ public enum RemoteConfiguration {
                           "CONCURRENCY": "64", "CHUNK_SIZE": "32Ki", "CONNECTIONS": "0"]
             return Dictionary(uniqueKeysWithValues: values.map { (prefix + $0.key, $0.value) })
         }
-        guard let url = profile.serverURL, let host = url.host else { throw HarborleafError.invalid("服务器地址无效。") }
+        guard let url = profile.serverURL, let host = url.host else { throw HarborleafError.invalid(L("服务器地址无效。")) }
         var values: [String: String] = ["TYPE": profile.kind.rawValue, "USER": profile.username]
         if !obscuredPassword.isEmpty { values["PASS"] = obscuredPassword }
         switch profile.kind {
@@ -98,17 +98,17 @@ public enum CacheInspector {
         var readError: Error?
         guard let enumerator = FileManager.default.enumerator(at: meta, includingPropertiesForKeys: [.isRegularFileKey],
             errorHandler: { _, error in readError = error; return false }) else {
-            throw HarborleafError.pending("无法读取写回缓存，请保留连接并查看日志。")
+            throw HarborleafError.pending(L("无法读取写回缓存，请保留连接并查看日志。"))
         }
         for case let url as URL in enumerator {
             guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { continue }
             do {
                 let object = try JSONSerialization.jsonObject(with: Data(contentsOf: url))
                 guard let dirty = dirtyState(object) else {
-                    throw HarborleafError.pending("缓存元数据缺少可识别的写回状态。")
+                    throw HarborleafError.pending(L("缓存元数据缺少可识别的写回状态。"))
                 }
                 if dirty { return true }
-            } catch { throw HarborleafError.pending("缓存元数据无法读取：\(url.lastPathComponent)。请保留缓存以便恢复。") }
+            } catch { throw HarborleafError.pending(L("缓存元数据无法读取：\(url.lastPathComponent)。请保留缓存以便恢复。")) }
         }
         if let readError { throw readError }
         let dataRoot = cache.appendingPathComponent("vfs", isDirectory: true)

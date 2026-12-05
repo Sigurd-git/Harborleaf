@@ -39,12 +39,12 @@ final class AppSettings: ObservableObject {
 
     var notificationStatusMessage: String {
         switch notificationAuthorization {
-        case .authorized: return "系统通知权限：已允许。"
-        case .provisional: return "系统通知权限：已临时允许。"
-        case .denied: return "系统通知权限：未允许。可在系统设置的通知中允许 Harborleaf。"
-        case .notDetermined: return "系统通知权限：尚未请求。开启批次通知时才会申请权限。"
-        case nil: return "正在读取系统通知权限…"
-        @unknown default: return "系统通知权限：未知。"
+        case .authorized: return L("系统通知权限：已允许。")
+        case .provisional: return L("系统通知权限：已临时允许。")
+        case .denied: return L("系统通知权限：未允许。可在系统设置的通知中允许 Harborleaf。")
+        case .notDetermined: return L("系统通知权限：尚未请求。开启批次通知时才会申请权限。")
+        case nil: return L("正在读取系统通知权限…")
+        @unknown default: return L("系统通知权限：未知。")
         }
     }
 
@@ -111,7 +111,7 @@ final class AppSettings: ObservableObject {
         do {
             if enabled { try SMAppService.mainApp.register() }
             else { try await SMAppService.mainApp.unregister() }
-        } catch { message = "登录启动未生效：\(error.localizedDescription)" }
+        } catch { message = L("登录启动未生效：\(error.localizedDescription)") }
     }
 
     func setNotifications(_ enabled: Bool) async {
@@ -126,7 +126,7 @@ final class AppSettings: ObservableObject {
                 if notifications, status == .notDetermined {
                     _ = try await center.requestAuthorization(options: [.alert, .sound])
                 }
-            } catch { if notifications { message = "通知权限申请失败：\(error.localizedDescription)" } }
+            } catch { if notifications { message = L("通知权限申请失败：\(error.localizedDescription)") } }
         }
         await refresh()
     }
@@ -149,6 +149,8 @@ final class AppSettings: ObservableObject {
 
 /// General, Finder extension, and file conflict settings.
 struct SettingsView: View {
+    @Environment(\.harborleafLocalizer) private var L
+    @AppStorage(HarborleafLanguage.preferenceKey) private var language = HarborleafLanguage.defaultLanguage
     enum Pane: Hashable { case general, conflicts }
 
     @ObservedObject var settings: AppSettings
@@ -163,8 +165,8 @@ struct SettingsView: View {
 
     var body: some View {
         TabView(selection: $pane) {
-            general.tabItem { Label("通用", systemImage: "gearshape") }.tag(Pane.general)
-            conflicts.tabItem { Label("文件冲突", systemImage: "arrow.triangle.branch") }.tag(Pane.conflicts)
+            general.tabItem { Label(L("通用"), systemImage: "gearshape") }.tag(Pane.general)
+            conflicts.tabItem { Label(L("文件冲突"), systemImage: "arrow.triangle.branch") }.tag(Pane.conflicts)
         }
         .frame(width: 580, height: 540)
         .tint(Theme.accent)
@@ -180,26 +182,33 @@ struct SettingsView: View {
     private var general: some View {
         Form {
             Section {
-                Toggle("登录时启动 Harborleaf", isOn: Binding(get: { settings.launchAtLogin }, set: { enabled in Task { await settings.setLogin(enabled) } }))
+                Picker(L("语言"), selection: $language) {
+                    Text(L("跟随系统")).tag(HarborleafLanguage.system)
+                    Text(verbatim: "English").tag(HarborleafLanguage.english)
+                    Text(verbatim: "简体中文").tag(HarborleafLanguage.simplifiedChinese)
+                }
+            }
+            Section {
+                Toggle(L("登录时启动 Harborleaf"), isOn: Binding(get: { settings.launchAtLogin }, set: { enabled in Task { await settings.setLogin(enabled) } }))
                     .disabled(settings.loginChangeInProgress)
                 if settings.loginChangeInProgress {
-                    ProgressView("正在更新登录启动设置…").controlSize(.small).font(.caption)
+                    ProgressView(L("正在更新登录启动设置…")).controlSize(.small).font(.caption)
                 }
                 if settings.loginNeedsApproval {
                     HStack {
-                        Label("登录启动仍需系统批准。", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        Label(L("登录启动仍需系统批准。"), systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                         Spacer()
-                        Button("打开登录项设置") { SMAppService.openSystemSettingsLoginItems() }
+                        Button(L("打开登录项设置")) { SMAppService.openSystemSettingsLoginItems() }
                     }
                 }
             } footer: {
-                note("默认关闭。打开后，设了“启动时自动连接”的连接会在开机登录后自己连上。")
+                note(L("默认关闭。打开后，设了“启动时自动连接”的连接会在开机登录后自己连上。"))
             }
             Section {
-                Toggle("显示批次完成、失败与冲突通知", isOn: Binding(get: { settings.notifications }, set: { enabled in Task { await settings.setNotifications(enabled) } }))
+                Toggle(L("显示批次完成、失败与冲突通知"), isOn: Binding(get: { settings.notifications }, set: { enabled in Task { await settings.setNotifications(enabled) } }))
             } footer: {
                 VStack(alignment: .leading, spacing: 4) {
-                    note("通知按连接合并，重复失败不会逐文件弹出。")
+                    note(L("通知按连接合并，重复失败不会逐文件弹出。"))
                     note(settings.notificationStatusMessage)
                 }
             }
@@ -215,31 +224,31 @@ struct SettingsView: View {
     private var conflicts: some View {
         Form {
             Section {
-                Toggle("两个版本内容完全一样时，自动处理并清理多余的副本",
+                Toggle(L("两个版本内容完全一样时，自动处理并清理多余的副本"),
                        isOn: Binding(get: { settings.autoCleanIdentical }, set: { settings.setAutoCleanIdentical($0) }))
             } header: {
-                Text("文件冲突")
+                Text(L("文件冲突"))
             } footer: {
-                note("默认关闭。打开后，Harborleaf 会逐字节比较两个版本，完全一样时不用你选：多余的副本先在这台 Mac 的废纸篓里留一份，再从文件夹里删除，服务器上的这个副本也会一起删除。共用这个文件夹的其他人将看不到它。有任何不同都不会自动处理。")
+                note(L("默认关闭。打开后，Harborleaf 会逐字节比较两个版本，完全一样时不用你选：多余的副本先在这台 Mac 的废纸篓里留一份，再从文件夹里删除，服务器上的这个副本也会一起删除。共用这个文件夹的其他人将看不到它。有任何不同都不会自动处理。"))
             }
             Section {
-                Toggle("同一个文件两边都改了时，让 AI 帮我看看该留哪个", isOn: Binding(get: { settings.aiAdvice }, set: { settings.setAIAdvice($0) }))
+                Toggle(L("同一个文件两边都改了时，让 AI 帮我看看该留哪个"), isOn: Binding(get: { settings.aiAdvice }, set: { settings.setAIAdvice($0) }))
                 if settings.aiAdvice {
-                    Picker("使用哪个 AI", selection: Binding(get: { settings.aiProvider }, set: { settings.setAIProvider($0) })) {
+                    Picker(L("使用哪个 AI"), selection: Binding(get: { settings.aiProvider }, set: { settings.setAIProvider($0) })) {
                         ForEach(AIProvider.allCases) { Text($0.title).tag($0) }
                     }.pickerStyle(.segmented)
                     aiStatus(settings.aiProvider)
-                    Toggle("打开冲突页面时自动给出建议", isOn: Binding(get: { settings.aiAutomatic }, set: { settings.setAIAutomatic($0) }))
+                    Toggle(L("打开冲突页面时自动给出建议"), isOn: Binding(get: { settings.aiAutomatic }, set: { settings.setAIAutomatic($0) }))
                 }
             } header: {
-                Text("AI 冲突建议")
+                Text(L("AI 冲突建议"))
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
-                    note("AI 只给建议，也可以帮你把两个版本的文字合在一起；做不做都由你点按钮决定，它不会自己改动或删除任何文件。使用你已经登录的 Claude 或 ChatGPT 订阅，不需要另外付费或填写密钥。")
+                    note(L("AI 只给建议，也可以帮你把两个版本的文字合在一起；做不做都由你点按钮决定，它不会自己改动或删除任何文件。使用你已经登录的 Claude 或 ChatGPT 订阅，不需要另外付费或填写密钥。"))
                     if settings.aiAdvice {
-                        note("关闭“自动给出建议”后，需要你在每个冲突上点“让 AI 看看”才会发送。")
+                        note(L("关闭“自动给出建议”后，需要你在每个冲突上点“让 AI 看看”才会发送。"))
                         Label {
-                            note("会发送给 \(settings.aiProvider.title) 的内容：这个文件的名称、大小、修改时间，以及两个版本里的文字（每个版本最多约 48 KB）。图片、图件等非文字文件只发送名称、大小和时间，不发送文件内容。其他文件不会被发送。")
+                            note(L("会发送给 \(settings.aiProvider.title) 的内容：这个文件的名称、大小、修改时间，以及两个版本里的文字（每个版本最多约 48 KB）。图片、图件等非文字文件只发送名称、大小和时间，不发送文件内容。其他文件不会被发送。"))
                         } icon: { Image(systemName: "hand.raised.fill").font(.caption).foregroundStyle(.secondary) }
                     }
                 }
@@ -252,18 +261,18 @@ struct SettingsView: View {
         HStack(alignment: .firstTextBaseline) {
             switch settings.aiToolStates[provider] {
             case .ready(let detail):
-                Label("已登录 \(provider.title)" + (detail.isEmpty ? "" : "（\(detail)）") + "，可以使用", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.accent)
+                Label(L("已登录 \(provider.title)") + (detail.isEmpty ? "" : "（\(detail)）") + L("，可以使用"), systemImage: "checkmark.circle.fill").foregroundStyle(Theme.accent)
             case .installed:
-                Label("已找到 \(provider.toolName)，第一次请求时会确认登录状态", systemImage: "checkmark.circle").foregroundStyle(.secondary)
+                Label(L("已找到 \(provider.toolName)，第一次请求时会确认登录状态"), systemImage: "checkmark.circle").foregroundStyle(.secondary)
             case .signedOut:
-                Label("\(provider.title) 还没有登录。\(provider.setupHint)", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                Label(L("\(provider.title) 还没有登录。\(provider.setupHint)"), systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             case .missing:
-                Label("这台 Mac 上没有找到 \(provider.toolName)。\(provider.setupHint)", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                Label(L("这台 Mac 上没有找到 \(provider.toolName)。\(provider.setupHint)"), systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             case nil:
-                Label(settings.aiChecking ? "正在检查…" : "尚未检查", systemImage: "hourglass").foregroundStyle(.secondary)
+                Label(settings.aiChecking ? L("正在检查…") : L("尚未检查"), systemImage: "hourglass").foregroundStyle(.secondary)
             }
             Spacer()
-            Button(settings.aiChecking ? "正在检查" : "重新检查") { Task { await settings.refreshAITools() } }.disabled(settings.aiChecking)
+            Button(settings.aiChecking ? L("正在检查") : L("重新检查")) { Task { await settings.refreshAITools() } }.disabled(settings.aiChecking)
                 .controlSize(.small)
         }.font(.callout).fixedSize(horizontal: false, vertical: true)
     }

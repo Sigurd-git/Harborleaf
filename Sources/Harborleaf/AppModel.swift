@@ -84,7 +84,7 @@ final class AppModel: ObservableObject {
     @Published var logID: UUID?
     /// The three-step introduction, shown once to someone who has no connection yet.
     @Published var showingGuide = false
-    @Published private(set) var activity = "正在载入连接…"
+    @Published private(set) var activity = L("正在载入连接…")
     @Published private(set) var trashItems: [UUID: [TrashItem]] = [:]
     @Published private(set) var trashLoadingIDs: Set<UUID> = []
     @Published private(set) var trashRestoringIDs: Set<String> = []
@@ -253,20 +253,20 @@ final class AppModel: ObservableObject {
         picker.canChooseDirectories = true
         picker.canChooseFiles = false
         picker.canCreateDirectories = true
-        picker.prompt = "在此导出"
-        picker.message = "选择本机磁盘上的文件夹。Harborleaf 会新建子文件夹存放可恢复的文件和清单。"
+        picker.prompt = L("在此导出")
+        picker.message = L("选择本机磁盘上的文件夹。Harborleaf 会新建子文件夹存放可恢复的文件和清单。")
         guard picker.runModal() == .OK, let folder = picker.url else { return }
         guard !isBusy(id) else { return }
         busyIDs.insert(id)
-        busyLabels[id] = "正在把还没上传的修改保存到这台 Mac…"
+        busyLabels[id] = L("正在把还没上传的修改保存到这台 Mac…")
         Task {
             defer { busyIDs.remove(id); busyLabels.removeValue(forKey: id) }
             do {
                 let receipt = try await engine.exportChanges(id, to: folder)
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: receipt.directory, isDirectory: true)])
-                notice = AppNotice(title: "导出完成",
-                                   message: "已导出 \(receipt.completeFiles) 个完整文件。清单记录了 \(receipt.incompleteFiles) 个内容不完整的项目以及待移动或删除的操作。")
-            } catch { showError("未能导出本地修改", error) }
+                notice = AppNotice(title: L("导出完成"),
+                                   message: L("已导出 \(receipt.completeFiles) 个完整文件。清单记录了 \(receipt.incompleteFiles) 个内容不完整的项目以及待移动或删除的操作。"))
+            } catch { showError(L("未能导出本地修改"), error) }
         }
     }
 
@@ -290,9 +290,10 @@ final class AppModel: ObservableObject {
     }
 
     func showTroubleshooting() {
-        if let local = Bundle.main.url(forResource: "troubleshooting", withExtension: "md"),
+        let document = HarborleafLanguage.selected.resolved == .english ? "troubleshooting.en" : "troubleshooting"
+        if let local = Bundle.main.url(forResource: document, withExtension: "md"),
            NSWorkspace.shared.open(local) { return }
-        let repositoryGuide = URL(string: "https://github.com/Sigurd-git/Harborleaf/blob/main/docs/troubleshooting.md")!
+        let repositoryGuide = URL(string: "https://github.com/Sigurd-git/Harborleaf/blob/main/docs/\(document).md")!
         NSWorkspace.shared.open(repositoryGuide)
     }
 
@@ -310,24 +311,24 @@ final class AppModel: ObservableObject {
             selection = profiles.first?.id
             if profiles.isEmpty, !UserDefaults.standard.bool(forKey: "welcomeGuideSeen") { showingGuide = true }
         } catch {
-            showError("连接文件未载入", error)
+            showError(L("连接文件未载入"), error)
             return
         }
         guard let engine else {
-            notice = AppNotice(title: "Harborleaf 的后台组件不可用", message: engineError ?? "找不到 Harborleaf 的后台组件，请重新安装应用。")
+            notice = AppNotice(title: L("Harborleaf 的后台组件不可用"), message: engineError ?? L("找不到 Harborleaf 的后台组件，请重新安装应用。"))
             return
         }
-        activity = "正在恢复上次的连接和还没上传的文件…"
+        activity = L("正在恢复上次的连接和还没上传的文件…")
         await engine.recover(profiles)
         await collectSnapshots()
-        activity = "正在自动连接…"
+        activity = L("正在自动连接…")
         for profile in profiles where profile.autoConnect {
             // Recovery owns existing sessions; never replace them or erase their cache.
             if await engine.hasSession(profile.id), !(await engine.canReconnect(profile.id)) { continue }
             do {
                 let secret = profile.usesOpenSSH ? ConnectionSecret() : try secrets.read(profile.id)
                 try await engine.connect(profile, secret: secret)
-            } catch { showError("自动连接失败：\(profile.name)", error) }
+            } catch { showError(L("自动连接失败：\(profile.name)"), error) }
         }
         await collectSnapshots()
         pollTask = Task { [weak self] in
@@ -395,10 +396,10 @@ final class AppModel: ObservableObject {
     func editProfile(_ id: UUID) async {
         guard canEdit(id), let profile = profiles.first(where: { $0.id == id }) else { return }
         busyIDs.insert(id)
-        busyLabels[id] = "正在读取连接…"
+        busyLabels[id] = L("正在读取连接…")
         defer { busyIDs.remove(id); busyLabels.removeValue(forKey: id) }
         if let engine, await engine.hasSession(id) {
-            notice = AppNotice(title: "请先断开连接", message: "这个连接还连着。请等文件上传完，点“断开连接”后再编辑。")
+            notice = AppNotice(title: L("请先断开连接"), message: L("这个连接还连着。请等文件上传完，点“断开连接”后再编辑。"))
             return
         }
         do {
@@ -406,25 +407,25 @@ final class AppModel: ObservableObject {
             // The existence of even clean cache binds this UUID to its original remote identity.
             let locked = FileManager.default.fileExists(atPath: paths.cache(id).path) || FileManager.default.fileExists(atPath: paths.offline(id).appendingPathComponent("state.sqlite").path)
             editor = ProfileDraft(original: profile, profile: profile, secret: secret, identityLocked: locked)
-        } catch { showError("无法读取连接凭据", error) }
+        } catch { showError(L("无法读取连接凭据"), error) }
     }
 
     func chooseUpload(_ id: UUID) {
         guard canUpload(id), let profile = profiles.first(where: { $0.id == id }) else { return }
         let panel = NSOpenPanel()
-        panel.title = "选择要上传的文件或文件夹"
-        panel.prompt = "选择"
+        panel.title = L("选择要上传的文件或文件夹")
+        panel.prompt = L("选择")
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
         guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
         let sources = panel.urls.sorted { $0.path < $1.path }
         let review = NSAlert()
-        review.messageText = "上传到“\(profile.name)”？"
-        review.informativeText = "文件夹里的内容会复制到这个连接在服务器上的文件夹；单个文件使用原来的文件名。同名文件可能被覆盖。上传后，这台 Mac 上的原文件保留不动。"
+        review.messageText = L("上传到“\(profile.name)”？")
+        review.informativeText = L("文件夹里的内容会复制到这个连接在服务器上的文件夹；单个文件使用原来的文件名。同名文件可能被覆盖。上传后，这台 Mac 上的原文件保留不动。")
         review.alertStyle = .warning
-        review.addButton(withTitle: "上传")
-        review.addButton(withTitle: "取消")
+        review.addButton(withTitle: L("上传"))
+        review.addButton(withTitle: L("取消"))
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 460, height: 200))
         scroll.hasVerticalScroller = true
         scroll.borderType = .bezelBorder
@@ -434,7 +435,7 @@ final class AppModel: ObservableObject {
         text.font = .systemFont(ofSize: 12)
         text.textContainerInset = NSSize(width: 10, height: 10)
         text.autoresizingMask = [.width]
-        text.string = "上传到：\(profile.displayEndpoint)\n服务器上的文件夹：\(profile.remoteDirectoryDescription)\n\n要上传的文件或文件夹（\(sources.count) 项）：\n" + sources.map(\.path).joined(separator: "\n")
+        text.string = L("上传到：\(profile.displayEndpoint)\n服务器上的文件夹：\(profile.remoteDirectoryDescription)\n\n要上传的文件或文件夹（\(sources.count) 项）：\n") + sources.map(\.path).joined(separator: "\n")
         scroll.documentView = text
         review.accessoryView = scroll
         guard review.runModal() == .alertFirstButtonReturn else { return }
@@ -448,12 +449,12 @@ final class AppModel: ObservableObject {
         defer { busyIDs.remove(id); busyLabels.removeValue(forKey: id) }
         do {
             for (offset, source) in sources.enumerated() {
-                busyLabels[id] = "正在上传 \(offset + 1)/\(sources.count)：\(source.lastPathComponent)"
+                busyLabels[id] = L("正在上传 \(offset + 1)/\(sources.count)：\(source.lastPathComponent)")
                 // The regular poll loop continues sampling the engine during this awaited job.
                 try await engine.upload(id, source: source)
             }
         } catch {
-            showError("批量上传未完成", HarborleafError.engine(error.localizedDescription + "\n这台 Mac 上的原文件都还在。部分内容可能已经上传，请先在 Finder 里看一下服务器上的文件夹，再重试。"))
+            showError(L("批量上传未完成"), HarborleafError.engine(error.localizedDescription + L("\n这台 Mac 上的原文件都还在。部分内容可能已经上传，请先在 Finder 里看一下服务器上的文件夹，再重试。")))
         }
         await collectSnapshots()
     }
@@ -473,17 +474,17 @@ final class AppModel: ObservableObject {
         do {
             try profile.validate()
             if let engine, await engine.hasSession(profile.id) {
-                throw HarborleafError.pending("这个连接还连着，请先点“断开连接”再编辑。")
+                throw HarborleafError.pending(L("这个连接还连着，请先点“断开连接”再编辑。"))
             }
             guard !FileManager.default.fileExists(atPath: paths.session(profile.id).path) else {
-                throw HarborleafError.pending("这个连接还没有完全断开。请先点“断开连接”，再修改它在这台 Mac 上的名称或位置。")
+                throw HarborleafError.pending(L("这个连接还没有完全断开。请先点“断开连接”，再修改它在这台 Mac 上的名称或位置。"))
             }
             // Re-find by UUID after the actor hop; never keep an index across await.
             let current = profiles.first { $0.id == profile.id }
-            guard current == original else { throw HarborleafError.invalid("连接已发生变化，请关闭编辑器并重新打开。") }
+            guard current == original else { throw HarborleafError.invalid(L("连接已发生变化，请关闭编辑器并重新打开。")) }
             if let current, !Self.sameIdentity(current, profile),
                (FileManager.default.fileExists(atPath: paths.cache(profile.id).path) || FileManager.default.fileExists(atPath: paths.offline(profile.id).appendingPathComponent("state.sqlite").path)) {
-                throw HarborleafError.pending("这个连接已经下载过文件，所以不能再改服务器地址、类型、文件夹、账号、密钥等设置，也不能切换只读。需要改这些时请新建一个连接；原来的连接和已下载的文件都会保留。")
+                throw HarborleafError.pending(L("这个连接已经下载过文件，所以不能再改服务器地址、类型、文件夹、账号、密钥等设置，也不能切换只读。需要改这些时请新建一个连接；原来的连接和已下载的文件都会保留。"))
             }
             let previousProfiles = profiles
             // OpenSSH owns authentication; leave any stored built-in credentials untouched.
@@ -499,25 +500,25 @@ final class AppModel: ObservableObject {
                 let originalError = error
                 var rollbackErrors: [String] = []
                 do { try ProfileStore(paths: paths).save(previousProfiles) }
-                catch { rollbackErrors.append("连接文件回滚失败：\(error.localizedDescription)") }
+                catch { rollbackErrors.append(L("连接文件回滚失败：\(error.localizedDescription)")) }
                 do {
                     if let previousSecret {
                         if original == nil { try secrets.delete(profile.id) }
                         else { try secrets.save(previousSecret, for: profile.id) }
                     }
-                } catch { rollbackErrors.append("凭据回滚失败：\(error.localizedDescription)") }
+                } catch { rollbackErrors.append(L("凭据回滚失败：\(error.localizedDescription)")) }
                 if !rollbackErrors.isEmpty {
                     // Display the actual disk state if a partial atomic write cannot be restored.
                     do { profiles = try ProfileStore(paths: paths).load() }
                     catch { storageReady = false }
                 }
-                throw HarborleafError.unavailable((["未完成保存：\(originalError.localizedDescription)"] + rollbackErrors).joined(separator: "\n"))
+                throw HarborleafError.unavailable(([L("未完成保存：\(originalError.localizedDescription)")] + rollbackErrors).joined(separator: "\n"))
             }
             profiles = updated
             selection = profile.id
             editor = nil
             return true
-        } catch { showError("保存失败", error); return false }
+        } catch { showError(L("保存失败"), error); return false }
     }
 
     enum ConnectionAction { case connect, disconnect, refresh, retry, pin, unpin, evict, pause, resume, rebindSharedDirectory }
@@ -526,16 +527,16 @@ final class AppModel: ObservableObject {
         guard editor == nil, !isBusy(id), let profile = profiles.first(where: { $0.id == id }), let engine else { return }
         busyIDs.insert(id)
         switch action {
-        case .connect: busyLabels[id] = "正在连接…"
-        case .disconnect: busyLabels[id] = "正在断开连接，并保存还没上传的修改…"
-        case .refresh: busyLabels[id] = "正在刷新目录…"
-        case .retry: busyLabels[id] = "正在重试上传…"
-        case .pin: busyLabels[id] = "正在下载到这台 Mac…"
-        case .unpin: busyLabels[id] = "正在取消“断网也能用”…"
-        case .evict: busyLabels[id] = "正在腾出这台 Mac 上的空间…"
-        case .pause: busyLabels[id] = "正在暂停同步…"
-        case .resume: busyLabels[id] = "正在继续同步…"
-        case .rebindSharedDirectory: busyLabels[id] = "正在核对已下载的文件，通过后会自动恢复同步…"
+        case .connect: busyLabels[id] = L("正在连接…")
+        case .disconnect: busyLabels[id] = L("正在断开连接，并保存还没上传的修改…")
+        case .refresh: busyLabels[id] = L("正在刷新目录…")
+        case .retry: busyLabels[id] = L("正在重试上传…")
+        case .pin: busyLabels[id] = L("正在下载到这台 Mac…")
+        case .unpin: busyLabels[id] = L("正在取消“断网也能用”…")
+        case .evict: busyLabels[id] = L("正在腾出这台 Mac 上的空间…")
+        case .pause: busyLabels[id] = L("正在暂停同步…")
+        case .resume: busyLabels[id] = L("正在继续同步…")
+        case .rebindSharedDirectory: busyLabels[id] = L("正在核对已下载的文件，通过后会自动恢复同步…")
         }
         defer { busyIDs.remove(id); busyLabels.removeValue(forKey: id) }
         do {
@@ -565,8 +566,8 @@ final class AppModel: ObservableObject {
                 let report = try await engine.rebindSharedDirectory(profile) { [weak self] progress in
                     Task { @MainActor in
                         guard let self, self.verifyingIDs.contains(id) else { return }
-                        let total = expected.map { "，共约 \($0.formatted()) 个" } ?? ""
-                        self.busyLabels[id] = "正在核对已下载的文件：已核对 \(progress.files.formatted()) 个\(total)（\(DisplayFormat.bytes(progress.bytes))）。通过后会自动恢复同步…"
+                        let total = expected.map { L("，共约 \($0.formatted()) 个") } ?? ""
+                        self.busyLabels[id] = L("正在核对已下载的文件：已核对 \(progress.files.formatted()) 个\(total)（\(DisplayFormat.bytes(progress.bytes))）。通过后会自动恢复同步…")
                     }
                 }
                 recoveryResults[id] = RecoveryOutcome(report: report, finishedAt: Date())
@@ -577,15 +578,15 @@ final class AppModel: ObservableObject {
         } catch {
             let title: String
             switch action {
-            case .connect: title = "没有连上"
-            case .disconnect: title = "没有断开连接"
-            case .refresh: title = "没能刷新文件列表"
-            case .retry: title = "再试一次没有成功"
-            case .pin: title = "没有开始下载"
-            case .unpin: title = "没能取消“断网也能用”"
-            case .evict: title = "没能腾出空间"
-            case .pause, .resume: title = "同步状态未改变"
-            case .rebindSharedDirectory: title = "这次没有恢复同步"
+            case .connect: title = L("没有连上")
+            case .disconnect: title = L("没有断开连接")
+            case .refresh: title = L("没能刷新文件列表")
+            case .retry: title = L("再试一次没有成功")
+            case .pin: title = L("没有开始下载")
+            case .unpin: title = L("没能取消“断网也能用”")
+            case .evict: title = L("没能腾出空间")
+            case .pause, .resume: title = L("同步状态未改变")
+            case .rebindSharedDirectory: title = L("这次没有恢复同步")
             }
             showError(title, error)
         }
@@ -604,10 +605,10 @@ final class AppModel: ObservableObject {
     private func confirmAdministratorRetry(_ profile: ConnectionProfile, reason: String) async -> Bool {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "未能断开“\(profile.name)”"
-        alert.informativeText = reason + "\n\n请先保存正在编辑的文件。强制断开会中断应用对这个文件夹的访问，未保存的编辑可能丢失。Harborleaf 已存到本机的待上传修改会保留。"
-        alert.addButton(withTitle: "取消").keyEquivalent = "\u{1b}"
-        alert.addButton(withTitle: "以管理员身份重试…").hasDestructiveAction = true
+        alert.messageText = L("未能断开“\(profile.name)”")
+        alert.informativeText = reason + L("\n\n请先保存正在编辑的文件。强制断开会中断应用对这个文件夹的访问，未保存的编辑可能丢失。Harborleaf 已存到本机的待上传修改会保留。")
+        alert.addButton(withTitle: L("取消")).keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: L("以管理员身份重试…")).hasDestructiveAction = true
         NSApp.activate(ignoringOtherApps: true)
         let response: NSApplication.ModalResponse
         if let window = NSApp.mainWindow, window.isVisible, window.attachedSheet == nil {
@@ -616,7 +617,7 @@ final class AppModel: ObservableObject {
             response = alert.runModal()
         }
         if response == .alertSecondButtonReturn {
-            busyLabels[profile.id] = "正在以管理员身份重试断开…"
+            busyLabels[profile.id] = L("正在以管理员身份重试断开…")
             return true
         }
         return false
@@ -627,12 +628,12 @@ final class AppModel: ObservableObject {
         guard storageReady, editor == nil, !isBusy(id), profiles.contains(profile) else { return }
         persisting = true
         busyIDs.insert(id)
-        busyLabels[id] = "正在删除连接…"
+        busyLabels[id] = L("正在删除连接…")
         defer { persisting = false; busyIDs.remove(id); busyLabels.removeValue(forKey: id) }
         do {
             if let engine, await engine.hasSession(id) {
                 try await engine.disconnect(id, timeout: 120)
-                guard !(await engine.hasSession(id)) else { throw HarborleafError.pending("这个连接还连着，请先断开连接再删除。") }
+                guard !(await engine.hasSession(id)) else { throw HarborleafError.pending(L("这个连接还连着，请先断开连接再删除。")) }
             }
             let previousSecret = try secrets.read(id)
             let store = ProfileStore(paths: paths)
@@ -652,32 +653,32 @@ final class AppModel: ObservableObject {
             finderBridge.publish(snapshots)
             if keepCache {
                 let locations = paths.connectionCacheLocations(id).map(\.path).joined(separator: "\n")
-                notice = AppNotice(title: "连接已删除", message: "已下载的文件和还没上传的修改都保留在这台 Mac 上。这个连接不会再同步。\n\n保存位置\n\(locations)")
+                notice = AppNotice(title: L("连接已删除"), message: L("已下载的文件和还没上传的修改都保留在这台 Mac 上。这个连接不会再同步。\n\n保存位置\n\(locations)"))
             } else {
                 let paths = self.paths
                 let failures = await Task.detached { paths.trashConnectionCache(profile) }.value
                 if failures.isEmpty {
-                    notice = AppNotice(title: "连接已删除", message: "这个连接在这台 Mac 上保存的文件已移到废纸篓，清倒之前都可以找回。")
+                    notice = AppNotice(title: L("连接已删除"), message: L("这个连接在这台 Mac 上保存的文件已移到废纸篓，清倒之前都可以找回。"))
                 } else {
-                    notice = AppNotice(title: "连接已删除，但有些本机文件没有移走",
-                                       message: "请检查以下位置。\n\n" + failures.joined(separator: "\n\n"))
+                    notice = AppNotice(title: L("连接已删除，但有些本机文件没有移走"),
+                                       message: L("请检查以下位置。\n\n") + failures.joined(separator: "\n\n"))
                 }
             }
-        } catch { showError("无法删除连接", error) }
+        } catch { showError(L("无法删除连接"), error) }
     }
 
     func openFinder(_ id: UUID) {
         guard snapshots[id]?.phase == .mounted, let path = snapshots[id]?.mountPath, !path.isEmpty else { return }
         if !NSWorkspace.shared.open(URL(fileURLWithPath: path, isDirectory: true)) {
-            notice = AppNotice(title: "无法打开 Finder", message: "这个文件夹打不开：\(path)")
+            notice = AppNotice(title: L("无法打开 Finder"), message: L("这个文件夹打不开：\(path)"))
         }
     }
 
     func chooseItemsToFreeSpace(_ id: UUID) {
         guard let snapshot = snapshots[id], snapshot.engineVersion >= 2, snapshot.phase == .mounted, !isBusy(id) else { return }
         let panel = NSOpenPanel()
-        panel.title = "选择文件或文件夹"
-        panel.prompt = "选择"
+        panel.title = L("选择文件或文件夹")
+        panel.prompt = L("选择")
         panel.directoryURL = URL(fileURLWithPath: snapshot.mountPath, isDirectory: true)
         panel.canChooseFiles = true; panel.canChooseDirectories = true; panel.allowsMultipleSelection = true
         guard panel.runModal() == .OK else { return }
@@ -704,10 +705,10 @@ final class AppModel: ObservableObject {
                 (connectionID == nil || id == connectionID) && value.phase == .mounted && !value.mountPath.isEmpty &&
                     (fullPath == value.mountPath || fullPath.hasPrefix(value.mountPath + "/"))
             }), let relative = try? FilePathSafety.relativePath(fullPath, root: snapshot.mountPath) else {
-                problems.append("请在已连接的文件夹中重新选择项目。")
+                problems.append(L("请在已连接的文件夹中重新选择项目。"))
                 continue
             }
-            let name = relative.isEmpty ? URL(fileURLWithPath: snapshot.mountPath).lastPathComponent + "（整个连接）" : relative
+            let name = relative.isEmpty ? URL(fileURLWithPath: snapshot.mountPath).lastPathComponent + L("（整个连接）") : relative
             do { record(try await fileIntegration.performAction(id, action: "evict", path: relative)) }
             catch FileIntegrationError.evictPinned { pinned.append((id, relative, name)) }
             catch {
@@ -719,12 +720,12 @@ final class AppModel: ObservableObject {
         var keptByChoice = 0
         if !pinned.isEmpty {
             let alert = NSAlert()
-            alert.messageText = "取消所选项目的离线保留并腾出空间？"
+            alert.messageText = L("取消所选项目的离线保留并腾出空间？")
             let names = pinned.prefix(5).map(\.name).joined(separator: "\n")
             alert.informativeText = names + (pinned.count > 5 ? "\n…" : "") +
-                "\n\n这些项目已设为“断网也能用”，或继承了上级文件夹的设置。确认后，只释放所选范围内可重新下载的本机副本，下次打开需要联网。单独保留的子项和待上传的修改会继续保留。"
-            alert.addButton(withTitle: "保留离线副本")
-            alert.addButton(withTitle: "取消离线保留并腾出空间").keyEquivalent = ""
+                L("\n\n这些项目已设为“断网也能用”，或继承了上级文件夹的设置。确认后，只释放所选范围内可重新下载的本机副本，下次打开需要联网。单独保留的子项和待上传的修改会继续保留。")
+            alert.addButton(withTitle: L("保留离线副本"))
+            alert.addButton(withTitle: L("取消离线保留并腾出空间")).keyEquivalent = ""
             NSApp.activate(ignoringOtherApps: true)
             if alert.runModal() == .alertSecondButtonReturn {
                 for target in pinned {
@@ -733,7 +734,7 @@ final class AppModel: ObservableObject {
                         do { record(try await fileIntegration.performAction(target.id, action: "evict", path: target.path)) }
                         catch {
                             if firstIssue == nil { firstIssue = (target.id, target.path) }
-                            problems.append("「\(target.name)」的离线保留已取消。\(error.localizedDescription)")
+                            problems.append(L("「\(target.name)」的离线保留已取消。\(error.localizedDescription)"))
                         }
                     } catch {
                         if firstIssue == nil { firstIssue = (target.id, target.path) }
@@ -747,20 +748,20 @@ final class AppModel: ObservableObject {
         let count = results.reduce(0) { $0 + $1.released }
         if count > 0 {
             let bytes = results.reduce(Int64(0)) { $0 + $1.releasedBytes }
-            lines.append("已释放 \(count) 个文件的本机副本，约 \(DisplayFormat.bytes(bytes))。")
-        } else if !results.isEmpty { lines.append("所选项目已经没有可释放的本机副本。") }
-        if legacyAcknowledgements > 0 { lines.append("文件服务已完成释放操作。") }
-        let reasons = [(\CacheEvictionResult.pinned, "离线保留"), (\.pending, "待上传"), (\.conflicts, "有冲突"), (\.inUse, "使用中")]
+            lines.append(L("已释放 \(count) 个文件的本机副本，约 \(DisplayFormat.bytes(bytes))。"))
+        } else if !results.isEmpty { lines.append(L("所选项目已经没有可释放的本机副本。")) }
+        if legacyAcknowledgements > 0 { lines.append(L("文件服务已完成释放操作。")) }
+        let reasons = [(\CacheEvictionResult.pinned, L("离线保留")), (\.pending, L("待上传")), (\.conflicts, L("有冲突")), (\.inUse, L("使用中"))]
         let kept = reasons.compactMap { key, label -> String? in
             let total = results.reduce(0) { $0 + $1[keyPath: key] }
-            return total > 0 ? "\(label) \(total) 个" : nil
+            return total > 0 ? L("\(label) \(total) 个") : nil
         }
-        if !kept.isEmpty { lines.append("继续保留的副本包括" + kept.joined(separator: "、") + "。") }
-        if keptByChoice > 0 { lines.append("按你的选择，\(keptByChoice) 个项目继续保留离线副本。") }
+        if !kept.isEmpty { lines.append(L("继续保留的副本包括") + kept.joined(separator: "、") + "。") }
+        if keptByChoice > 0 { lines.append(L("按你的选择，\(keptByChoice) 个项目继续保留离线副本。")) }
         lines.append(contentsOf: problems.prefix(4))
-        if problems.count > 4 { lines.append("另有 \(problems.count - 4) 个项目未完成。") }
+        if problems.count > 4 { lines.append(L("另有 \(problems.count - 4) 个项目未完成。")) }
         let message = lines.joined(separator: "\n")
-        let outcome = AppNotice(title: problems.isEmpty ? "腾出空间" : "部分本机副本已保留",
+        let outcome = AppNotice(title: problems.isEmpty ? L("腾出空间") : L("部分本机副本已保留"),
                                 message: message, connectionID: firstIssue?.id, filePath: firstIssue?.path)
         if connectionID == nil && !problems.isEmpty { finderNotice = outcome }
         else {
@@ -786,8 +787,8 @@ final class AppModel: ObservableObject {
             }
             // Never reinterpret an old recoverable request as permanent deletion.
             if command.action == "trash" {
-                finderBridge.finish(url, error: "已停用 Harborleaf 回收站。请重新选择“永久删除…”并确认。")
-                notice = AppNotice(title: "旧回收操作未执行", message: "现在删除为永久删除，请重新右键选择“永久删除…”并确认。")
+                finderBridge.finish(url, error: L("已停用 Harborleaf 回收站。请重新选择“永久删除…”并确认。"))
+                notice = AppNotice(title: L("旧回收操作未执行"), message: L("现在删除为永久删除，请重新右键选择“永久删除…”并确认。"))
                 continue
             }
             let selectedPaths = command.action == "delete" ? command.paths.filter { candidate in
@@ -796,14 +797,14 @@ final class AppModel: ObservableObject {
             if command.action == "delete" {
                 let alert = NSAlert()
                 alert.alertStyle = .warning
-                alert.messageText = "永久删除所选的 \(selectedPaths.count) 个项目？"
+                alert.messageText = L("永久删除所选的 \(selectedPaths.count) 个项目？")
                 let names = selectedPaths.prefix(5).map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: "\n")
-                alert.informativeText = names + (selectedPaths.count > 5 ? "\n…" : "") + "\n\n这些文件和文件夹会从服务器上永久删除，不会放进废纸篓，Harborleaf 无法帮你找回。断网时会先记下来，联网后再删除；如果服务器上的文件在这期间变了，会先来问你。"
-                alert.addButton(withTitle: "取消")
-                alert.addButton(withTitle: "永久删除").keyEquivalent = ""
+                alert.informativeText = names + (selectedPaths.count > 5 ? "\n…" : "") + L("\n\n这些文件和文件夹会从服务器上永久删除，不会放进废纸篓，Harborleaf 无法帮你找回。断网时会先记下来，联网后再删除；如果服务器上的文件在这期间变了，会先来问你。")
+                alert.addButton(withTitle: L("取消"))
+                alert.addButton(withTitle: L("永久删除")).keyEquivalent = ""
                 NSApplication.shared.activate(ignoringOtherApps: true)
                 guard alert.runModal() == .alertSecondButtonReturn else {
-                    finderBridge.finish(url, error: "已取消，未删除文件。")
+                    finderBridge.finish(url, error: L("已取消，未删除文件。"))
                     continue
                 }
             }
@@ -811,7 +812,7 @@ final class AppModel: ObservableObject {
             var failedConnection: UUID?
             var failedPath: String?
             for fullPath in selectedPaths {
-                guard let pair = snapshots.first(where: { !$0.value.mountPath.isEmpty && (fullPath == $0.value.mountPath || fullPath.hasPrefix($0.value.mountPath + "/")) }) else { failure = "所选项目不在已连接的 Harborleaf 文件夹里。"; break }
+                guard let pair = snapshots.first(where: { !$0.value.mountPath.isEmpty && (fullPath == $0.value.mountPath || fullPath.hasPrefix($0.value.mountPath + "/")) }) else { failure = L("所选项目不在已连接的 Harborleaf 文件夹里。"); break }
                 do {
                     let relative = try FilePathSafety.relativePath(fullPath, root: pair.value.mountPath)
                     guard ["pin", "unpin", "sync", "delete"].contains(command.action) else { throw FileIntegrationError.invalidRequest }
@@ -827,7 +828,7 @@ final class AppModel: ObservableObject {
             }
             finderBridge.finish(url, error: failure)
             if let failure {
-                finderNotice = AppNotice(title: "Finder 操作未完成", message: failure,
+                finderNotice = AppNotice(title: L("Finder 操作未完成"), message: failure,
                                          connectionID: failedConnection, filePath: failedPath)
             }
         }
@@ -838,7 +839,7 @@ final class AppModel: ObservableObject {
         for profile in profiles where sessionIDs.contains(profile.id) && reconnectableIDs.contains(profile.id) && !manualEjections.contains(profile.id) && !busyIDs.contains(profile.id) {
             guard snapshots[profile.id]?.identityBlocked != true, (reconnectDates[profile.id] ?? .distantPast) <= Date() else { continue }
             let id = profile.id
-            busyIDs.insert(id); busyLabels[id] = "正在重新连接…"
+            busyIDs.insert(id); busyLabels[id] = L("正在重新连接…")
             do {
                 let secret = profile.usesOpenSSH ? ConnectionSecret() : try secrets.read(id)
                 try await engine.connect(profile, secret: secret)
@@ -855,23 +856,23 @@ final class AppModel: ObservableObject {
     private func reportBatch(previous: MountSnapshot?, current: MountSnapshot, id: UUID) {
         guard let profile = profiles.first(where: { $0.id == id }) else { return }
         let issues = [
-            current.lastSaveFailedAt != nil ? "最近一次保存没有完成。请打开 Harborleaf 查看。" : nil,
-            current.identityBlocked ? "同步暂停了，需要你确认一下。已下载的文件仍可打开。打开 Harborleaf 查看怎么恢复。" : nil,
-            current.conflicts > 0 ? "\(current.conflicts) 个文件两边都改过，等你选择留哪个。" : nil,
-            current.actionableTransfers > 0 ? "\(current.actionableTransfers) 个文件没有传完，需要你看一下。" : nil,
-            current.outOfSpace ? "这台 Mac 的空间不够了，新的下载已暂停。" : nil
+            current.lastSaveFailedAt != nil ? L("最近一次保存没有完成。请打开 Harborleaf 查看。") : nil,
+            current.identityBlocked ? L("同步暂停了，需要你确认一下。已下载的文件仍可打开。打开 Harborleaf 查看怎么恢复。") : nil,
+            current.conflicts > 0 ? L("\(current.conflicts) 个文件两边都改过，等你选择留哪个。") : nil,
+            current.actionableTransfers > 0 ? L("\(current.actionableTransfers) 个文件没有传完，需要你看一下。") : nil,
+            current.outOfSpace ? L("这台 Mac 的空间不够了，新的下载已暂停。") : nil
         ].compactMap { $0 }
         let key = "\(current.identityBlocked):\(current.conflicts > 0):\(current.actionableTransfers > 0):\(current.outOfSpace):\(current.lastSaveFailedAt ?? 0)"
         if issues.isEmpty { notificationKeys.removeValue(forKey: id) }
         if !issues.isEmpty, notificationKeys[id] != key,
            Date().timeIntervalSince(notificationDates[id] ?? .distantPast) > 30 {
             notificationKeys[id] = key; notificationDates[id] = Date()
-            settings.notify(id: id, title: "\(profile.name) 需要处理", body: issues.joined(separator: "\n"))
+            settings.notify(id: id, title: L("\(profile.name) 需要处理"), body: issues.joined(separator: "\n"))
         } else if let previous, previous.queued + previous.uploading > 0,
                   !current.hasLocalChanges, issues.isEmpty, current.online, !current.paused {
-            settings.notify(id: id, title: "\(profile.name) 同步完成", body: "这台 Mac 上的修改都已上传到服务器。")
+            settings.notify(id: id, title: L("\(profile.name) 同步完成"), body: L("这台 Mac 上的修改都已上传到服务器。"))
         } else if let previous, previous.pinTotal > previous.pinReady, current.pinTotal > 0, current.pinTotal == current.pinReady {
-            settings.notify(id: id, title: "\(profile.name) 已下载完成", body: "你选的文件和文件夹已完整下载，断网也能用。")
+            settings.notify(id: id, title: L("\(profile.name) 已下载完成"), body: L("你选的文件和文件夹已完整下载，断网也能用。"))
         }
     }
 
@@ -884,12 +885,12 @@ final class AppModel: ObservableObject {
         defer { busyIDs.remove(id) }
         if let basis {
             guard let current = await currentConflict(id, operationID: operationID), Self.adviceBasis(current) == basis else {
-                notice = AppNotice(title: "这个文件刚刚又变了", message: "为了不覆盖你还没看到的内容，这次没有处理。请再看一下两个版本，然后重新选择。")
+                notice = AppNotice(title: L("这个文件刚刚又变了"), message: L("为了不覆盖你还没看到的内容，这次没有处理。请再看一下两个版本，然后重新选择。"))
                 return
             }
         }
         do { try await engine.resolveConflict(id, operationID: operationID, resolution: resolution) }
-        catch { showError("冲突处理未完成", error) }
+        catch { showError(L("冲突处理未完成"), error) }
         await collectSnapshots()
     }
 
@@ -941,7 +942,7 @@ final class AppModel: ObservableObject {
             guard wantsAI, self.settings.aiAdvice else { self.conflictAdvice[item.id] = .compared(evidence.comparison); return }
             let provider = self.settings.aiProvider
             guard let tool = await self.settings.aiTool() else {
-                if current() { self.conflictAdvice[item.id] = .failed("这台 Mac 上没有找到 \(provider.toolName)。\(provider.setupHint)") }
+                if current() { self.conflictAdvice[item.id] = .failed(L("这台 Mac 上没有找到 \(provider.toolName)。\(provider.setupHint)")) }
                 return
             }
             guard current(), self.settings.aiAdvice, self.settings.aiProvider == provider else {
@@ -1013,7 +1014,7 @@ final class AppModel: ObservableObject {
                 do { state = .ready(try await ConflictAdvisor.merge(evidence: evidence, provider: provider, tool: tool)) }
                 catch { state = .failed(error.localizedDescription) }
             } else {
-                state = .failed("这台 Mac 上没有找到 \(provider.toolName)。\(provider.setupHint)")
+                state = .failed(L("这台 Mac 上没有找到 \(provider.toolName)。\(provider.setupHint)"))
             }
             // Dropped if the person closed the preview or the files changed meanwhile.
             if self.mergeSources[item.id]?.basis == basis, self.merges[item.id] == .loading { self.merges[item.id] = state }
@@ -1031,9 +1032,9 @@ final class AppModel: ObservableObject {
         guard case .ready(let merge) = merges[item.id], let source = mergeSources[item.id], let engine, !isBusy(id),
               let profile = profiles.first(where: { $0.id == id }), let snapshot = snapshots[id], snapshot.phase == .mounted,
               Self.keepLocalBlockedReason(item, profile: profile, snapshot: snapshot) == nil else { return false }
-        busyIDs.insert(id); busyLabels[id] = "正在保存合并后的内容…"
+        busyIDs.insert(id); busyLabels[id] = L("正在保存合并后的内容…")
         defer { busyIDs.remove(id); busyLabels.removeValue(forKey: id) }
-        let changed = AppNotice(title: "文件刚刚又变了", message: "两个版本和合并时看到的不一样了，所以没有保存合并后的内容。请重新合并一次。")
+        let changed = AppNotice(title: L("文件刚刚又变了"), message: L("两个版本和合并时看到的不一样了，所以没有保存合并后的内容。请重新合并一次。"))
         guard let current = await currentConflict(id, operationID: item.id), Self.adviceBasis(current) == source.basis,
               let path = current.conflictOriginal?.path, let url = ConflictEvidence.localURL(path, mountPath: snapshot.mountPath) else {
             discardMerge(item.id); notice = changed; return false
@@ -1050,17 +1051,17 @@ final class AppModel: ObservableObject {
                 try ConflictMerge.overwrite(url, with: merged, restoring: previous)
             }.value
         } catch {
-            showError("合并后的内容没有保存成功", HarborleafError.engine("原来的内容已放回，两个版本都还在。\(error.localizedDescription)"))
+            showError(L("合并后的内容没有保存成功"), HarborleafError.engine(L("原来的内容已放回，两个版本都还在。\(error.localizedDescription)")))
             return false
         }
         do { try await engine.resolveConflict(id, operationID: item.id, resolution: "keepRemote") }
-        catch { showError("合并后的内容已保存，但这个冲突还没有结束", HarborleafError.engine("请在冲突卡片上点“用服务器上的版本”来结束它；合并后的内容不会受影响。\(error.localizedDescription)")) }
+        catch { showError(L("合并后的内容已保存，但这个冲突还没有结束"), HarborleafError.engine(L("请在冲突卡片上点“用服务器上的版本”来结束它；合并后的内容不会受影响。\(error.localizedDescription)"))) }
         let copyName = (current.conflictCopy?.path as NSString?)?.lastPathComponent ?? ""
         discardMerge(item.id)
         conflictAdvice.removeValue(forKey: item.id); adviceBasis.removeValue(forKey: item.id); conflictEvidence.removeValue(forKey: item.id)
         await collectSnapshots()
-        notice = AppNotice(title: "已保存合并后的内容",
-                           message: "它会自动上传，替换服务器上现在的版本。这台 Mac 上原来的版本仍保留为旁边的副本文件" + (copyName.isEmpty ? "" : "“\(copyName)”") + "，确认合并结果没问题后可以把它删掉。")
+        notice = AppNotice(title: L("已保存合并后的内容"),
+                           message: L("它会自动上传，替换服务器上现在的版本。这台 Mac 上原来的版本仍保留为旁边的副本文件") + (copyName.isEmpty ? "" : "“\(copyName)”") + L("，确认合并结果没问题后可以把它删掉。"))
         return true
     }
 
@@ -1090,12 +1091,12 @@ final class AppModel: ObservableObject {
         busyIDs.insert(id)
         var failures: [String] = [], done = 0
         for (offset, entry) in approved.enumerated() {
-            busyLabels[id] = approved.count == 1 ? "正在按建议处理…" : "正在按建议处理 \(offset + 1)/\(approved.count)…"
+            busyLabels[id] = approved.count == 1 ? L("正在按建议处理…") : L("正在按建议处理 \(offset + 1)/\(approved.count)…")
             // The approval covered the versions on screen. Each file is compared with the
             // engine's report of this moment; one that changed since is asked about again.
             guard let current = await currentConflict(id, operationID: entry.item.id),
                   Self.adviceBasis(current) == adviceBasis[entry.item.id], Self.adviceBasis(current) == Self.adviceBasis(entry.item) else {
-                failures.append("\(entry.item.conflictOriginal?.path ?? entry.item.path)：这个文件在你同意之后又变了，需要重新看一下建议。")
+                failures.append(L("\(entry.item.conflictOriginal?.path ?? entry.item.path)：这个文件在你同意之后又变了，需要重新看一下建议。"))
                 conflictAdvice.removeValue(forKey: entry.item.id)
                 continue
             }
@@ -1110,10 +1111,10 @@ final class AppModel: ObservableObject {
         busyIDs.remove(id); busyLabels.removeValue(forKey: id)
         await collectSnapshots()
         if !failures.isEmpty {
-            notice = AppNotice(title: done == 0 ? "没有处理成功" : "已处理 \(done) 个，\(failures.count) 个没有处理",
-                               message: failures.prefix(5).joined(separator: "\n") + (failures.count > 5 ? "\n…" : "") + "\n\n没有处理的文件保持原样，可以稍后再试。")
+            notice = AppNotice(title: done == 0 ? L("没有处理成功") : L("已处理 \(done) 个，\(failures.count) 个没有处理"),
+                               message: failures.prefix(5).joined(separator: "\n") + (failures.count > 5 ? "\n…" : "") + L("\n\n没有处理的文件保持原样，可以稍后再试。"))
         } else if approved.count > 1 {
-            notice = AppNotice(title: "已按建议处理 \(done) 个文件", message: "没有文件被删除或替换。用服务器上的版本时，这台 Mac 上的版本仍保留为旁边的副本文件。")
+            notice = AppNotice(title: L("已按建议处理 \(done) 个文件"), message: L("没有文件被删除或替换。用服务器上的版本时，这台 Mac 上的版本仍保留为旁边的副本文件。"))
         }
     }
 
@@ -1131,20 +1132,20 @@ final class AppModel: ObservableObject {
             return .terminateCancel
         }
         if settings.loginChangeInProgress {
-            terminationAlert("正在更新登录启动设置。请等待系统操作完成后再退出 Harborleaf。")
+            terminationAlert(L("正在更新登录启动设置。请等待系统操作完成后再退出 Harborleaf。"))
             return .terminateCancel
         }
         if booting || persisting || processingFinderCommand || !busyIDs.isEmpty || editor != nil {
-            terminationAlert("请先等当前操作完成，或关闭编辑窗口，再退出 Harborleaf。还没上传的文件会继续上传。")
+            terminationAlert(L("请先等当前操作完成，或关闭编辑窗口，再退出 Harborleaf。还没上传的文件会继续上传。"))
             return .terminateCancel
         }
         // No live engine work can start during this synchronous main-actor check.
         if sessionIDs.isEmpty && !snapshots.values.contains(where: { $0.hasPendingWrites || [.mounted, .connecting, .draining, .recovering].contains($0.phase) }) {
             do {
                 for profile in profiles {
-                    if FileManager.default.fileExists(atPath: paths.session(profile.id).path) { throw HarborleafError.pending("还有连接没有断开。") }
+                    if FileManager.default.fileExists(atPath: paths.session(profile.id).path) { throw HarborleafError.pending(L("还有连接没有断开。")) }
                     if try CacheInspector.hasPendingWrites(in: paths.cache(profile.id)) {
-                        throw HarborleafError.pending("\(profile.name) 还有文件没上传。请先连接并等上传完成，再退出。")
+                        throw HarborleafError.pending(L("\(profile.name) 还有文件没上传。请先连接并等上传完成，再退出。"))
                     }
                 }
                 return .terminateNow
@@ -1157,7 +1158,7 @@ final class AppModel: ObservableObject {
             }
         }
         quitting = true
-        activity = "正在退出：断开连接，并保存还没上传的修改…"
+        activity = L("正在退出：断开连接，并保存还没上传的修改…")
         terminationTask = Task { [weak self] in
             guard let self else { application.reply(toApplicationShouldTerminate: false); return }
             let failure = await self.drainForTermination()
@@ -1165,7 +1166,7 @@ final class AppModel: ObservableObject {
                 self.quitting = false
                 self.activity = ""
                 application.reply(toApplicationShouldTerminate: false)
-                self.terminationAlert(failure + "\n\n请按上述原因处理后重试退出。", retry: true)
+                self.terminationAlert(failure + L("\n\n请按上述原因处理后重试退出。"), retry: true)
             } else {
                 self.pollTask?.cancel()
                 application.reply(toApplicationShouldTerminate: true)
@@ -1180,11 +1181,11 @@ final class AppModel: ObservableObject {
         guard terminationNotice == nil else { return }
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
-        alert.messageText = "退出已取消"
+        alert.messageText = L("退出已取消")
         alert.informativeText = message
         alert.alertStyle = .warning
-        alert.addButton(withTitle: "继续管理连接")
-        if retry { alert.addButton(withTitle: "重试退出") }
+        alert.addButton(withTitle: L("继续管理连接"))
+        if retry { alert.addButton(withTitle: L("重试退出")) }
         terminationNotice = alert
         let completion: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             self?.terminationNotice = nil
@@ -1202,7 +1203,7 @@ final class AppModel: ObservableObject {
     }
 
     private func drainForTermination() async -> String? {
-        guard let engine else { return engineError ?? "Harborleaf 的后台组件不可用，无法确认连接已经安全断开。" }
+        guard let engine else { return engineError ?? L("Harborleaf 的后台组件不可用，无法确认连接已经安全断开。") }
         var ids = Set(await engine.activeIDs())
         for profile in profiles where await engine.hasSession(profile.id) { ids.insert(profile.id) }
         let names = Dictionary(uniqueKeysWithValues: profiles.map { ($0.id, $0.name) })
@@ -1222,7 +1223,7 @@ final class AppModel: ObservableObject {
             return (mounted, failures.sorted())
         }
         if !preflight.1.isEmpty {
-            return "有文件夹正在被使用，或有连接需要处理。现在的连接都还能用。\n" + preflight.1.joined(separator: "\n")
+            return L("有文件夹正在被使用，或有连接需要处理。现在的连接都还能用。\n") + preflight.1.joined(separator: "\n")
         }
         let failures = await withTaskGroup(of: String?.self, returning: [String].self) { group in
             for id in ids {
@@ -1244,7 +1245,7 @@ final class AppModel: ObservableObject {
                     try await engine.restoreAfterFailedTermination(profile, secret: secret)
                     manualEjections.remove(profile.id)
                 } catch {
-                    quitFailures.append("\(profile.name) 没能重新连上。\(error.localizedDescription)")
+                    quitFailures.append(L("\(profile.name) 没能重新连上。\(error.localizedDescription)"))
                 }
             }
         }
@@ -1253,17 +1254,17 @@ final class AppModel: ObservableObject {
     }
 
     private func verifyTerminatedSessions(_ engine: MountEngine) async -> [String] {
-        if !(await engine.activeIDs()).isEmpty { return ["还有连接没有断开，暂时不能退出。"] }
+        if !(await engine.activeIDs()).isEmpty { return [L("还有连接没有断开，暂时不能退出。")] }
         do {
             for profile in profiles {
-                if await engine.hasSession(profile.id) { return ["\(profile.name) 还没有完全断开。"] }
+                if await engine.hasSession(profile.id) { return [L("\(profile.name) 还没有完全断开。")] }
                 let cachePending = try CacheInspector.hasPendingWrites(in: paths.cache(profile.id))
                 let snapshot = await engine.snapshot(profile.id)
                 if cachePending || (snapshot.engineVersion < 2 && snapshot.hasPendingWrites) {
-                    return ["\(profile.name) 还有等待上传或上传失败的文件。"]
+                    return [L("\(profile.name) 还有等待上传或上传失败的文件。")]
                 }
             }
-        } catch { return ["无法确认文件都已上传。\(error.localizedDescription)"] }
+        } catch { return [L("无法确认文件都已上传。\(error.localizedDescription)")] }
         return []
     }
 }

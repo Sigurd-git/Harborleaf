@@ -200,6 +200,7 @@ def app_manifest(app: Path, release: dict) -> dict:
         "sparkle": updater_manifest(app / "Contents", info, architecture),
         "licensing_sha256": digest(app / "Contents/Resources/ThirdPartyLicenses/manifest.json"),
         "troubleshooting_sha256": digest(app / "Contents/Resources/troubleshooting.md"),
+        "troubleshooting_en_sha256": digest(app / "Contents/Resources/troubleshooting.en.md"),
     }
 
 

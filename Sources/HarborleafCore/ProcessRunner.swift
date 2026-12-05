@@ -17,10 +17,10 @@ public enum ProcessRunner {
         defer { try? FileManager.default.removeItem(at: directory) }
         let url = directory.appendingPathComponent("input")
         let descriptor = open(url.path, O_CREAT | O_EXCL | O_RDWR | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
-        guard descriptor >= 0 else { throw HarborleafError.engine("无法创建私有配置描述符。") }
+        guard descriptor >= 0 else { throw HarborleafError.engine(L("无法创建私有配置描述符。")) }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         do {
-            guard unlink(url.path) == 0 else { throw HarborleafError.engine("无法移除临时配置路径。") }
+            guard unlink(url.path) == 0 else { throw HarborleafError.engine(L("无法移除临时配置路径。")) }
             try handle.write(contentsOf: data); try handle.seek(toOffset: 0)
             return handle
         } catch { try? handle.close(); throw error }
@@ -54,7 +54,7 @@ public enum ProcessRunner {
                 let url = directory.appendingPathComponent(name)
                 guard FileManager.default.createFile(atPath: url.path, contents: nil,
                                                      attributes: [.posixPermissions: 0o600]) else {
-                    throw HarborleafError.engine("无法创建进程输出文件。")
+                    throw HarborleafError.engine(L("无法创建进程输出文件。"))
                 }
                 return try FileHandle(forWritingTo: url)
             }
@@ -119,7 +119,7 @@ public enum ProcessRunner {
                 while process.isRunning && ProcessInfo.processInfo.systemUptime < reapDeadline { await pause() }
             }
             try? stdin.fileHandleForReading.close()
-            if expired { throw HarborleafError.engine("进程执行超时或已取消，已停止该子进程。") }
+            if expired { throw HarborleafError.engine(L("进程执行超时或已取消，已停止该子进程。")) }
             let output = try Data(contentsOf: directory.appendingPathComponent("stdout"))
             let error = try Data(contentsOf: directory.appendingPathComponent("stderr"))
             return ProcessOutput(output: String(decoding: output, as: UTF8.self),

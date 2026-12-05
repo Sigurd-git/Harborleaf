@@ -95,7 +95,7 @@ cat > "$app/Contents/Resources/engine-manifest.json" <<ENGINE
 }
 ENGINE
 cp release.json "$app/Contents/Resources/release.json"
-cp docs/troubleshooting.md "$app/Contents/Resources/troubleshooting.md"
+cp docs/troubleshooting.md docs/troubleshooting.en.md "$app/Contents/Resources/"
 /usr/bin/ditto Vendor/licenses "$app/Contents/Resources/ThirdPartyLicenses"
 cp "$sparkle/LICENSE" "$app/Contents/Resources/ThirdPartyLicenses/Sparkle-LICENSE.txt"
 sparkle_framework="$app/Contents/Frameworks/Sparkle.framework"
@@ -113,7 +113,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleName</key><string>Harborleaf</string>
 <key>CFBundleDisplayName</key><string>Harborleaf</string>
 <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
-<key>CFBundleLocalizations</key><array><string>zh-Hans</string></array>
+<key>CFBundleLocalizations</key><array><string>zh-Hans</string><string>en</string></array>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
 <key>CFBundleVersion</key><string>$build</string>

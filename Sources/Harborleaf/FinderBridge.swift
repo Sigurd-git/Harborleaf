@@ -8,6 +8,7 @@ struct FinderState: Codable {
     /// Set only when publishing, so that equal mount states compare equal.
     var publishedAt: Double? = nil
     var summaries: [String: String]? = nil
+    var language: String? = nil
 
     // Match FinderSnapshot's lexical contract without touching the mount.
     static func normalizedPath(_ path: String) -> String? {
@@ -24,6 +25,7 @@ struct FinderState: Codable {
 
     static func make(_ snapshots: [UUID: MountSnapshot]) -> FinderState {
         var state = FinderState(roots: [], badges: [:])
+        state.language = HarborleafLanguage.selected.resolved.rawValue
         var summaries: [String: String] = [:]
         let validBadges = Set(["ready", "downloading", "online", "pending", "conflict", "error"])
         for id in snapshots.keys.sorted(by: { $0.uuidString < $1.uuidString }) {
@@ -73,11 +75,11 @@ struct FinderState: Codable {
     static func summary(_ snapshot: MountSnapshot) -> String {
         var parts = [snapshot.statusTitle]
         let waiting = snapshot.queued + snapshot.uploading
-        if waiting > 0 { parts.append("\(waiting) 项等待上传") }
-        if snapshot.conflicts > 0 { parts.append("\(snapshot.conflicts) 个冲突") }
+        if waiting > 0 { parts.append(L("\(waiting) 项等待上传")) }
+        if snapshot.conflicts > 0 { parts.append(L("\(snapshot.conflicts) 个冲突")) }
         if !snapshot.hasPendingWrites && snapshot.actionableTransfers == 0 && snapshot.online && !snapshot.paused &&
             snapshot.lastSaveFailedAt == nil && !snapshot.identityBlocked {
-            parts.append("全部已同步")
+            parts.append(L("全部已同步"))
         }
         return parts.joined(separator: " · ")
     }

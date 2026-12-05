@@ -86,7 +86,7 @@ jobs:
           [[ "$GITHUB_REF_NAME" == "v$version" && "$(uname -m)" == x86_64 ]]
           package="Harborleaf-$version-linux-x86_64"
           mkdir -p "$RUNNER_TEMP/$package" "$RUNNER_TEMP/unpacked"
-          cp -a dist/linux/{harborleaf,LICENSE,linux.md,ThirdPartyLicenses} "$RUNNER_TEMP/$package/"
+          cp -a dist/linux/{harborleaf,LICENSE,linux.md,linux.en.md,ThirdPartyLicenses} "$RUNNER_TEMP/$package/"
           tar -czf "$RUNNER_TEMP/$package.tar.gz" -C "$RUNNER_TEMP" "$package"
           tar -xzf "$RUNNER_TEMP/$package.tar.gz" -C "$RUNNER_TEMP/unpacked"
           HARBORLEAF_BINARY="$RUNNER_TEMP/unpacked/$package/harborleaf" bash scripts/test-linux-mount.sh

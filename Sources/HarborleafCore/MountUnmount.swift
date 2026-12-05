@@ -11,7 +11,7 @@ public enum MountUnmount {
     private static let diagnosticTimeout: TimeInterval = 3
     private static let maximumProcesses = 8
     private static let maximumMessageLength = 900
-    private static let volumeChanged = HarborleafError.pending("这个位置的挂载已经改变，请重新查看连接后再试。")
+    private static var volumeChanged: HarborleafError { .pending(L("这个位置的挂载已经改变，请重新查看连接后再试。")) }
 
     /// `isMounted` is checked both before and after diskutil so retries are
     /// idempotent, including a non-zero diskutil exit after a successful detach.
@@ -43,7 +43,7 @@ public enum MountUnmount {
         let reason: String
         do {
             let result = try await run(diskutil, ["unmount", mountPath], diskutilTimeout)
-            reason = result.status == 0 ? "系统仍显示文件夹已挂载。" : safeReason(result.error.isEmpty ? result.output : result.error)
+            reason = result.status == 0 ? L("系统仍显示文件夹已挂载。") : safeReason(result.error.isEmpty ? result.output : result.error)
         } catch is CancellationError { throw CancellationError() }
         catch {
             reason = safeReason(error.localizedDescription)
@@ -54,8 +54,8 @@ public enum MountUnmount {
         guard isMounted() else { return }
         guard let confirmAdministratorRetry else {
             if let occupants, !occupants.isEmpty { throw occupancyError(occupants) }
-            let note = occupants == nil ? "没能查出是哪个应用在使用它。" : "没有发现正在使用它的应用。"
-            throw HarborleafError.pending("没有断开，已下载的文件和没上传的修改都还在。原因：\(reason)。\(note)请关闭里面打开的文件后再试。")
+            let note = occupants == nil ? L("没能查出是哪个应用在使用它。") : L("没有发现正在使用它的应用。")
+            throw HarborleafError.pending(L("没有断开，已下载的文件和没上传的修改都还在。原因：\(reason)。\(note)请关闭里面打开的文件后再试。"))
         }
         guard let originalDevice, ownedDevice() == originalDevice else { throw volumeChanged }
         let approved = await confirmAdministratorRetry(confirmationReason(occupants, reason: reason))
@@ -68,15 +68,15 @@ public enum MountUnmount {
     }
 
     private static func confirmationReason(_ occupants: [ProcessOccupant]?, reason: String) -> String {
-        guard let occupants, !occupants.isEmpty else { return "macOS 没能卸载这个文件夹。\(reason)" }
+        guard let occupants, !occupants.isEmpty else { return L("macOS 没能卸载这个文件夹。\(reason)") }
         let groups = Dictionary(grouping: occupants.prefix(maximumProcesses), by: \.command)
         let names = groups.sorted { $0.key < $1.key }.map { command, processes in
             let pids = processes.map { String($0.pid) }.joined(separator: "、")
             return "\(command)（PID \(pids)）"
         }
-        let suffix = occupants.count > maximumProcesses ? "等应用" : ""
-        let hint = occupants.contains(where: \.hasWorkingDirectory) ? "如果终端停在里面，可以先用 cd ~ 离开。" : ""
-        return names.joined(separator: "、") + suffix + "正在使用这个文件夹。" + hint
+        let suffix = occupants.count > maximumProcesses ? L("等应用") : ""
+        let hint = occupants.contains(where: \.hasWorkingDirectory) ? L("如果终端停在里面，可以先用 cd ~ 离开。") : ""
+        return names.joined(separator: "、") + suffix + L("正在使用这个文件夹。") + hint
     }
 
     private static func authorizedUnmount(
@@ -90,7 +90,7 @@ public enum MountUnmount {
         catch {
             try Task.checkCancellation()
             guard isMounted() else { return }
-            throw HarborleafError.pending("管理员重试没有完成。\(safeReason(error.localizedDescription))")
+            throw HarborleafError.pending(L("管理员重试没有完成。\(safeReason(error.localizedDescription))"))
         }
         guard isMounted() else { return }
         try Task.checkCancellation()
@@ -98,9 +98,9 @@ public enum MountUnmount {
         switch (result.status, result.output.trimmingCharacters(in: .whitespacesAndNewlines)) {
         case (0, "cancelled"): throw CancellationError()
         case (0, "changed"): throw volumeChanged
-        case (0, "denied"): throw HarborleafError.pending("macOS 没有授予管理员权限，文件夹仍然连接。")
-        case (0, _): throw HarborleafError.pending("管理员重试后，文件夹仍然连接。请保存并关闭里面打开的文件后再试。")
-        default: throw HarborleafError.pending("管理员重试没有完成。\(safeReason(result.error))")
+        case (0, "denied"): throw HarborleafError.pending(L("macOS 没有授予管理员权限，文件夹仍然连接。"))
+        case (0, _): throw HarborleafError.pending(L("管理员重试后，文件夹仍然连接。请保存并关闭里面打开的文件后再试。"))
+        default: throw HarborleafError.pending(L("管理员重试没有完成。\(safeReason(result.error))"))
         }
     }
 
@@ -134,7 +134,7 @@ public enum MountUnmount {
             "-t", "nfs", "-o", "port=\(port),mountport=\(port),tcp,nolocks,noatime,nobrowse,vers=3", source, mountPath
         ])
         guard result.status == 0, isMounted() else {
-            throw HarborleafError.engine("没能让文件夹出现在 Finder 里。\(safeReason(result.error.isEmpty ? result.output : result.error))")
+            throw HarborleafError.engine(L("没能让文件夹出现在 Finder 里。\(safeReason(result.error.isEmpty ? result.output : result.error))"))
         }
     }
 
@@ -161,11 +161,11 @@ public enum MountUnmount {
 
     private static func occupancyError(_ occupants: [ProcessOccupant]) -> HarborleafError {
         let descriptions = occupants.prefix(maximumProcesses).map { item in
-            "\(item.command) (PID \(item.pid)\(item.hasWorkingDirectory ? "，它的当前文件夹在这里面" : ""))"
+            "\(item.command) (PID \(item.pid)\(item.hasWorkingDirectory ? L("，它的当前文件夹在这里面") : ""))"
         }.joined(separator: "、")
-        let omitted = occupants.count > maximumProcesses ? "，还有其他应用没有列出" : ""
+        let omitted = occupants.count > maximumProcesses ? L("，还有其他应用没有列出") : ""
         return .pending(truncate(
-            "还有应用正在使用这个文件夹，所以没有断开：\(descriptions)\(omitted)。请保存并关闭里面打开的文件；如果“终端”正停在这个文件夹里，先输入 cd ~ 离开，然后再试。已下载的文件和没上传的修改都还在。",
+            L("还有应用正在使用这个文件夹，所以没有断开：\(descriptions)\(omitted)。请保存并关闭里面打开的文件；如果“终端”正停在这个文件夹里，先输入 cd ~ 离开，然后再试。已下载的文件和没上传的修改都还在。"),
             to: maximumMessageLength
         ))
     }
@@ -237,9 +237,9 @@ public enum MountUnmount {
     private static func safeReason(_ text: String) -> String {
         let firstLine = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
         let trimmed = firstLine.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "diskutil 执行失败。" }
+        guard !trimmed.isEmpty else { return L("diskutil 执行失败。") }
         let pathStart = trimmed.firstIndex(of: "/")
-        let redacted = pathStart.map { String(trimmed[..<$0]) + "<路径已隐藏>" } ?? trimmed
+        let redacted = pathStart.map { String(trimmed[..<$0]) + L("<路径已隐藏>") } ?? trimmed
         return truncate(redacted, to: 180)
     }
 

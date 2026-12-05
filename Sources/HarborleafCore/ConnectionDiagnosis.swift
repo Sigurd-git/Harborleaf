@@ -8,16 +8,16 @@ public enum ConnectionDiagnosis: String, Decodable, Sendable {
 
     public var message: String {
         switch self {
-        case .authentication: return "服务器未接受认证。请核对登录凭据。使用本机 OpenSSH 时，请先在终端完成登录并解锁所需密钥。"
-        case .hostTrust: return "无法验证 SSH 主机身份。请通过可信渠道核对主机指纹，再更新本机 SSH 信任记录。"
-        case .directory: return "打不开你填的服务器上的文件夹。请检查文件夹路径，以及这个账号有没有权限查看它。"
-        case .network: return "无法连接服务器。请检查地址、端口及所需的网络或 VPN，再重试。"
-        case .identityChanged: return "同步暂停了：SSH 设置和上次连接时不一样。请在连接页面点“查看怎么恢复”。"
-        case .permissionDenied: return "服务器拒绝此操作。请核对该账号在目标目录的权限。"
-        case .unsupported: return "服务器缺少这项操作所需的协议能力。请改用支持该操作的服务器，或在只读连接中浏览文件。"
-        case .configuration: return "连接的设置有问题。请检查服务器地址、服务器上的文件夹和账号。"
-        case .serviceStart: return "本地文件服务未能启动。请查看本次连接的日志，核对安装和本机状态后重试。"
-        case .unknownState: return "这个文件的传输状态看不明白。请先不要删除这个连接，点“查看帮助”。"
+        case .authentication: return L("服务器未接受认证。请核对登录凭据。使用本机 OpenSSH 时，请先在终端完成登录并解锁所需密钥。")
+        case .hostTrust: return L("无法验证 SSH 主机身份。请通过可信渠道核对主机指纹，再更新本机 SSH 信任记录。")
+        case .directory: return L("打不开你填的服务器上的文件夹。请检查文件夹路径，以及这个账号有没有权限查看它。")
+        case .network: return L("无法连接服务器。请检查地址、端口及所需的网络或 VPN，再重试。")
+        case .identityChanged: return L("同步暂停了：SSH 设置和上次连接时不一样。请在连接页面点“查看怎么恢复”。")
+        case .permissionDenied: return L("服务器拒绝此操作。请核对该账号在目标目录的权限。")
+        case .unsupported: return L("服务器缺少这项操作所需的协议能力。请改用支持该操作的服务器，或在只读连接中浏览文件。")
+        case .configuration: return L("连接的设置有问题。请检查服务器地址、服务器上的文件夹和账号。")
+        case .serviceStart: return L("本地文件服务未能启动。请查看本次连接的日志，核对安装和本机状态后重试。")
+        case .unknownState: return L("这个文件的传输状态看不明白。请先不要删除这个连接，点“查看帮助”。")
         }
     }
 

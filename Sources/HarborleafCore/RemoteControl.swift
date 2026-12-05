@@ -21,7 +21,7 @@ struct RemoteControl: Sendable {
         request.httpBody = try JSONSerialization.data(withJSONObject: parameters)
         let (data, response) = try await Self.session.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            let detail = (try? JSONDecoder().decode(RCError.self, from: data))?.error ?? "无有效 RC 响应"
+            let detail = (try? JSONDecoder().decode(RCError.self, from: data))?.error ?? L("无有效 RC 响应")
             throw HarborleafError.engine("RC \(method)：\(detail)")
         }
         return try JSONDecoder().decode(type, from: data)
@@ -29,7 +29,7 @@ struct RemoteControl: Sendable {
 
     func verify(pid: Int32) async throws {
         let result: RCPID = try await call("core/pid")
-        guard result.pid == pid else { throw HarborleafError.engine("RC PID 与会话不一致，拒绝操作。") }
+        guard result.pid == pid else { throw HarborleafError.engine(L("RC PID 与会话不一致，拒绝操作。")) }
     }
 }
 

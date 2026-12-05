@@ -1,0 +1,34 @@
+# Harborleaf troubleshooting
+
+[User guide](guide.en.md) · [简体中文](troubleshooting.md)
+
+## Connection fails
+
+- Check the protocol, address, port, and server folder. For WebDAV, the URL must include the service root. For FTP or SFTP, use the separate folder field.
+- For SFTP with this Mac’s SSH settings, run `ssh your-alias` in Terminal first. Complete any host verification and unlock the keys there. Harborleaf uses OpenSSH in the background without an interactive password prompt.
+- Choose **Edit Connection → Test Connection**. If that succeeds but the folder still does not appear, check whether the Finder location is already in use. Use **Connection Details → View Log** for more information.
+
+## Finder commands or badges are missing
+
+In **Settings → General**, check **Finder Badges and Context Menu** and enable Harborleaf in macOS Finder Extensions. Open a mounted Harborleaf folder and right-click an item in it. Another extension may take precedence for badges. Harborleaf still includes status at the top of its context menu.
+
+## A download or upload is stalled
+
+- A file must be fully downloaded before you can open it offline. See **Files Available Offline → Show Incomplete Downloads**. Wait for downloads to finish before relying on them offline.
+- If the Mac is low on space, choose **Free Up Space on This Mac** for copies you can download again. Pending uploads and conflicts are kept.
+- If you see **Last Save Incomplete**, save a separate copy from your editing app to a regular local folder. Check Harborleaf’s status before assuming the edits were uploaded.
+- Reconnect and check **Transfers** for details. If a file changed on both sides, compare the versions before choosing what to keep.
+
+## Sync is paused
+
+When SSH resolves to a different server or settings change, Harborleaf pauses writes to avoid sending changes to the wrong place. Existing downloaded files can still be opened.
+
+Open the connection and choose **See How to Resume**. Restore the original SSH or server settings if they changed by mistake. If your SSH alias now uses a different node for the same shared folder, confirm the account and directory and use **Verify Files and Resume Sync** when available. If the new destination is a different folder, save pending changes to this Mac and create a new connection for it.
+
+## AI advice or merge is unavailable
+
+Enable **AI Conflict Suggestions** and check the sign-in status in **Settings → File Conflicts**. Open Terminal and run `claude` or `codex` to finish signing in. A text merge requires two complete versions, each up to about 48 KB. If Harborleaf reports missing lines, review them before saving. If a source version changes while you’re reviewing, request a new draft.
+
+## A folder will not disconnect
+
+Save and close files in the folder. Leave it in Terminal with `cd ~` and stop any active transfers before retrying. Harborleaf keeps pending changes that it has already saved locally. Unsaved edits in other apps still need to be saved in those apps.

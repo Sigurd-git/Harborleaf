@@ -36,10 +36,14 @@ enum HarborleafLauncher {
 struct HarborleafApp: App {
     @NSApplicationDelegateAdaptor(HarborleafAppDelegate.self) private var appDelegate
     @StateObject private var model = AppModel()
+    @AppStorage(HarborleafLanguage.preferenceKey) private var language = HarborleafLanguage.defaultLanguage
+
+    private var L: HarborleafLocalizer { HarborleafLocalizer(language: language) }
 
     var body: some Scene {
         WindowGroup("Harborleaf", id: "main") {
             MainView(model: model)
+                .harborleafLanguage(language)
                 .onAppear {
                     appDelegate.model = model
                     model.start()
@@ -51,22 +55,24 @@ struct HarborleafApp: App {
                 CheckForUpdatesButton(updater: appDelegate.updater)
             }
             CommandGroup(replacing: .newItem) {
-                Button("新建连接…") { model.newProfile() }.keyboardShortcut("n")
+                Button(L("新建连接…")) { model.newProfile() }.keyboardShortcut("n")
                     .disabled(!model.storageReady || model.blocked)
             }
             CommandGroup(replacing: .help) {
-                Button("使用引导") { model.showingGuide = true }
-                Button("查看帮助") { model.showTroubleshooting() }
+                Button(L("使用引导")) { model.showingGuide = true }
+                Button(L("查看帮助")) { model.showTroubleshooting() }
             }
-            CommandMenu("连接") {
+            CommandMenu(L("连接")) {
                 if let profile = model.selectedProfile {
                     ConnectionActions(model: model, profile: profile, logs: { model.logID = profile.id })
+                        .harborleafLanguage(language)
                 }
             }
         }
 
         MenuBarExtra {
             MenuBarPanel(model: model)
+                .harborleafLanguage(language)
                 .onAppear {
                     appDelegate.model = model
                     model.start()
@@ -77,13 +83,14 @@ struct HarborleafApp: App {
         }
         .menuBarExtraStyle(.window)
 
-        Settings { SettingsView(settings: model.settings, updater: appDelegate.updater) }
+        Settings { SettingsView(settings: model.settings, updater: appDelegate.updater).harborleafLanguage(language) }
     }
 }
 
 /// The panel under the menu bar icon: every connection with its state and the
 /// two or three things most often done with it, without opening the window.
 struct MenuBarPanel: View {
+    @Environment(\.harborleafLocalizer) private var L
     @ObservedObject var model: AppModel
     @Environment(\.openWindow) private var openWindow
 
@@ -93,7 +100,7 @@ struct MenuBarPanel: View {
                 IconTile(symbol: "externaldrive.badge.icloud", size: 30)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Harborleaf").font(.headline)
-                    Text("\(model.mountedCount) 个已连接 · \(model.pendingCount) 个文件等待或正在上传")
+                    Text(L("\(model.mountedCount) 个已连接 · \(model.pendingCount) 个文件等待或正在上传"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -107,9 +114,9 @@ struct MenuBarPanel: View {
             .padding(10)
             Divider()
             HStack {
-                Button { showWindow() } label: { Label("管理连接", systemImage: "macwindow") }
+                Button { showWindow() } label: { Label(L("管理连接"), systemImage: "macwindow") }
                 Spacer()
-                Button(model.quitting ? "正在退出…" : "退出") { NSApp.terminate(nil) }.disabled(model.quitting)
+                Button(model.quitting ? L("正在退出…") : L("退出")) { NSApp.terminate(nil) }.disabled(model.quitting)
             }
             .buttonStyle(.borderless).labelStyle(.titleAndIcon)
             .padding(.horizontal, 14).padding(.vertical, 10)
@@ -128,9 +135,9 @@ struct MenuBarPanel: View {
                 Label(notice.title, systemImage: "exclamationmark.triangle.fill").font(.callout.weight(.semibold)).foregroundStyle(.orange)
                 Text(notice.message).font(.caption).lineLimit(6).textSelection(.enabled)
                 HStack {
-                    Button("查看详情") { showWindow() }
+                    Button(L("查看详情")) { showWindow() }
                     Spacer()
-                    Button("知道了") { model.notice = nil }
+                    Button(L("知道了")) { model.notice = nil }
                 }.controlSize(.small)
             }
             .padding(10).frame(maxWidth: .infinity, alignment: .leading)
@@ -142,16 +149,16 @@ struct MenuBarPanel: View {
                 Text(notice.message).font(.caption).lineLimit(6)
                 HStack {
                     if let id = notice.connectionID {
-                        Button("查看连接") {
+                        Button(L("查看连接")) {
                             model.selection = id
                             showWindow()
                         }
                         if let path = notice.filePath {
-                            Button("在 Finder 中显示") { model.revealFiles([path], connectionID: id) }
+                            Button(L("在 Finder 中显示")) { model.revealFiles([path], connectionID: id) }
                         }
                     }
                     Spacer()
-                    Button("知道了") { model.finderNotice = nil }
+                    Button(L("知道了")) { model.finderNotice = nil }
                 }.controlSize(.small)
             }
             .padding(10).frame(maxWidth: .infinity, alignment: .leading)
@@ -165,7 +172,7 @@ struct MenuBarPanel: View {
         } else if model.booting || model.quitting {
             HStack(spacing: 8) { ProgressView().controlSize(.small); Text(model.activity).font(.callout) }.padding(6)
         } else if model.profiles.isEmpty {
-            Text("还没有连接。点“管理连接”添加一个，服务器上的文件就会出现在 Finder 里。")
+            Text(L("还没有连接。点“管理连接”添加一个，服务器上的文件就会出现在 Finder 里。"))
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(6)
         } else if model.profiles.count > 5 {
             ScrollView { rows }.frame(height: 340)
@@ -182,6 +189,7 @@ struct MenuBarPanel: View {
 }
 
 private struct MenuBarRow: View {
+    @Environment(\.harborleafLocalizer) private var L
     @ObservedObject var model: AppModel
     let profile: ConnectionProfile
     let showWindow: () -> Void
@@ -192,12 +200,12 @@ private struct MenuBarRow: View {
     /// The state, then only the counts that are not zero.
     private var status: String {
         if let label = model.busyLabels[profile.id] { return label }
-        guard let snapshot else { return "等待读取状态" }
+        guard let snapshot else { return L("等待读取状态") }
         var parts = [snapshot.statusTitle]
-        if snapshot.queued > 0 { parts.append("等待上传 \(snapshot.queued)") }
-        if snapshot.uploading > 0 { parts.append("正在上传 \(snapshot.uploading)") }
+        if snapshot.queued > 0 { parts.append(L("等待上传 \(snapshot.queued)")) }
+        if snapshot.uploading > 0 { parts.append(L("正在上传 \(snapshot.uploading)")) }
         let attention = snapshot.conflicts + snapshot.actionableTransfers
-        if attention > 0 { parts.append("需要你处理 \(attention)") }
+        if attention > 0 { parts.append(L("需要你处理 \(attention)")) }
         return parts.joined(separator: " · ")
     }
 
@@ -220,11 +228,11 @@ private struct MenuBarRow: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).help("在主窗口查看这个连接")
+                .buttonStyle(.plain).help(L("在主窗口查看这个连接"))
                 if model.busyIDs.contains(profile.id) { ProgressView().controlSize(.small) } else { buttons }
             }
             if let snapshot, snapshot.identityBlocked || snapshot.conflicts > 0 {
-                Button(snapshot.identityBlocked ? "查看怎么恢复" : "去选择留哪个版本") {
+                Button(snapshot.identityBlocked ? L("查看怎么恢复") : L("去选择留哪个版本")) {
                     model.selection = profile.id
                     model.recoveryID = profile.id
                     showWindow()
@@ -240,15 +248,15 @@ private struct MenuBarRow: View {
     @ViewBuilder private var buttons: some View {
         HStack(spacing: 6) {
             if model.canConnect(profile.id) {
-                Button(model.isReconnection(profile.id) ? "重新连接" : "连接") {
+                Button(model.isReconnection(profile.id) ? L("重新连接") : L("连接")) {
                     Task { await model.perform(.connect, id: profile.id) }
                 }.buttonStyle(.borderedProminent)
             }
             if snapshot?.phase == .mounted {
-                Button("打开文件夹") { model.openFinder(profile.id) }.disabled(model.isBusy(profile.id))
+                Button(L("打开文件夹")) { model.openFinder(profile.id) }.disabled(model.isBusy(profile.id))
             }
             if model.hasConnection(profile.id) {
-                Button("断开") { Task { await model.perform(.disconnect, id: profile.id) } }.disabled(model.isBusy(profile.id))
+                Button(L("断开")) { Task { await model.perform(.disconnect, id: profile.id) } }.disabled(model.isBusy(profile.id))
             }
         }
         .controlSize(.small)

@@ -1,3 +1,4 @@
+import HarborleafCore
 import Combine
 import Foundation
 import SwiftUI
@@ -45,29 +46,32 @@ final class AppUpdater: ObservableObject {
 }
 
 struct CheckForUpdatesButton: View {
+    @AppStorage(HarborleafLanguage.preferenceKey) private var language = HarborleafLanguage.defaultLanguage
+    private var L: HarborleafLocalizer { HarborleafLocalizer(language: language) }
     @ObservedObject var updater: AppUpdater
 
     var body: some View {
         if updater.isAvailable {
-            Button("检查更新…", action: updater.checkForUpdates)
+            Button(L("检查更新…"), action: updater.checkForUpdates)
                 .disabled(!updater.canCheckForUpdates)
         }
     }
 }
 
 struct UpdateSettingsSection: View {
+    @Environment(\.harborleafLocalizer) private var L
     @ObservedObject var updater: AppUpdater
 
     var body: some View {
         if updater.isAvailable {
             Section {
-                Toggle("自动检查更新", isOn: Binding(get: { updater.automaticallyChecksForUpdates },
+                Toggle(L("自动检查更新"), isOn: Binding(get: { updater.automaticallyChecksForUpdates },
                                                    set: { updater.setAutomaticallyChecksForUpdates($0) }))
                 CheckForUpdatesButton(updater: updater)
             } header: {
-                Text("软件更新")
+                Text(L("软件更新"))
             } footer: {
-                Text("发现新版本时会提示你。确认后，Harborleaf 会下载更新，并在安全退出后安装和重新打开。")
+                Text(L("发现新版本时会提示你。确认后，Harborleaf 会下载更新，并在安全退出后安装和重新打开。"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

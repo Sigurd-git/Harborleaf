@@ -27,6 +27,15 @@ enum FinderChecks {
         try require(changed.selectedPaths(selected.map { URL(fileURLWithPath: $0) }).isEmpty,
                     "removed roots revoke menu authority")
         let legacy = try JSONDecoder().decode(FinderSnapshot.self, from: Data(#"{"roots":["/example/Harborleaf"],"badges":{}}"#.utf8))
+        try require(!legacy.english, "legacy snapshots default to Simplified Chinese")
+        var english = snapshot
+        english.language = "en"
+        let decodedEnglish = try JSONDecoder().decode(FinderSnapshot.self, from: JSONEncoder().encode(english)).normalized()
+        try require(decodedEnglish.statusLine(for: [root + "/ready.txt"], stale: false) ==
+                    "Status: Downloaded and Available Offline", "English Finder status")
+        try require(FinderAction.pin.title(english: true) == "Download to This Mac for Offline Use",
+                    "English Finder action")
+
         try require(legacy.publishedAt == nil && !legacy.isStale(), "snapshot from an older host is never treated as stale")
         let now = Date(timeIntervalSince1970: 1_000_000)
         var timed = FinderSnapshot(roots: [root], badges: [root + "/ready.txt": "ready"],
@@ -35,7 +44,7 @@ enum FinderChecks {
         try require(!timed.isStale(now: now) && timed.summaries == [root: "已挂载 · 全部已同步"],
                     "fresh snapshot keeps only single-line summaries of its own roots")
         try require(timed.statusLine(for: [root], stale: false) == "已挂载 · 全部已同步" &&
-                    timed.statusLine(for: [root + "/ready.txt"], stale: false) == "当前状态：" + FinderBadge.ready.label &&
+                    timed.statusLine(for: [root + "/ready.txt"], stale: false) == "当前状态：" + FinderBadge.ready.label(english: false) &&
                     timed.statusLine(for: [root + "/missing"], stale: false) == nil &&
                     timed.statusLine(for: [root, root + "/ready.txt"], stale: false) == nil,
                     "menu status line covers one connection or one item")

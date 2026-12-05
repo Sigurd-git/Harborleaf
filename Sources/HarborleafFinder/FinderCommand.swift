@@ -4,13 +4,13 @@ import Foundation
 enum FinderAction: String, Codable, CaseIterable {
     case pin, unpin, evict, sync, delete
 
-    var title: String {
+    func title(english: Bool) -> String {
         switch self {
-        case .pin: return "下载到这台 Mac，断网也能用"
-        case .unpin: return "不再保留在这台 Mac"
-        case .evict: return "腾出这台 Mac 的空间"
-        case .sync: return "立即同步"
-        case .delete: return "永久删除…"
+        case .pin: return english ? "Download to This Mac for Offline Use" : "下载到这台 Mac，断网也能用"
+        case .unpin: return english ? "Stop Keeping on This Mac" : "不再保留在这台 Mac"
+        case .evict: return english ? "Free Up Space on This Mac" : "腾出这台 Mac 的空间"
+        case .sync: return english ? "Sync Now" : "立即同步"
+        case .delete: return english ? "Delete Permanently…" : "永久删除…"
         }
     }
 }
@@ -36,11 +36,11 @@ enum FinderCommandQueue {
     /// Write a private temporary file in Commands, then publish with renameat.
     /// Readers only consume *.json; a failed write never publishes partial JSON.
     @discardableResult
-    static func enqueue(_ command: FinderCommand, container: URL) throws -> URL {
+    static func enqueue(_ command: FinderCommand, container: URL, english: Bool = false) throws -> URL {
         guard !command.paths.isEmpty, command.paths.count <= maximumPaths,
               command.paths.allSatisfy({ FinderSnapshot.normalizedPath($0) == $0 }) else {
             throw NSError(domain: "HarborleafFinder", code: 1,
-                          userInfo: [NSLocalizedDescriptionKey: "请选择 Harborleaf 文件夹里的项目，一次最多 256 个"])
+                          userInfo: [NSLocalizedDescriptionKey: english ? "Select up to 256 items in Harborleaf folders." : "请选择 Harborleaf 文件夹里的项目，一次最多 256 个"])
         }
         let directory = container.appendingPathComponent("Commands", isDirectory: true)
         if mkdir(directory.path, 0o700) != 0 && errno != EEXIST { throw posixError() }

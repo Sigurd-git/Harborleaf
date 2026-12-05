@@ -17,25 +17,25 @@ public enum FileIntegrationError: String, Error, LocalizedError, Sendable {
     case evictPinned, evictPinnedChildren, evictPending, evictConflict, evictInUse, evictProtected, evictFailed, notFound
     public var errorDescription: String? {
         switch self {
-        case .invalidRequest: return "请求格式或操作无效。"
-        case .invalidPath: return "只能操作 Harborleaf 文件夹里面的项目，而且不能删除整个连接的文件夹。"
-        case .invalidSession: return "没能确认这个连接的状态。请在 Harborleaf 里断开后重新连接。"
-        case .unavailable: return "这个连接现在没有连上。请在 Harborleaf 里点“连接”。"
-        case .collision: return "操作未完成：目标已存在或服务拒绝操作。恢复不会覆盖已有文件。"
-        case .needsNetwork: return "该目录尚未完整枚举，需要联网确认内容后才能执行操作。"
-        case .busy: return "项目正在使用或同步，请稍后重试。"
-        case .evictPinned: return "所选项目已设为“断网也能用”，也可能继承了上级文件夹的设置。对所选项目使用“不再保留在这台 Mac”，然后再腾出空间。"
-        case .evictPinnedChildren: return "文件夹里剩下的本机副本已单独设为“断网也能用”。对需要释放的子项选择“不再保留在这台 Mac”，再腾出空间。"
-        case .evictPending: return "文件还有待上传的修改。等上传完成后再腾出空间。"
-        case .evictConflict: return "文件有待处理的冲突。请在连接详情中选择要保留的版本，然后再腾出空间。"
-        case .evictInUse: return "本机副本正在使用或受恢复操作保护。请先关闭打开的文件，或等当前操作完成后再试。"
-        case .evictProtected: return "剩余本机副本受离线保留、待上传修改、冲突或占用保护。可分别选择子项查看原因。"
-        case .evictFailed: return "读取或释放本机缓存时出错。请重新查看所选文件的状态后再试。"
-        case .notFound: return "所选项目已移动或已删除。请刷新文件夹后重新选择。"
-        case .forbidden: return "文件服务拒绝该操作，项目已保留。"
-        case .rejected: return "文件服务未接受操作，项目已保留。"
-        case .invalidResponse: return "本机文件服务返回了无效数据。"
-        case .readOnly: return "此连接为只读，不能删除或恢复文件。"
+        case .invalidRequest: return L("请求格式或操作无效。")
+        case .invalidPath: return L("只能操作 Harborleaf 文件夹里面的项目，而且不能删除整个连接的文件夹。")
+        case .invalidSession: return L("没能确认这个连接的状态。请在 Harborleaf 里断开后重新连接。")
+        case .unavailable: return L("这个连接现在没有连上。请在 Harborleaf 里点“连接”。")
+        case .collision: return L("操作未完成：目标已存在或服务拒绝操作。恢复不会覆盖已有文件。")
+        case .needsNetwork: return L("该目录尚未完整枚举，需要联网确认内容后才能执行操作。")
+        case .busy: return L("项目正在使用或同步，请稍后重试。")
+        case .evictPinned: return L("所选项目已设为“断网也能用”，也可能继承了上级文件夹的设置。对所选项目使用“不再保留在这台 Mac”，然后再腾出空间。")
+        case .evictPinnedChildren: return L("文件夹里剩下的本机副本已单独设为“断网也能用”。对需要释放的子项选择“不再保留在这台 Mac”，再腾出空间。")
+        case .evictPending: return L("文件还有待上传的修改。等上传完成后再腾出空间。")
+        case .evictConflict: return L("文件有待处理的冲突。请在连接详情中选择要保留的版本，然后再腾出空间。")
+        case .evictInUse: return L("本机副本正在使用或受恢复操作保护。请先关闭打开的文件，或等当前操作完成后再试。")
+        case .evictProtected: return L("剩余本机副本受离线保留、待上传修改、冲突或占用保护。可分别选择子项查看原因。")
+        case .evictFailed: return L("读取或释放本机缓存时出错。请重新查看所选文件的状态后再试。")
+        case .notFound: return L("所选项目已移动或已删除。请刷新文件夹后重新选择。")
+        case .forbidden: return L("文件服务拒绝该操作，项目已保留。")
+        case .rejected: return L("文件服务未接受操作，项目已保留。")
+        case .invalidResponse: return L("本机文件服务返回了无效数据。")
+        case .readOnly: return L("此连接为只读，不能删除或恢复文件。")
         }
     }
 }
@@ -216,7 +216,7 @@ public actor FileIntegration {
 
     public nonisolated static func failure(_ error: Error) -> Data {
         let safe = (error as? FileIntegrationError) ?? .unavailable
-        return (try? JSONEncoder().encode(Failure(ok: false, error: .init(code: safe.rawValue, message: safe.errorDescription ?? "操作失败。")))) ?? Data("{\"ok\":false}".utf8)
+        return (try? JSONEncoder().encode(Failure(ok: false, error: .init(code: safe.rawValue, message: safe.errorDescription ?? L("操作失败。"))))) ?? Data("{\"ok\":false}".utf8)
     }
 
     private func execute(_ request: IntegrationRequest) async throws -> Data {

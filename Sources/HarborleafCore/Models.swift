@@ -15,7 +15,7 @@ public enum RemoteProtocol: String, Codable, CaseIterable, Sendable {
 public enum PerformanceMode: String, Codable, CaseIterable, Sendable {
     case balanced, throughput, lowMemory
     public var title: String {
-        switch self { case .balanced: return "均衡"; case .throughput: return "高吞吐"; case .lowMemory: return "低内存" }
+        switch self { case .balanced: return L("均衡"); case .throughput: return L("高吞吐"); case .lowMemory: return L("低内存") }
     }
     public var transfers: Int { switch self { case .balanced: return 4; case .throughput: return 8; case .lowMemory: return 2 } }
     public var readStreams: Int { switch self { case .balanced: return 2; case .throughput: return 4; case .lowMemory: return 1 } }
@@ -70,7 +70,7 @@ public struct ConnectionProfile: Codable, Identifiable, Equatable, Sendable {
     public var usesOpenSSH: Bool { kind == .sftp && openSSH != nil }
     public var displayEndpoint: String { usesOpenSSH ? openSSH!.host : endpoint }
     public var remoteDirectoryDescription: String {
-        remotePath.isEmpty ? (kind == .sftp ? "登录账户主目录" : "服务器根目录") : remotePath
+        remotePath.isEmpty ? (kind == .sftp ? L("登录账户主目录") : L("服务器根目录")) : remotePath
     }
     public var mountFolderName: String {
         if let mountName, !mountName.isEmpty { return mountName }
@@ -81,35 +81,35 @@ public struct ConnectionProfile: Codable, Identifiable, Equatable, Sendable {
         return String(safe.prefix(64)) + "-" + id.uuidString.prefix(6)
     }
     public func validate(requireHostTrust: Bool = true) throws {
-        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw HarborleafError.invalid("请输入连接名称。") }
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw HarborleafError.invalid(L("请输入连接名称。")) }
         if let mountName, !mountName.isEmpty, !NFSExportName.isValid(mountName) {
-            throw HarborleafError.invalid("Finder 中的名称只能包含文字、数字、空格、下划线和短横线，不能以空格开头或结尾，也不能太长（最多 255 字节）。")
+            throw HarborleafError.invalid(L("Finder 中的名称只能包含文字、数字、空格、下划线和短横线，不能以空格开头或结尾，也不能太长（最多 255 字节）。"))
         }
         if let localMountPath, !localMountPath.isEmpty { try MountPathSafety.validateSyntax(expandedPath(localMountPath)) }
         guard !remotePath.contains("\0"), !remotePath.contains("\n"), !remotePath.contains("\r") else {
-            throw HarborleafError.invalid("服务器上的文件夹不能包含换行或空字符。")
+            throw HarborleafError.invalid(L("服务器上的文件夹不能包含换行或空字符。"))
         }
-        guard (1...1024).contains(cacheGiB), (1...3600).contains(directoryCacheSeconds) else { throw HarborleafError.invalid("空间上限或文件列表的更新间隔超出了允许的范围。") }
+        guard (1...1024).contains(cacheGiB), (1...3600).contains(directoryCacheSeconds) else { throw HarborleafError.invalid(L("空间上限或文件列表的更新间隔超出了允许的范围。")) }
         if usesOpenSSH {
             try openSSH!.validate()
             return
         }
         guard let url = serverURL, let scheme = url.scheme?.lowercased(), let host = url.host, !host.isEmpty,
               url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else {
-            throw HarborleafError.invalid("请输入完整服务器地址，用户名和密码请使用独立输入框。")
+            throw HarborleafError.invalid(L("请输入完整服务器地址，用户名和密码请使用独立输入框。"))
         }
         let allowed = kind == .webdav ? ["https", "http"] : [kind.rawValue]
-        guard allowed.contains(scheme) else { throw HarborleafError.invalid("服务器地址的协议与所选类型不一致。") }
-        if let port = url.port, !(1...65535).contains(port) { throw HarborleafError.invalid("端口必须在 1 到 65535 之间。") }
-        if kind != .webdav && !["", "/"].contains(url.path) { throw HarborleafError.invalid("FTP / SFTP 的文件夹请填在“服务器上的文件夹”里，“服务器地址”里只填地址。") }
-        guard !remotePath.contains("\0"), !remotePath.contains("\n"), !endpoint.contains("\n"), !username.contains("\n") else { throw HarborleafError.invalid("连接参数不能包含换行或空字符。") }
-        guard (1...1024).contains(cacheGiB), (1...3600).contains(directoryCacheSeconds) else { throw HarborleafError.invalid("空间上限或文件列表的更新间隔超出了允许的范围。") }
+        guard allowed.contains(scheme) else { throw HarborleafError.invalid(L("服务器地址的协议与所选类型不一致。")) }
+        if let port = url.port, !(1...65535).contains(port) { throw HarborleafError.invalid(L("端口必须在 1 到 65535 之间。")) }
+        if kind != .webdav && !["", "/"].contains(url.path) { throw HarborleafError.invalid(L("FTP / SFTP 的文件夹请填在“服务器上的文件夹”里，“服务器地址”里只填地址。")) }
+        guard !remotePath.contains("\0"), !remotePath.contains("\n"), !endpoint.contains("\n"), !username.contains("\n") else { throw HarborleafError.invalid(L("连接参数不能包含换行或空字符。")) }
+        guard (1...1024).contains(cacheGiB), (1...3600).contains(directoryCacheSeconds) else { throw HarborleafError.invalid(L("空间上限或文件列表的更新间隔超出了允许的范围。")) }
         if kind == .sftp {
-            guard !username.isEmpty else { throw HarborleafError.invalid("SFTP 需要用户名。") }
-            if !privateKeyPath.isEmpty && !FileManager.default.fileExists(atPath: expandedPath(privateKeyPath)) { throw HarborleafError.invalid("找不到 SSH 私钥文件。") }
+            guard !username.isEmpty else { throw HarborleafError.invalid(L("SFTP 需要用户名。")) }
+            if !privateKeyPath.isEmpty && !FileManager.default.fileExists(atPath: expandedPath(privateKeyPath)) { throw HarborleafError.invalid(L("找不到 SSH 私钥文件。")) }
             if requireHostTrust && hostKeys.isEmpty {
                 guard !knownHostsPath.isEmpty, FileManager.default.fileExists(atPath: expandedPath(knownHostsPath)) else {
-                    throw HarborleafError.invalid("请先验证 SFTP 主机密钥，或指定已有的 known_hosts 文件。")
+                    throw HarborleafError.invalid(L("请先验证 SFTP 主机密钥，或指定已有的 known_hosts 文件。"))
                 }
             }
         }
@@ -126,8 +126,8 @@ public enum MountPhase: String, Codable, Sendable {
     case disconnected, connecting, mounted, draining, recovering, failed
     public var title: String {
         switch self {
-        case .disconnected: return "未连接"; case .connecting: return "连接中"; case .mounted: return "已连接"
-        case .draining: return "正在上传剩下的修改"; case .recovering: return "恢复中"; case .failed: return "需要处理"
+        case .disconnected: return L("未连接"); case .connecting: return L("连接中"); case .mounted: return L("已连接")
+        case .draining: return L("正在上传剩下的修改"); case .recovering: return L("恢复中"); case .failed: return L("需要处理")
         }
     }
 }
@@ -252,13 +252,13 @@ public struct MountSnapshot: Codable, Sendable {
 
     public var statusTitle: String {
         guard phase == .mounted else { return phase.title }
-        if identityBlocked { return "同步已暂停" }
-        if lastSaveFailedAt != nil { return "最近保存未完成" }
-        if actionableTransfers > 0 || conflicts > 0 || outOfSpace { return "需要处理" }
-        if paused { return "已暂停上传" }
-        if !online && engineVersion >= 2 { return "离线使用" }
-        if (verifying ?? 0) > 0 { return "正在确认服务器结果" }
-        if (retrying ?? 0) > 0 { return "等待自动重试" }
+        if identityBlocked { return L("同步已暂停") }
+        if lastSaveFailedAt != nil { return L("最近保存未完成") }
+        if actionableTransfers > 0 || conflicts > 0 || outOfSpace { return L("需要处理") }
+        if paused { return L("已暂停上传") }
+        if !online && engineVersion >= 2 { return L("离线使用") }
+        if (verifying ?? 0) > 0 { return L("正在确认服务器结果") }
+        if (retrying ?? 0) > 0 { return L("等待自动重试") }
         return phase.title
     }
 }
