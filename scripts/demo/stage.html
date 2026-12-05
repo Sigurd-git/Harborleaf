@@ -1,317 +1,54 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-Hans">
-<!--
-  Demo stage for README images and the product video. scripts/make-demo.sh copies
-  this page next to ui/ (screens drawn by `Harborleaf --render-ui`) and assets/
-  (Finder badges, file icons and the app icon), then capture.py drives it:
-    stage.html?t=12.5        one frame of the video timeline (seconds)
-    stage.html?still=finder  a README still (no cursor or captions)
-  The app screens are real renders. The desktop, Finder window, text editor and
-  menu bar are drawn here, using the Finder extension's own badge images and
-  menu titles.
--->
 <head>
 <meta charset="utf-8">
-<style>
-  :root { --ink: #1d1d1f; --deep-teal: #103c48; }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { width: 1920px; height: 1080px; overflow: hidden; background: #000; }
-  body { font-family: -apple-system, "SF Pro Text", "PingFang SC", "Helvetica Neue", "Noto Sans CJK SC", sans-serif; color: var(--ink);
-         -webkit-font-smoothing: antialiased; }
-  #stage { position: absolute; inset: 0; overflow: hidden; }
-  #world { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; }
-  #desktop { position: absolute; inset: 0;
-    background:
-      radial-gradient(1200px 800px at 12% 8%, rgba(255,255,255,.55), transparent 60%),
-      radial-gradient(900px 700px at 92% 95%, rgba(4,52,74,.55), transparent 65%),
-      radial-gradient(1000px 900px at 85% 10%, rgba(120,214,205,.55), transparent 60%),
-      linear-gradient(135deg, #cfeee9 0%, #7fcfc8 38%, #2f9aa3 70%, #135f78 100%); }
-  #desktop::after { content: ""; position: absolute; inset: 0;
-    background: repeating-radial-gradient(circle at 70% 120%, rgba(255,255,255,.05) 0 2px, transparent 2px 90px); }
-
-  /* Menu bar */
-  #menubar { position: absolute; left: 0; top: 0; width: 1920px; height: 34px; z-index: 50;
-    display: flex; align-items: center; padding: 0 18px; gap: 22px; font-size: 15px; color: #102a33;
-    background: rgba(255,255,255,.38); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); }
-  #menubar .app { font-weight: 700; }
-  #menubar .spacer { flex: 1; }
-  #menubar .glyph { width: 30px; height: 24px; display: grid; place-items: center; border-radius: 6px; position: relative; }
-  #menubar .glyph.open { background: rgba(0,0,0,.12); }
-  #menubar svg { display: block; }
-  #wifi-off { display: none; }
-
-  /* Windows */
-  .win { position: absolute; left: 0; top: 0; transform-origin: 0 0; border-radius: 16px; overflow: hidden;
-    box-shadow: 0 38px 90px rgba(4,30,40,.38), 0 10px 30px rgba(4,30,40,.18), 0 0 0 1px rgba(0,0,0,.14); background: #ececec; }
-  .win > img.layer { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
-  .lights { position: absolute; left: 20px; top: 19px; display: flex; gap: 9px; z-index: 5; }
-  .lights i { width: 13px; height: 13px; border-radius: 50%; background: #ff5f57; box-shadow: inset 0 0 0 .5px rgba(0,0,0,.18); }
-  .lights i:nth-child(2) { background: #febc2e; } .lights i:nth-child(3) { background: #28c840; }
-  #appwin { width: 1040px; height: 760px;
-    background: linear-gradient(90deg, #eeeeee 0 250px, #e0e0e0 250px, #d4d4d4 250.5px 251px, #e9e9e9 251px); }
-  #appwin > img.layer { top: 40px; height: 720px; }
-  .panel { width: 720px; height: 600px; }
-  #menupanel { width: 360px; height: 236px; border-radius: 14px; }
-
-  /* Finder */
-  #finder { width: 1000px; height: 640px; background: #fff; }
-  #finder .side { position: absolute; left: 8px; top: 8px; bottom: 8px; width: 196px; border-radius: 12px;
-    background: rgba(236,237,240,.96); box-shadow: inset 0 0 0 .5px rgba(0,0,0,.08); padding: 50px 10px 0; font-size: 14px; }
-  #finder .side h6 { font-size: 11.5px; font-weight: 600; color: #8b8b90; margin: 12px 8px 5px; }
-  #finder .side > div:not(.lights) { display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 9px; border-radius: 7px; color: #222; }
-  #finder .side div.sel { background: rgba(0,0,0,.09); }
-  #finder .side div svg { flex: none; }
-  #finder .side .eject { margin-left: auto; opacity: .55; }
-  #finder .bar { position: absolute; left: 204px; right: 0; top: 0; height: 56px; display: flex; align-items: center; gap: 18px; padding: 0 20px 0 22px; }
-  #finder .bar .title { font-size: 15px; font-weight: 700; }
-  #finder .bar .tools { margin-left: auto; display: flex; gap: 20px; opacity: .6; }
-  #finder .grid { position: absolute; left: 230px; top: 74px; width: 760px; display: grid; grid-template-columns: repeat(5, 150px); row-gap: 18px; }
-  .item { display: flex; flex-direction: column; align-items: center; gap: 6px; height: 132px; }
-  .item[hidden] { display: none; }
-  .item .ico { position: relative; width: 92px; height: 92px; border-radius: 9px; display: grid; place-items: center; }
-  .item .ico > img { width: 84px; height: 84px; }
-  .item .badge { position: absolute; left: 6px; bottom: 4px; width: 28px; height: 28px; }
-  .item .badge img { position: absolute; inset: 0; width: 100%; height: 100%; }
-  .item span { font-size: 13px; padding: 1px 7px; border-radius: 5px; max-width: 140px; white-space: nowrap; }
-  .item.sel .ico { background: rgba(0,0,0,.075); }
-  .item.sel span { background: #2a71e8; color: #fff; }
-  #finder .status { position: absolute; left: 204px; right: 0; bottom: 0; height: 30px; display: flex; align-items: center;
-    justify-content: center; font-size: 12px; color: #86868b; border-top: 1px solid #ededed; }
-
-  /* Context menu */
-  #ctx { position: absolute; left: 0; top: 0; width: 340px; padding: 6px; border-radius: 11px; z-index: 30; transform-origin: 0 0;
-    background: rgba(246,246,248,.95); backdrop-filter: blur(30px); -webkit-backdrop-filter: blur(30px);
-    box-shadow: 0 18px 50px rgba(0,0,0,.28), 0 0 0 .5px rgba(0,0,0,.22); font-size: 18px; }
-  #ctx div { height: 27px; line-height: 27px; padding: 0 12px; border-radius: 5px; white-space: nowrap; display: flex; }
-  #ctx div.off { color: #9a9aa0; }
-  #ctx div.hot { background: #2a71e8; color: #fff; }
-  #ctx div.more::after { content: "›"; margin-left: auto; opacity: .55; }
-  #ctx hr { border: 0; height: 1px; background: rgba(0,0,0,.1); margin: 5px 10px; }
-
-
-  #world { --panel: rgba(249, 255, 255, .92); }
-  #section { position: absolute; left: 116px; right: 116px; top: 73px; z-index: 40; color: var(--deep-teal); }
-  #section h1 { font-size: 53px; font-weight: 750; letter-spacing: -1px; }
-  #section p { margin-top: 7px; font-size: 23px; font-weight: 550; }
-  #brand { position: absolute; right: 0; top: 5px; display: flex; align-items: center; gap: 9px; }
-  #brand img { width: 50px; height: 50px; }
-  #brand strong { display: block; font-size: 22px; }
-  #brand small { display: block; font-size: 13px; opacity: .8; }
-
-  .callout { position: absolute; left: 0; top: 0; width: 467px; padding: 26px 30px;
-    border-radius: 18px; transform-origin: 0 0; z-index: 25;
-    background: var(--panel); color: var(--deep-teal); box-shadow: 0 18px 52px rgba(4, 30, 40, .22); }
-  .callout h2 { font-size: 26px; line-height: 1.35; }
-  .callout p { font-size: 20px; line-height: 1.65; margin-top: 8px; }
-  .callout p.path { font-size: 16px; font-weight: 600; color: #426777; }
-  .callout .result { display: flex; align-items: center; gap: 12px; min-height: 34px; }
-  .callout img { width: 30px; height: 30px; flex: none; }
-  #legend { width: 355px; padding: 22px 24px; }
-  #legend h2 { font-size: 20px; margin-bottom: 12px; }
-  #legend .result { font-size: 16px; margin-top: 6px; }
-  #legend .result img { width: 25px; height: 25px; }
-  #native-status { position: absolute; left: 0; top: 0; width: 738px; height: 86px;
-    overflow: hidden; border-radius: 13px; transform-origin: 0 0; z-index: 14;
-    box-shadow: 0 12px 30px rgba(4, 30, 40, .17); }
-  #native-status img { position: absolute; width: 1040px; height: 720px; left: -283px; top: -101px; }
-  #server code { display: block; margin-top: 14px; padding: 11px 13px; border-radius: 8px;
-    background: #e3f4ec; color: #154c39; font: 17px/1.6 "SF Mono", "Noto Sans CJK SC", monospace; }
-  #server code[hidden] { display: none; }
-  #ssh-editor { width: 640px; height: 760px; z-index: 15; }
-  #ssh-config, #merge-notes { width: 665px; padding: 30px 34px; }
-  #ssh-config pre { margin: 16px 0; padding: 22px 24px; border-radius: 10px;
-    background: #143b49; color: #f3faff; font: 21px/1.55 "SF Mono", Menlo, monospace; }
-  #ssh-config mark { background: #b8f3da; color: #113f31; border-radius: 3px; padding: 0 4px; }
-  .focus { position: absolute; border: 2px solid #038479; border-radius: 7px;
-    background: rgba(56, 194, 161, .08); pointer-events: none; }
-  #ssh-focus { left: 20px; top: 236px; width: 600px; height: 37px; }
-  #request-focus { left: 35px; top: 454px; width: 200px; height: 24px; }
-  #apply-focus { left: 575px; top: 551px; width: 126px; height: 29px; }
-  #merge-notes dl { margin-top: 19px; }
-  #merge-notes dt { margin-top: 13px; font-size: 16px; font-weight: 700; color: #365e6b; }
-  #merge-notes dd { margin-top: 5px; padding: 10px 13px; border-radius: 7px; background: #e3f4ec; font-size: 19px; }
-  #merge-notes p.small { font-size: 16px; color: #365e6b; }
-  #merge-confirm { width: 600px; z-index: 45; }
-  #merge-confirm .actions { margin-top: 20px; display: flex; justify-content: end; gap: 10px; }
-  #merge-confirm .actions span { padding: 6px 18px; border-radius: 7px; background: #ecf2f5; font-size: 16px; }
-  #merge-confirm #replace { background: #ae2a32; color: #fff; }
-
-  #textedit { width: 660px; height: 341px; background: #fff; }
-  #textedit .tbar { height: 52px; display: flex; align-items: center; justify-content: center;
-    font-size: 15px; font-weight: 650; border-bottom: 1px solid #ececec; background: #f6f6f6; }
-  #textedit pre { font: 17px/1.8 "SF Mono", Menlo, "Noto Sans CJK SC", monospace;
-    padding: 25px 30px; white-space: pre-wrap; }
-  #textedit mark { color: inherit; background: #dff5ea; }
-  #native-status img[hidden] { display: none; }
-  #caret { display: inline-block; width: 2px; height: 20px; background: #2a71e8; vertical-align: -4px; }
-  #save-key { position: absolute; right: 22px; bottom: 21px; font-size: 16px; font-weight: 650;
-    padding: 7px 12px; border-radius: 7px; background: #edf3f6; color: #224c5b; }
-
-  #cursor { position: absolute; left: 0; top: 0; z-index: 90; width: 30px; height: 40px; transform-origin: 3px 2px; }
-  #ripple { position: absolute; left: 0; top: 0; z-index: 89; width: 60px; height: 60px; margin: -30px 0 0 -30px; border-radius: 50%;
-    border: 3px solid #2a71e8; background: rgba(255,255,255,.28); opacity: 0; }
-  #subtitle { position: absolute; left: 50%; bottom: 42px; transform: translateX(-50%);
-    z-index: 40; background: #123746; color: #fff; padding: 12px 22px;
-    border-radius: 11px; font-size: 20px; white-space: nowrap; }
-
-  #endcard { position: absolute; inset: 0; z-index: 80; display: grid; align-content: center; justify-items: center;
-    background: linear-gradient(145deg, #126c78, #103d52); color: #fff; text-align: center; }
-  #endcard img { width: 122px; height: 122px; }
-  #endcard h1 { font-size: 78px; margin-top: 6px; }
-  #endcard p { font-size: 32px; font-weight: 600; margin-top: 10px; }
-  #endcard .url { font-size: 23px; font-weight: 500; opacity: .85; margin-top: 27px; }
-
-  #hero { position: absolute; inset: 0; display: none; z-index: 40; pointer-events: none; }
-  #hero .head { position: absolute; left: 110px; top: 96px; color: #fff; }
-  #hero .head .row { display: flex; align-items: center; gap: 26px; }
-  #hero .head img { width: 116px; height: 116px; filter: drop-shadow(0 14px 26px rgba(0,40,50,.3)); }
-  #hero .head h1 { font-size: 96px; font-weight: 800; letter-spacing: -2px; text-shadow: 0 6px 30px rgba(0,40,50,.3); }
-  #hero .head p { font-size: 38px; font-weight: 650; margin-top: 14px; text-shadow: 0 3px 20px rgba(0,40,50,.4); }
-  .chips { display: flex; gap: 14px; margin-top: 24px; }
-  .chips span { padding: 10px 22px; border-radius: 999px; font-size: 22px; font-weight: 600;
-    background: rgba(8,60,72,.28); box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.55); }
-</style>
+<link rel="icon" href="data:,">
+<title>Harborleaf · macOS 文件工作流</title>
+<link rel="stylesheet" href="stage.css">
 </head>
 <body>
-<div id="stage">
- <div id="world">
-  <div id="desktop"></div>
+<main id="stage">
+  <header><div class="brand"><img src="native/app-icon.png" alt="">Harborleaf</div><span id="chapter"></span></header>
 
-  <div id="menubar">
-    <span class="app" id="appname">Finder</span><span>文件</span><span>编辑</span><span>显示</span><span>前往</span><span>窗口</span><span>帮助</span>
-    <span class="spacer"></span>
-    <span class="glyph" id="hlglyph"><svg width="24" height="18" viewBox="0 0 24 18" fill="none" stroke="#102a33" stroke-width="1.8" stroke-linejoin="round">
-      <path d="M7 6.5 9 2.5h8.5l3 4.5v6.5a1.5 1.5 0 0 1-1.5 1.5H10"/><path d="M10 7.5h10.5"/><circle cx="17.5" cy="11.5" r=".9" fill="#102a33"/>
-      <path d="M3.2 16a2.6 2.6 0 0 1 .4-5.2 3.4 3.4 0 0 1 6.4 1A2.1 2.1 0 0 1 9.6 16Z" fill="#102a33"/></svg></span>
-    <span class="glyph" id="wifi"><svg id="wifi-on" width="20" height="16" viewBox="0 0 20 16" fill="#102a33">
-      <path d="M10 15.2 7.2 12a4 4 0 0 1 5.6 0Z"/><path d="M4.7 9.4a7.6 7.6 0 0 1 10.6 0l-1.4 1.6a5.5 5.5 0 0 0-7.8 0Z"/>
-      <path d="M2.1 6.6a11.3 11.3 0 0 1 15.8 0l-1.4 1.6a9.2 9.2 0 0 0-13 0Z"/></svg>
-      <svg id="wifi-off" width="20" height="16" viewBox="0 0 20 16">
-      <g fill="#102a33" opacity=".45"><path d="M10 15.2 7.2 12a4 4 0 0 1 5.6 0Z"/><path d="M4.7 9.4a7.6 7.6 0 0 1 10.6 0l-1.4 1.6a5.5 5.5 0 0 0-7.8 0Z"/>
-      <path d="M2.1 6.6a11.3 11.3 0 0 1 15.8 0l-1.4 1.6a9.2 9.2 0 0 0-13 0Z"/></g><path d="M3 1.2l14 13.6" stroke="#102a33" stroke-width="1.9" stroke-linecap="round"/></svg></span>
-    <span>上午 10:24</span>
-  </div>
-
-  <!-- Finder (drawn) -->
-  <div class="win" id="finder">
-    <div class="side">
-      <div class="lights" style="left:12px;top:12px"><i></i><i></i><i></i></div>
-      <h6>个人收藏</h6>
-      <div><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#2a71e8" stroke-width="1.6"><circle cx="9" cy="9" r="7"/><path d="M9 5v4l3 2"/></svg>最近使用</div>
-      <div><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#2a71e8" stroke-width="1.6"><path d="M3 15 9 3l6 12M5.5 10.5h7"/></svg>应用程序</div>
-      <div><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#2a71e8" stroke-width="1.6"><rect x="2" y="3" width="14" height="10" rx="1.5"/><path d="M6 16h6"/></svg>桌面</div>
-      <div><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#2a71e8" stroke-width="1.6"><path d="M4 2h7l3 3v11H4z"/><path d="M11 2v3h3"/></svg>文稿</div>
-      <div><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#2a71e8" stroke-width="1.6"><circle cx="9" cy="9" r="7"/><path d="M9 5v7M6 9.5l3 3 3-3"/></svg>下载</div>
-      <h6>位置</h6>
-      <div class="sel"><svg width="20" height="16" viewBox="0 0 24 18" fill="none" stroke="#2a71e8" stroke-width="1.7" stroke-linejoin="round"><path d="M7 6.5 9 2.5h8.5l3 4.5v6.5a1.5 1.5 0 0 1-1.5 1.5H10"/><path d="M10 7.5h10.5"/><path d="M3.2 16a2.6 2.6 0 0 1 .4-5.2 3.4 3.4 0 0 1 6.4 1A2.1 2.1 0 0 1 9.6 16Z" fill="#2a71e8"/></svg>实验室文件
-        <svg class="eject" width="13" height="13" viewBox="0 0 14 14" fill="#333"><path d="M7 2 12 8H2z"/><rect x="2" y="10" width="10" height="2" rx=".5"/></svg></div>
-      <div><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#2a71e8" stroke-width="1.6"><circle cx="9" cy="9" r="7"/><path d="M2 9h14M9 2c-3 3.5-3 10.5 0 14M9 2c3 3.5 3 10.5 0 14"/></svg>网络</div>
+  <section id="cover">
+    <div class="cover-copy">
+      <div class="label">macOS 文件工作流</div>
+      <h1>服务器文件，<br>就在 <em>Finder.</em></h1>
+      <p>沿用 SSH 别名连接。<br>两边都改过的文件，由 AI 起草合并。</p>
     </div>
-    <div class="bar">
-      <svg width="40" height="18" viewBox="0 0 40 18" fill="none" stroke="#555" stroke-width="2" stroke-linecap="round"><path d="M10 3 4 9l6 6"/><path d="M30 3l6 6-6 6" opacity=".35"/></svg>
-      <span class="title" id="finder-title">实验室文件</span>
-      <span class="tools"><svg width="22" height="18" viewBox="0 0 22 18" fill="#444"><rect x="1" y="1" width="8" height="7" rx="1.5"/><rect x="12" y="1" width="8" height="7" rx="1.5"/><rect x="1" y="10" width="8" height="7" rx="1.5"/><rect x="12" y="10" width="8" height="7" rx="1.5"/></svg>
-        <svg width="20" height="18" viewBox="0 0 20 18" fill="none" stroke="#444" stroke-width="2" stroke-linecap="round"><path d="M2 3h16M2 9h16M2 15h16"/></svg>
-        <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="#444" stroke-width="2"><circle cx="7.5" cy="7.5" r="5.5"/><path d="m12 12 4.5 4.5"/></svg></span>
+    <div class="product-portrait">
+      <div class="disc"></div>
+      <img class="cover-object" src="folder.webp" alt="">
+      <img class="cover-window" src="native/main-several.png" alt="">
     </div>
-    <div class="grid" id="grid"></div>
-    <div class="status" id="finder-status">8 项，可用 412.6 GB</div>
-  </div>
+  </section>
 
-  <div id="section">
-    <h1 id="headline"></h1>
-    <p id="description"></p>
-    <div id="brand"><img src="assets/appicon/icon_512x512.png"><div><strong>Harborleaf</strong><small>界面演示</small></div></div>
-  </div>
-
-  <div class="win" id="appwin"><div class="lights"><i></i><i></i><i></i></div><img class="layer" src="ui/main-several.png"></div>
-  <div class="win" id="menupanel" style="z-index:45"><img class="layer" src="ui/menubar.png"></div>
-  <div class="win" id="ssh-editor"><img class="layer" src="ui/editor-filled-sftp.png"><div class="focus" id="ssh-focus"></div></div>
-  <div class="callout" id="ssh-config">
-    <h2>~/.ssh/config</h2>
-    <pre><code>Host <mark>lab-server</mark>
-  HostName files.example.org
-  User researcher
-  IdentityFile ~/.ssh/lab_ed25519
-  ProxyJump lab-gateway</code></pre>
-    <p>沿用原来的账号、密钥和跳板机。已有 SSH 主连接也可以复用。</p>
-  </div>
-  <div class="win panel" id="recovery" style="z-index:15"><img class="layer" src="ui/recovery-merge-offered.png"><div class="focus" id="request-focus"></div></div>
-  <div class="win panel" id="merge-loading" style="z-index:16"><img class="layer" src="ui/merge-loading.png"></div>
-  <div class="win panel" id="merge" style="z-index:16"><img class="layer" src="ui/merge-ready.png"><div class="focus" id="apply-focus"></div></div>
-  <div id="native-status">
-    <img id="native-offline" src="ui/main-offline.png">
-    <img id="native-online" src="ui/main-ready.png">
-  </div>
-
-  <div class="win" id="textedit">
-    <div class="lights" style="top:20px"><i></i><i></i><i></i></div>
-    <div class="tbar" id="tetitle"></div>
-    <pre><span id="tebase"></span><mark id="techange"></mark><span id="caret"></span></pre>
-    <div id="save-key">⌘ S　保存</div>
-  </div>
-
-  <div id="ctx">
-    <div>打开</div><div>在新标签页中打开</div><hr>
-    <div>显示简介</div><div>重新命名</div><div id="compress"></div><div>复制</div><div>快速查看</div><hr>
-    <div>拷贝</div><div>共享…</div><hr>
-    <div class="off">当前状态：还没下载，打开时再下载</div>
-    <div id="m-pin">下载到这台 Mac，断网也能用</div>
-    <div>不再保留在这台 Mac</div><div>腾出这台 Mac 的空间</div><div>立即同步</div><div>永久删除…</div><hr>
-    <div class="more">快速操作</div>
-  </div>
-
-  <div class="callout" id="legend">
-    <h2>Finder 里的状态图标</h2>
-    <div class="result"><img src="assets/badge-ready.png">已下载，断网也能用</div>
-    <div class="result"><img src="assets/badge-online.png">还没下载，打开时再下载</div>
-    <div class="result"><img src="assets/badge-pending.png">等待上传</div>
-    <div class="result"><img src="assets/badge-conflict.png">两边都改过，等你选择</div>
-  </div>
-  <div class="callout" id="download">
-    <h2 class="result"><img id="download-badge"> <span id="download-state"></span></h2>
-    <p class="path">实验室文件 / previews</p>
-  </div>
-  <div class="callout" id="server">
-    <h2 id="sync-state"></h2>
-    <p class="path">previews/methods.md</p>
-    <p id="server-state"></p>
-    <code id="server-line"></code>
-  </div>
-  <div class="callout" id="merge-notes">
-    <h2 id="merge-note-title"></h2>
-    <p class="path">notes/methods.md</p>
-    <dl>
-      <dt>服务器版新增</dt><dd>## 统计方法</dd>
-      <dt>本机版修改</dt><dd>采样率 2000 Hz，在线参考电极为右侧乳突。</dd>
-    </dl>
-    <p class="small" id="merge-note-footer"></p>
-  </div>
-  <div class="callout" id="merge-confirm">
-    <h2>用合并后的内容替换服务器上的版本？</h2>
-    <p>这台 Mac 上的版本仍保留为旁边的副本。保存前会再次核对两个版本。</p>
-    <div class="actions"><span>取消</span><span id="replace">替换</span></div>
-  </div>
-
-  <div id="ripple"></div>
-  <svg id="cursor" viewBox="0 0 30 40"><path d="M3 2v29l7.2-6.6 4.6 10.6 4.8-2.1-4.6-10.4H25z" fill="#111" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"/></svg>
-  <div id="hero">
-    <div class="head">
-      <div class="row"><img src="assets/appicon/icon_512x512.png"><h1>Harborleaf</h1></div>
-      <p>用现有 SSH 配置连接 SFTP，<br>用 AI 起草文件冲突的合并结果</p>
-      <div class="chips"><span>Finder 里直接打开</span><span>断网照常编辑，联网自动上传</span></div>
+  <section id="feature">
+    <div id="copy">
+      <div id="category" class="label"></div>
+      <h1 id="title"></h1>
+      <p id="description"></p>
+      <div id="detail"></div>
+      <div id="selection-crop" aria-label="Finder 中选中的 previews 文件夹"></div>
     </div>
-  </div>
+    <div id="plate">
+      <div id="camera"><img id="native-shot" alt=""></div>
+      <div id="focus"></div>
+    </div>
+    <div id="source-label"></div>
+  </section>
 
-  <div id="subtitle"></div>
-  <div id="endcard">
-    <img src="assets/appicon/icon_512x512.png">
-    <h1>Harborleaf</h1>
-    <p>复用本机 SSH 配置，AI 起草合并，确认后保存</p>
-    <p class="url">github.com/Sigurd-git/Harborleaf</p>
-  </div>
- </div>
-</div>
+  <section id="outro">
+    <div class="cover-copy">
+      <div class="label">macOS 文件工作流</div><h1><em>Harborleaf.</em></h1>
+      <p>从 SSH 连接，到文件合并。<br>在 Finder 里继续工作。</p>
+      <div class="repo">github.com/Sigurd-git/Harborleaf</div>
+    </div>
+    <div class="end-art"><div class="disc"></div><div class="orbit"></div><img src="folder.webp" alt=""></div>
+  </section>
+
+  <footer><div class="running"><span id="subtitle" lang="en"></span><span id="runtime"></span></div><div id="progress"></div></footer>
+</main>
 <script src="timeline.js"></script>
 </body>
 </html>

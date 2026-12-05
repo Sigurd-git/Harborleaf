@@ -33,9 +33,11 @@ CI 定义在 [.github/workflows/harborleaf.yml](.github/workflows/harborleaf.yml
 
 ## 更新 README 截图和演示视频
 
-界面改动后，在 Mac 上运行 `bash scripts/make-demo.sh`，重新生成 `docs/media/` 里的截图、演示视频（MP4）和 README 动图。脚本需要 Xcode、uv、ffmpeg 和 Google Chrome，耗时几分钟。
+运行 `bash scripts/make-demo.sh` 可重新生成 `docs/media/` 中的 4K 配图、42 秒 MP4 和 README 动图。需要 uv、ffmpeg 和 Chrome 或 Chromium。Linux 主机还需安装简体中文字体（例如 Noto Sans CJK SC）。片中的文案、分镜和取景位置在 `scripts/demo/`。
 
-应用窗口来自调试构建的 `--render-ui` 预览，使用假数据，不连服务器、不挂载，也不读取你自己的连接（见 `Sources/Harborleaf/UIPreviewRenderer.swift`）。Finder 窗口、文本编辑窗口和菜单栏在 `scripts/demo/stage.html` 里绘制，其中的状态小图标由 Finder 扩展的 `BadgeImages.swift` 画出，右键菜单文字与扩展一致。调整画面、字幕或时间线时改 `stage.html`；只想检查几个时刻，可以用 `scripts/demo/capture.py` 的 `--frames` 选项导出单帧。
+`scripts/demo/native/` 保存 macOS 上使用示例数据采集的原生窗口和 Finder 菜单。更新界面素材时，在 Mac 上用 `scripts/render-ui-previews.sh` 导出对应版本的 SwiftUI 视图，另行采集系统确认框及已启用扩展的 Finder 选区和菜单。保留原窗口比例，按新图核对 `timeline.js` 中以 macOS 点为单位的取景位置。
+
+字幕及镜头时间在 `scripts/demo/timeline.js`。调整后可用 `uv run --no-project --with playwright python scripts/demo/capture.py scripts/demo .test-work/ui/frames --frames 6,15.5,31,38.3` 检查 SSH、Finder、合并预览和最终确认的单帧。
 
 ## 发布新版本
 
