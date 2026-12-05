@@ -27,7 +27,6 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-      RELEASE_FILES: ${{ runner.temp }}/harborleaf-preview-release
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -37,6 +36,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          RELEASE_FILES="$RUNNER_TEMP/harborleaf-preview-release"
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           sha=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)
           run=$(gh run list --workflow harborleaf.yml --branch "$TAG" --commit "$sha" --event push \
@@ -73,6 +73,7 @@ jobs:
           HARBORLEAF_PREVIEW_SIGNING_KEY: ${{ secrets.HARBORLEAF_PREVIEW_SIGNING_KEY }}
         run: |
           set -euo pipefail
+          RELEASE_FILES="$RUNNER_TEMP/harborleaf-preview-release"
           if [[ -z "$HARBORLEAF_PREVIEW_SIGNING_KEY" ]]; then
             echo "::error::Set HARBORLEAF_PREVIEW_SIGNING_KEY to the existing preview Ed25519 private key, then rerun this workflow."
             exit 1
