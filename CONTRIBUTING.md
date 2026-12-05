@@ -31,6 +31,12 @@ bash scripts/package-release.sh
 
 CI 定义在 [.github/workflows/harborleaf.yml](.github/workflows/harborleaf.yml)。[技术索引](docs/technical-index.md)说明缓存、挂载和离线故障验收。
 
+## 更新 README 截图和演示视频
+
+界面改动后，在 Mac 上运行 `bash scripts/make-demo.sh`，重新生成 `docs/media/` 里的截图、演示视频（MP4）和 README 动图。脚本需要 Xcode、uv、ffmpeg 和 Google Chrome，耗时几分钟。
+
+应用窗口来自调试构建的 `--render-ui` 预览，使用假数据，不连服务器、不挂载，也不读取你自己的连接（见 `Sources/Harborleaf/UIPreviewRenderer.swift`）。Finder 窗口、文本编辑窗口和菜单栏在 `scripts/demo/stage.html` 里绘制，其中的状态小图标由 Finder 扩展的 `BadgeImages.swift` 画出，右键菜单文字与扩展一致。调整画面、字幕或时间线时改 `stage.html`；只想检查几个时刻，可以用 `scripts/demo/capture.py` 的 `--frames` 选项导出单帧。
+
 ## 发布新版本
 
 每个新版本（含预发布）都必须在同一个 GitHub Release 中提供 **macOS 和 Linux** 的可下载安装包。两端都从同一 `v<版本>` 标签构建。更新 `release.json`、更新日志和 README 的版本下载链接，等两端 CI 通过后，将 macOS Apple Silicon 的 DMG 和 ZIP、Linux x86_64 的 tar.gz 及覆盖三个文件的 `SHA256SUMS.txt` 附到草稿。重新下载并核对校验和后再发布。

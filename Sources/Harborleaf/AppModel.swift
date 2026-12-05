@@ -112,6 +112,10 @@ final class AppModel: ObservableObject {
 
     func refreshTrash(_ id: UUID) async {
         guard !trashLoadingIDs.contains(id), !quitting else { return }
+        #if DEBUG
+        // Preview fixtures have no file service, so there is nothing to list.
+        if previewing { return }
+        #endif
         trashLoadingIDs.insert(id)
         defer { trashLoadingIDs.remove(id) }
         do {

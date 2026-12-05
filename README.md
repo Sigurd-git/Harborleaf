@@ -1,8 +1,39 @@
 # Harborleaf
 
+*Mount WebDAV, FTP / FTPS and SFTP folders in Finder. Files you keep on your Mac stay usable offline and upload when you reconnect.*
+
 Harborleaf 让 WebDAV、FTP / FTPS 和 SFTP 服务器上的文件夹出现在 Finder 里。设为“断网也能用”并且已经完整下载到这台 Mac 的文件，断网时仍能打开和保存，恢复联网后自动上传到服务器。没有完整下载的文件断网时打不开。连到的服务器地址和上次不一样时，同步会暂停：已下载的文件仍可打开，在恢复同步之前不能保存到原位置。
 
+<p align="center">
+  <img src="https://github.com/Sigurd-git/Harborleaf/raw/main/docs/media/hero.png" alt="Harborleaf：Finder 里的服务器文件夹带有同步状态小图标，旁边是正在上传 4 个文件的 Harborleaf 窗口和菜单栏面板">
+</p>
+
+<p align="center">
+  <a href="https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.19"><b>下载 0.2.19</b></a> ·
+  <a href="docs/guide.md">使用指南</a> ·
+  <a href="docs/linux.md">Linux 版</a> ·
+  <a href="https://github.com/Sigurd-git/Harborleaf/blob/main/docs/media/harborleaf-demo.mp4">看 55 秒演示视频</a>
+</p>
+
 macOS 提供 Swift 桌面应用和 Finder 扩展。Linux 提供命令行客户端，挂载后的目录可在文件管理器或终端使用。两个平台使用同一个 Go 离线引擎和 NFSv3。Linux 的构建、认证、挂载和卸载步骤见 [Linux 使用指南](docs/linux.md)。
+
+## 演示
+
+[![演示动图：在 Finder 里右键把 figures 文件夹下载到这台 Mac；断网后编辑 methods.md 并保存；恢复联网后 Harborleaf 自动上传修改](https://github.com/Sigurd-git/Harborleaf/raw/main/docs/media/harborleaf-demo.gif)](https://github.com/Sigurd-git/Harborleaf/blob/main/docs/media/harborleaf-demo.mp4)
+
+动图截取了中间一段。[完整视频（MP4，55 秒）](https://github.com/Sigurd-git/Harborleaf/blob/main/docs/media/harborleaf-demo.mp4)从添加连接开始，依次演示在 Finder 里下载文件夹、断网编辑、联网自动上传、处理两边都改过的文件和菜单栏面板。
+
+<b>在 Finder 里操作。</b>右键文件或文件夹，选「下载到这台 Mac，断网也能用」。文件旁的小图标告诉你它是否已下载、是否已上传。
+
+<img src="https://github.com/Sigurd-git/Harborleaf/raw/main/docs/media/finder.png" alt="Finder 右键菜单里的 Harborleaf 命令，以及四种同步状态小图标的说明">
+
+<b>断网照常用。</b>已下载的文件可以打开、编辑和保存，修改先存在这台 Mac 上，恢复联网后自动上传。
+
+<img src="https://github.com/Sigurd-git/Harborleaf/raw/main/docs/media/offline.png" alt="断网时 notes 文件夹显示等待上传，Harborleaf 窗口提示已下载的文件照常可用">
+
+<b>两边都改过，两个版本都保留。</b>Harborleaf 把服务器上的版本和这台 Mac 上的版本都留着，由你选择用哪个。在「设置」里打开「AI 冲突建议」后（默认关闭），可以用你已登录的 Claude 或 ChatGPT 比较两个版本、起草合并结果，你确认后才会保存。
+
+<img src="https://github.com/Sigurd-git/Harborleaf/raw/main/docs/media/conflict.png" alt="冲突处理面板列出服务器上的版本和这台 Mac 上的版本，旁边是 AI 合并结果的预览">
 
 ## 当前版本
 

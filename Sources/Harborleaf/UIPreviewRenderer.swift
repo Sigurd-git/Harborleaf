@@ -67,6 +67,9 @@ enum UIPreviewRenderer {
         customized.mountName = "论文"; customized.readOnly = true
         try render(ProfileEditor(model: empty, draft: ProfileDraft(original: customized, profile: customized, secret: ConnectionSecret(), identityLocked: true)),
                    size: CGSize(width: 640, height: 760), to: output.appendingPathComponent("editor-existing-advanced.png"))
+        // A new connection with the fields already filled in, as just before "保存连接".
+        try render(ProfileEditor(model: empty, draft: ProfileDraft(original: nil, profile: profile, secret: ConnectionSecret(), identityLocked: false)),
+                   size: CGSize(width: 640, height: 760), to: output.appendingPathComponent("editor-filled-sftp.png"))
 
         var ready = MountSnapshot(phase: .mounted, mountPath: "/tmp/harborleaf-preview/Lab", online: true, initialized: true,
                                   pinTotal: 1615, pinReady: 1615, engineVersion: 2)
