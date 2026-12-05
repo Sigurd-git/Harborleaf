@@ -3,5 +3,6 @@
   "build": "26",
   "minimum_macos": "14.0",
   "release_architecture": "arm64",
-  "go_toolchain": "go1.26.0"
+  "go_toolchain": "go1.26.0",
+  "preview_update_public_key": "KPFn5GQumdby1p9eHyeSNX01b0Q7iTSEwKRvU3yxniI="
 }

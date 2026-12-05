@@ -82,24 +82,38 @@ GitHub Actions 生成候选包。正式 Release 草稿上传签名包及 `SHA256
 
 ## 发布应用内更新
 
-macOS 发行包使用 Sparkle。构建脚本从 Sparkle 官方发布页获取固定版本并核对 SHA-256。构建时通过 `HARBORLEAF_UPDATE_PUBLIC_KEY` 写入该渠道的 Sparkle Ed25519 公钥后，应用才显示「检查更新…」。Sparkle 用这个公钥验证更新源和 ZIP，在解包前验签。它比较 `release.json` 中的 `build`，每次发布都要递增它，同时更新 `version` 和对应的 Git 标签。
+macOS 发行包使用 Sparkle。构建脚本从 Sparkle 官方发布页获取固定版本并核对 SHA-256。应用写入渠道的 Sparkle Ed25519 公钥后才显示「检查更新…」。Sparkle 用这个公钥验证更新源和更新包，在解包前验签。它比较 `release.json` 中的 `build`，每次发布都要递增它，同时更新 `version` 和对应的 Git 标签。
 
-| 包 | Sparkle 钥匙串账户 | 存放 `appcast.xml` 的 GitHub Release 标签 |
+| 包 | Sparkle 钥匙串账户 | 仓库中的更新源 |
 | --- | --- | --- |
-| Developer ID 签名且已公证的正式包 | `harborleaf-updates` | `macos-updates` |
-| ad hoc 签名的公开试用包 | `harborleaf-preview-updates` | `macos-preview-updates` |
+| Developer ID 签名且已公证的正式包 | `harborleaf-updates` | `updates/macos-updates/appcast.xml` |
+| ad hoc 签名的公开试用包 | `harborleaf-preview-updates` | `updates/macos-preview-updates/appcast.xml` |
 
-首次在维护者的 Mac 上准备对应渠道的密钥。下面以试用渠道为例。私钥由 Sparkle 存进当前用户的钥匙串，需要备份到安全的位置，后续版本继续使用同一把密钥。
+### GitHub 预发布
+
+本仓库的 GitHub Actions 标签构建从 `release.json` 读取 `preview_update_public_key`。按双平台流程生成并复核附件后，用同一把预发布私钥签署已验证的 DMG。签名使用 OpenSSL 3，私钥为 Ed25519 PEM 文件，保存在仓库外。保持仓库和对应 Release 的下载地址可以公开访问。
+
+```sh
+python3 scripts/sign-release-appcast.py --key "$HARBORLEAF_PREVIEW_SIGNING_KEY" \
+  "$dmg" "https://github.com/Sigurd-git/Harborleaf/releases/download/$tag/${dmg##*/}" \
+  build-manifest.json appcast.xml
+```
+
+`tag` 是发布标签，`dmg` 指向从发布草稿下载并验过 SHA-256 的安装包。在确认新版本的 DMG 已经公开可下载后，把签名的 `appcast.xml` 提交到默认分支的 `updates/macos-preview-updates/`。预发布公钥应随原密钥延续，已安装版本靠它来验证更新。
+
+### 在维护者的 Mac 上发布签名 ZIP
+
+构建时可通过 `HARBORLEAF_UPDATE_PUBLIC_KEY` 设置该渠道的公钥，并通过 `HARBORLEAF_UPDATE_KEY_ACCOUNT` 指定对应的 Sparkle 钥匙串账户。首次准备时保存私钥备份，后续版本继续使用同一把密钥。下面以正式渠道为例。
 
 ```sh
 bash scripts/fetch-sparkle.sh "$PWD/.test-work/sparkle"
-export HARBORLEAF_UPDATE_KEY_ACCOUNT=harborleaf-preview-updates
+export HARBORLEAF_UPDATE_KEY_ACCOUNT=harborleaf-updates
 .test-work/sparkle/bin/generate_keys --account "$HARBORLEAF_UPDATE_KEY_ACCOUNT"
 export HARBORLEAF_UPDATE_PUBLIC_KEY="$(.test-work/sparkle/bin/generate_keys --account "$HARBORLEAF_UPDATE_KEY_ACCOUNT" -p)"
 ```
 
-按对应渠道构建和打包。正式包使用 `--notarize`，试用包用普通打包命令。脚本会在输出目录的 `<包名>-updates/` 下生成仅含 App 的 `*-update.zip` 和签名的 `appcast.xml`。无公钥的常规候选包继续只生成手动安装包。
+按对应渠道构建和打包。正式包使用 `--notarize`，试用包用普通打包命令。脚本会在输出目录的 `<包名>-updates/` 下生成仅含 App 的 `*-update.zip` 和签名的 `appcast.xml`。如果通过这条路径发布到已有渠道，使用与已安装版本的公钥对应的私钥。
 
 1. 把 `*-update.zip` 与手动安装包一起上传到版本的 GitHub Release（`v<版本>`），发布后确认 ZIP 的下载地址可用。
-2. 将 `appcast.xml` 上传到渠道对应的 Release。首次创建该 Release 时，使用固定的渠道标签并标记为预发布；之后用新文件替换同名附件。保持渠道标签和文件名不变。
+2. 将签名的 `appcast.xml` 提交到默认分支中对应渠道的固定路径。
 3. 用同一渠道、已启用自动更新的较早构建验证「检查更新 → 安装并重新打开」。确认已挂载的测试连接能安全断开、正在使用的卷会阻止退出、重启后的版本和 Finder 扩展正确。当前已发布的 0.2.19 用户需先手动安装一次带应用内更新的版本。

@@ -59,7 +59,8 @@ fi
 
 release_url=https://github.com/Sigurd-git/Harborleaf/releases
 sparkle=""
-if update_key=$(/usr/bin/plutil -extract SUPublicEDKey raw "$app/Contents/Info.plist" 2>/dev/null); then
+if [[ -n "${HARBORLEAF_UPDATE_KEY_ACCOUNT:-}${HARBORLEAF_UPDATE_PUBLIC_KEY:-}" ]] &&
+  update_key=$(/usr/bin/plutil -extract SUPublicEDKey raw "$app/Contents/Info.plist" 2>/dev/null); then
   signature_kind=$(/usr/bin/plutil -extract signature.kind raw "$manifest")
   # An update from a Developer ID build is only distributed after notarization.
   if [[ "$mode" != local || "$signature_kind" == adhoc ]]; then

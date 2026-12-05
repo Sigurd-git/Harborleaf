@@ -36,6 +36,10 @@ go_toolchain=$(/usr/bin/plutil -extract go_toolchain raw release.json)
 rclone_version=$(/usr/bin/plutil -extract version raw Vendor/rclone/manifest.json)
 identity="${HARBORLEAF_SIGN_IDENTITY:--}"
 update_key="${HARBORLEAF_UPDATE_PUBLIC_KEY:-}"
+if [[ -z "$update_key" && "$identity" == "-" && "${GITHUB_ACTIONS:-}" == true &&
+      "${GITHUB_REPOSITORY:-}" == Sigurd-git/Harborleaf && "${GITHUB_REF:-}" == "refs/tags/v$version" ]]; then
+  update_key=$(/usr/bin/plutil -extract preview_update_public_key raw release.json)
+fi
 if [[ -n "$update_key" ]]; then
   [[ "$update_key" =~ ^[A-Za-z0-9+/]{43}=$ ]] || {
     echo "HARBORLEAF_UPDATE_PUBLIC_KEY must be a Sparkle Ed25519 public key." >&2; exit 2;
@@ -124,7 +128,7 @@ PLIST
 if [[ -n "$update_key" ]]; then
   info="$app/Contents/Info.plist"
   /usr/bin/plutil -insert SUFeedURL -string \
-    "https://github.com/Sigurd-git/Harborleaf/releases/download/$update_tag/appcast.xml" "$info"
+    "https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/updates/$update_tag/appcast.xml" "$info"
   /usr/bin/plutil -insert SUPublicEDKey -string "$update_key" "$info"
   /usr/bin/plutil -insert SUEnableAutomaticChecks -bool YES "$info"
   /usr/bin/plutil -insert SUAllowsAutomaticUpdates -bool NO "$info"
