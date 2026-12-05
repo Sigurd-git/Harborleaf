@@ -1,6 +1,7 @@
 """Text conflict evidence, optional AI drafts and explicit save."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -61,16 +62,16 @@ def tool_path(provider):
     return shutil.which(provider, path=env["PATH"])
 
 
-def _safe_file(root, relative, flags=os.O_RDONLY):
+def _safe_file(root, relative):
     path = filesystem_path(root, relative)
     if path == root or path.parent.resolve() != path.parent:
         raise ServiceError("invalid")
-    descriptor = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         metadata = os.fstat(descriptor)
         if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > TEXT_LIMIT:
             raise ServiceError("ai_needs_text")
-        return os.fdopen(descriptor, "rb" if flags == os.O_RDONLY else "r+b")
+        return os.fdopen(descriptor, "rb")
     except Exception:
         os.close(descriptor)
         raise
@@ -218,27 +219,8 @@ def save_merge(service, connection, original, draft):
     fresh = evidence(service, connection, original.item["id"])
     if fresh.versions() != original.versions() or (fresh.server, fresh.local) != (original.server, original.local):
         raise ServiceError("conflict_changed")
-    with _safe_file(connection.mount, fresh.item["conflictOriginal"]["path"], os.O_RDWR) as stream:
-        if _read(stream) != original.server:
-            raise ServiceError("conflict_changed")
-
-        def write(data):
-            stream.seek(0)
-            stream.write(data)
-            stream.truncate()
-            stream.flush()
-            os.fsync(stream.fileno())
-
-        try:
-            write(draft.text.encode())
-        except OSError as error:
-            try:
-                write(original.server)
-            except OSError:
-                raise ServiceError("merge_restore_failed") from error
-            raise ServiceError("merge_save_failed") from error
-    try:
-        service.action(connection, "resolve", operationID=fresh.item["id"], resolution="keepRemote")
-    except ServiceError:
-        # The app has already queued the resulting edit. It is still available.
-        raise ServiceError("merge_saved_conflict_open") from None
+    return service.action(connection, "mergeText", operationID=fresh.item["id"], merge={
+        "serverSHA256": hashlib.sha256(fresh.server).hexdigest(),
+        "localSHA256": hashlib.sha256(fresh.local).hexdigest(),
+        "text": draft.text,
+    })

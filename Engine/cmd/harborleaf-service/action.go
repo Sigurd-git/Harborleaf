@@ -67,6 +67,12 @@ func actionHandler(s *store.Store, cancel context.CancelFunc, write func(http.Re
 			e = s.Import(a.Source, a.Path)
 		case "resolve":
 			e = s.Resolve(a.OperationID, a.Resolution)
+		case "mergeText":
+			if a.Merge == nil {
+				e = syscall.EINVAL
+			} else {
+				e = s.ApplyTextMerge(a.OperationID, *a.Merge)
+			}
 		case "flush":
 			e = s.Flush()
 		case "shutdown":
@@ -83,6 +89,8 @@ func actionHandler(s *store.Store, cancel context.CancelFunc, write func(http.Re
 				code = e.Error()
 			case errors.Is(e, store.ErrIdentity), errors.Is(e, remote.ErrIdentityChanged):
 				code = "identity_changed"
+			case errors.Is(e, store.ErrConflictChanged):
+				code = "conflict_changed"
 			case errors.Is(e, store.ErrNeedsNetwork):
 				code = "needs_network"
 			case errors.Is(e, os.ErrExist), errors.Is(e, syscall.EEXIST):

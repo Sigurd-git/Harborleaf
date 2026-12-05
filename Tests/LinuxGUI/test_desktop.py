@@ -1,7 +1,7 @@
+import hashlib
 import json
 import os
 import shutil
-import socket
 import subprocess
 import tempfile
 import time
@@ -63,20 +63,13 @@ class IsolatedDesktop(unittest.TestCase):
         if result.returncode:
             raise AssertionError(f"{arguments[0]} failed: {result.stderr}")
 
-    def fixture(self, kind, *, port=0, key=None, authorized=None):
-        if kind == "webdav" and not port:
-            # Cheroot enables SO_REUSEADDR only for a specified port.
-            with socket.socket() as temporary:
-                temporary.bind(("127.0.0.1", 0))
-                port = temporary.getsockname()[1]
+    def fixture(self, *, port=0, key, authorized):
+        kind = "sftp"
         ready = self.root / f"{kind}.json"
         ready.unlink(missing_ok=True)
         command = [FIXTURE_PYTHON, str(REPO / "scripts/protocol-fixture.py"), kind, "--root", str(self.remote),
-                   "--port", str(port), "--ready", str(ready), "--key", str(key or self.root / "unused")]
-        if kind == "webdav":
-            command.append("--anonymous")
-        if authorized:
-            command.extend(["--authorized-key", str(authorized)])
+                   "--port", str(port), "--ready", str(ready), "--key", str(key),
+                   "--authorized-key", str(authorized)]
         with (self.root / f"{kind}.log").open("ab") as log:
             process = subprocess.Popen(command, stdout=log, stderr=log)
         self.addCleanup(self.stop, process)
@@ -113,7 +106,8 @@ class IsolatedDesktop(unittest.TestCase):
                 self.service._stop_child(connection.id)
 
     def window(self, service=None):
-        application = Gtk.Application(application_id="com.sigurd.Harborleaf.Test", flags=Gio.ApplicationFlags.NON_UNIQUE)
+        application = Gtk.Application(application_id=f"com.sigurd.Harborleaf.Test.Instance{uuid.uuid4().hex}",
+                                      flags=Gio.ApplicationFlags.NON_UNIQUE)
         self.assertTrue(application.register(None))
         window = app.MainWindow(application, self.store, service or self.service, PACKAGE)
 
@@ -183,11 +177,11 @@ class IsolatedDesktop(unittest.TestCase):
         mountinfo.write_text(prefix + f"nfs 127.0.0.1:/ rw,port={profile['nfsPort']}\n")
         self.assertTrue(service.is_mounted(connection))
 
-    def test_openssh_alias_reuses_existing_config_and_key(self):
+    def openssh_fixture(self):
         key, host_key = self.root / "fixture key", self.root / "fixture host"
         for destination in (key, host_key):
             subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(destination)], check=True)
-        _, port = self.fixture("sftp", key=host_key, authorized=key.with_suffix(".pub"))
+        fixture, port = self.fixture(key=host_key, authorized=key.with_suffix(".pub"))
         known_hosts = self.root / "known hosts"
         known_hosts.write_text(f"[127.0.0.1]:{port} " + " ".join(host_key.with_suffix(".pub").read_text().split()[:2]) + "\n")
         ssh_config = self.root / "OpenSSH config"
@@ -196,8 +190,13 @@ class IsolatedDesktop(unittest.TestCase):
             f'  IdentityFile "{key}"\n  UserKnownHostsFile "{known_hosts}"\n  IdentitiesOnly yes\n'
         )
         ssh_config.chmod(0o600)
-        connection = self.new_connection({"type": "sftp", "endpoint": "harborleaf-fixture", "openssh": True,
-                                          "ssh_config": str(ssh_config), "root": "/"})
+        options = {"type": "sftp", "endpoint": "harborleaf-fixture", "openssh": True,
+                   "ssh_config": str(ssh_config), "root": "/"}
+        return fixture, port, host_key, key.with_suffix(".pub"), known_hosts, options
+
+    def test_openssh_alias_reuses_existing_config_and_key(self):
+        *_, known_hosts, options = self.openssh_fixture()
+        connection = self.new_connection(options)
         self.service.test_profile(self.store.profile(connection))
         self.assertFalse(self.data.exists(), "Testing a connection must leave the cache and pending uploads untouched")
         known_hosts.write_text("")
@@ -209,8 +208,8 @@ class IsolatedDesktop(unittest.TestCase):
         local = b"Shared heading\nEdited while offline\n"
         server = b"Shared heading\nIndependent server edit\n"
         (self.remote / "project.txt").write_bytes(original)
-        fixture, port = self.fixture("webdav")
-        connection = self.new_connection({"type": "webdav", "endpoint": f"http://127.0.0.1:{port}/"})
+        fixture, port, host_key, client_key, _, options = self.openssh_fixture()
+        connection = self.new_connection(options)
         profile = self.store.profile(connection)
         self.service.test_profile(profile)
         self.assertFalse(self.data.exists())
@@ -267,7 +266,7 @@ class IsolatedDesktop(unittest.TestCase):
             self.assertEqual((connection.mount / "project.txt").read_bytes(), local)
 
         (self.remote / "project.txt").write_bytes(server)
-        self.fixture("webdav", port=port)
+        self.fixture(port=port, key=host_key, authorized=client_key)
 
         def find_conflict():
             return next((entry for entry in self.service.status(connection)["transfers"] if entry["state"] == "conflict"), None)
@@ -275,14 +274,41 @@ class IsolatedDesktop(unittest.TestCase):
         item = wait_for(find_conflict, "retain both concurrent edits after reconnect", timeout=60)
         self.assertEqual((self.remote / "project.txt").read_bytes(), server)
         if CONTROL_ONLY:
-            self.service.action(connection, "resolve", operationID=item["id"], resolution="keepBoth")
+            self.service.action(connection, "pin", path=item["conflictOriginal"]["path"])
+
+            def original_ready():
+                current = find_conflict()
+                if current and current["conflictOriginal"]["complete"]:
+                    return current
+                return None
+
+            item = wait_for(original_ready, "cache the current server version")
+            source = conflicts.Evidence(item, server, local)
         else:
             source = conflicts.evidence(self.service, connection, item["id"])
-            self.assertEqual((source.server, source.local), (server, local))
-            draft = self.local_ai_reply(source)
-            self.assertEqual((draft.missing_server, draft.missing_local), (0, 0))
+        self.assertEqual((source.server, source.local), (server, local))
+        draft = self.local_ai_reply(source)
+        self.assertEqual((draft.missing_server, draft.missing_local), (0, 0))
+        with self.assertRaisesRegex(ServiceError, "conflict_changed"):
+            self.service.action(connection, "mergeText", operationID=item["id"], merge={
+                "serverSHA256": "0" * 64,
+                "localSHA256": hashlib.sha256(local).hexdigest(),
+                "text": draft.text,
+            })
+        self.assertEqual((self.remote / "project.txt").read_bytes(), server)
+        self.assertEqual(find_conflict()["id"], item["id"])
+        if CONTROL_ONLY:
+            with patch.object(conflicts, "evidence", return_value=source):
+                conflicts.save_merge(self.service, connection, source, draft)
+        else:
             conflicts.save_merge(self.service, connection, source, draft)
+        try:
             wait_for(lambda: contents(self.remote / "project.txt") == draft.text.encode(), "sync approved merge")
+        except AssertionError as error:
+            snapshot = self.service.status(connection)
+            raise AssertionError(f"{error}. Fixture file: {contents(self.remote / 'project.txt')!r}; "
+                                 f"service status: {snapshot}") from error
+        if not CONTROL_ONLY:
             self.assertEqual((connection.mount / item["conflictCopy"]["path"]).read_bytes(), local)
         wait_for(lambda: self.service.status(connection)["conflicts"] == 0, "clear resolved conflict")
         self.disconnect(connection)

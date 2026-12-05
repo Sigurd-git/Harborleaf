@@ -42,11 +42,12 @@ type configuration struct {
 	Remote              remote.Config `json:"remote"`
 }
 type action struct {
-	Action      string `json:"action"`
-	Path        string `json:"path"`
-	Source      string `json:"source"`
-	OperationID string `json:"operationID"`
-	Resolution  string `json:"resolution"`
+	Action      string           `json:"action"`
+	Path        string           `json:"path"`
+	Source      string           `json:"source"`
+	OperationID string           `json:"operationID"`
+	Resolution  string           `json:"resolution"`
+	Merge       *store.TextMerge `json:"merge,omitempty"`
 }
 
 type connections struct {
