@@ -1,0 +1,99 @@
+name: Publish the signed macOS preview feed
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Public Harborleaf prerelease tag to deliver through Sparkle
+        required: true
+        type: string
+
+jobs:
+  update:
+    if: >-
+      (github.event_name == 'release' && github.event.release.prerelease) ||
+      (github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: harborleaf-macos-preview-feed
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: write
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      RELEASE_FILES: ${{ runner.temp }}/harborleaf-preview-release
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Verify the public package against the successful tag build
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          sha=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)
+          run=$(gh run list --workflow harborleaf.yml --branch "$TAG" --commit "$sha" --event push \
+            --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [[ ! "$run" =~ ^[0-9]+$ ]]; then
+            echo "::error::No successful Harborleaf tag build matches $TAG."
+            exit 1
+          fi
+          gh release view "$TAG" --json tagName,isDraft,isPrerelease |
+            jq -e --arg tag "$TAG" '.tagName == $tag and .isPrerelease and (.isDraft | not)'
+          archive="Harborleaf-${TAG#v}-arm64-local.dmg"
+          mkdir -p "$RELEASE_FILES/published" "$RELEASE_FILES/tested"
+          gh release download "$TAG" --dir "$RELEASE_FILES/published" \
+            --pattern "$archive" --pattern build-manifest.json --pattern SHA256SUMS.txt
+          gh run download "$run" --name harborleaf-candidate-arm64 --dir "$RELEASE_FILES/tested"
+
+          cmp "$RELEASE_FILES/tested/$archive" "$RELEASE_FILES/published/$archive"
+          cmp "$RELEASE_FILES/tested/build-manifest.json" "$RELEASE_FILES/published/build-manifest.json"
+          channel_key=$(jq -er '.preview_update_public_key' release.json)
+          cd "$RELEASE_FILES/published"
+          awk -v file="$archive" '
+            $2 == file { archives++; print }
+            $2 == "build-manifest.json" { manifests++; print }
+            END { exit !(archives == 1 && manifests == 1) }
+          ' SHA256SUMS.txt | sha256sum --strict --check
+          jq -e --arg version "${TAG#v}" --arg sha "$sha" --arg key "$channel_key" '
+            .version == $version and .git.commit == $sha and .git.clean and .architecture == "arm64"
+            and .signature.kind == "adhoc" and .sparkle.configuration.SUPublicEDKey == $key
+          ' build-manifest.json
+
+      - name: Sign the package and advance the preview feed
+        shell: bash
+        env:
+          HARBORLEAF_PREVIEW_SIGNING_KEY: ${{ secrets.HARBORLEAF_PREVIEW_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$HARBORLEAF_PREVIEW_SIGNING_KEY" ]]; then
+            echo "::error::Set HARBORLEAF_PREVIEW_SIGNING_KEY to the existing preview Ed25519 private key, then rerun this workflow."
+            exit 1
+          fi
+          key=$(mktemp "$RUNNER_TEMP/harborleaf-preview-key.XXXXXX")
+          trap 'rm -f -- "$key"' EXIT
+          chmod 600 "$key"
+          printf '%s\n' "$HARBORLEAF_PREVIEW_SIGNING_KEY" > "$key"
+          unset HARBORLEAF_PREVIEW_SIGNING_KEY
+          archive="Harborleaf-${TAG#v}-arm64-local.dmg"
+          feed=updates/macos-preview-updates/appcast.xml
+          python3 scripts/sign-release-appcast.py --advance --key "$key" \
+            "$RELEASE_FILES/published/$archive" "https://github.com/$GH_REPO/releases/download/$TAG/$archive" \
+            "$RELEASE_FILES/published/build-manifest.json" "$feed"
+          rm -f -- "$key"
+
+          git add -- "$feed"
+          if git diff --cached --quiet -- "$feed"; then
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Publish the signed macOS preview feed for ${TAG#v}"
+          git push origin "HEAD:refs/heads/$DEFAULT_BRANCH"
