@@ -44,6 +44,18 @@ def contents(path):
 
 
 class IsolatedDesktop(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Headless widget tests share one local GTK application. The packaged
+        # launch test separately starts the production application ID.
+        cls.application = Gtk.Application(flags=Gio.ApplicationFlags.NON_UNIQUE)
+        if not cls.application.register(None):
+            raise RuntimeError("Unable to initialize GTK on the test display")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.application.quit()
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="harborleaf-gui-test-")
         self.addCleanup(temporary.cleanup)
@@ -106,10 +118,7 @@ class IsolatedDesktop(unittest.TestCase):
                 self.service._stop_child(connection.id)
 
     def window(self, service=None):
-        application = Gtk.Application(application_id=f"com.sigurd.Harborleaf.Test.Instance{uuid.uuid4().hex}",
-                                      flags=Gio.ApplicationFlags.NON_UNIQUE)
-        self.assertTrue(application.register(None))
-        window = app.MainWindow(application, self.store, service or self.service, PACKAGE)
+        window = app.MainWindow(self.application, self.store, service or self.service, PACKAGE)
 
         def close():
             window.closed = True
@@ -117,7 +126,6 @@ class IsolatedDesktop(unittest.TestCase):
             window.executor.shutdown(wait=True, cancel_futures=True)
             events()
             window.destroy()
-            application.quit()
 
         self.addCleanup(close)
         return window
