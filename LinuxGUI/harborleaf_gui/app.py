@@ -14,9 +14,10 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, Gio, GLib, Gtk, Pango
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 
 from . import conflicts, image_review
+from .appearance import APP_ICON, PROTOCOLS, icon_tile, install_theme, set_tone, status_appearance, style
 from .backend import Connection, ProfileStore, Service, ServiceError, filesystem_path, save_json
 from .dialogs import ConnectionDialog, preferences, show_draft, text_view, wrap
 from .translations import ERRORS, resolved, translate
@@ -37,30 +38,6 @@ FILE_ACTIONS = (
 RESOLUTIONS = (
     ("Keep Both", "keepBoth"), ("Keep Server Version", "keepRemote"), ("Keep Local Version…", "keepLocal"),
 )
-CSS = b"""
-headerbar.harbor { background: #103b45; color: #f4fffd; box-shadow: none; }
-headerbar.harbor label.title { color: #f4fffd; }
-headerbar.harbor button { color: #f4fffd; background: transparent; border-color: rgba(255,255,255,.20); }
-.sidebar { background: #eaf3f2; border-right: 1px solid #d6e2e1; color: #183c42; }
-.sidebar list { background: transparent; color: #183c42; }
-.sidebar row { border-radius: 8px; padding: 9px 7px; }
-.sidebar row:selected { background: #cdebe5; color: #164b45; }
-.workspace { background: #f7faf9; color: #143742; }
-.workspace .title { font-size: 22pt; font-weight: 700; color: #163e46; }
-.muted { color: #4b646b; }
-.metric { background: #ffffff; border: 1px solid #dce7e5; border-radius: 9px; padding: 9px 12px; }
-.metric-number { font-weight: 700; font-size: 17pt; color: #13685e; }
-.pill { border-radius: 12px; padding: 3px 9px; background: #dceee9; color: #175b50; }
-.notice { border-radius: 8px; padding: 8px 10px; background: #fff2d9; color: #663f10; }
-button.suggested-action { background: #126f68; color: white; border-color: #0f615b; }
-"""
-
-
-def style(widget, name):
-    widget.get_style_context().add_class(name)
-    return widget
-
-
 def button(label, callback, primary=False):
     item = Gtk.Button(label=label)
     item.connect("clicked", lambda _: callback())
@@ -86,7 +63,9 @@ class MainWindow(Gtk.ApplicationWindow):
         super().__init__(application=application, title="Harborleaf")
         self.app, self.store, self.service, self.help_dir = application, store, service, Path(help_dir)
         self.set_default_size(1090, 720)
-        self.set_size_request(860, 565)
+        self.set_size_request(860, 600)
+        style(self, "harbor-window")
+        self.set_icon_from_file(str(APP_ICON))
         self.connections = store.load()
         self.pref = store.preferences()
         self.selected = self.connections[0].id if self.connections else None
@@ -100,8 +79,10 @@ class MainWindow(Gtk.ApplicationWindow):
         self.open_connection_dialog = None
         header = Gtk.HeaderBar(title="Harborleaf", show_close_button=True)
         style(header, "harbor")
-        header.pack_start(Gtk.Image.new_from_icon_name("folder-remote-symbolic", Gtk.IconSize.LARGE_TOOLBAR))
-        self.settings_button = icon_button("emblem-system-symbolic", self.t("Settings"), self.settings)
+        header.set_decoration_layout("close,minimize,maximize:")
+        self.new_button = icon_button("list-add-symbolic", self.t("New Connection"), self.add_connection)
+        header.pack_end(self.new_button)
+        self.settings_button = icon_button("preferences-system-symbolic", self.t("Settings"), self.settings)
         self.help_button = icon_button("help-browser-symbolic", self.t("Help"), self.help)
         header.pack_end(self.settings_button)
         header.pack_end(self.help_button)
@@ -127,52 +108,149 @@ class MainWindow(Gtk.ApplicationWindow):
     def rebuild(self):
         if child := self.get_child():
             self.remove(child)
-        for control, title in ((self.settings_button, "Settings"), (self.help_button, "Help")):
+        for control, title in ((self.new_button, "New Connection"), (self.settings_button, "Settings"), (self.help_button, "Help")):
             control.set_tooltip_text(self.t(title))
             control.get_accessible().set_name(self.t(title))
 
         shell = Gtk.Box()
-        side = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, border_width=12), "sidebar")
-        side.set_size_request(228, -1)
+        side = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6), "sidebar")
+        side.set_size_request(224, -1)
         shell.pack_start(side, False, False, 0)
-        heading = Gtk.Box(spacing=8)
-        heading.pack_start(self._text("Connections"), True, True, 0)
-        heading.pack_end(icon_button("list-add-symbolic", self.t("New Connection"), self.add_connection), False, False, 0)
+        heading = self._text("Connections", "caption")
+        heading.set_margin_start(16)
+        heading.set_margin_top(16)
         side.pack_start(heading, False, False, 0)
         self.connection_list = Gtk.ListBox()
         self.connection_list.connect("row-selected", self._select_connection)
         side.pack_start(scrolled(self.connection_list), True, True, 0)
+        side.pack_start(Gtk.Separator(), False, False, 0)
+        create = style(button(self.t("New Connection"), self.add_connection), "sidebar-add")
+        create.set_image(Gtk.Image.new_from_icon_name("list-add-symbolic", Gtk.IconSize.MENU))
+        create.set_always_show_image(True)
+        create.set_halign(Gtk.Align.START)
+        create.set_margin_start(8)
+        create.set_margin_bottom(8)
+        side.pack_start(create, False, False, 0)
 
-        region = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, border_width=18), "workspace")
+        region = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, border_width=22), "workspace")
         shell.pack_start(region, True, True, 0)
-        self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         region.pack_start(self.body, True, True, 0)
+        region.connect("size-allocate", self._size_detail)
         self.feedback = self._text("", "muted")
+        self.feedback.set_no_show_all(True)
+        self.feedback.connect("notify::label", lambda label, _: label.set_visible(bool(label.get_text())))
         region.pack_start(self.feedback, False, False, 0)
         self.add(shell)
         self._refresh_sidebar()
         self._show_connection()
         self.show_all()
 
+    def _size_detail(self, region, allocation):
+        width = allocation.width - 2 * region.get_border_width()
+        margin = max(0, (width - 800) // 2)
+        self.body.set_margin_start(margin)
+        self.body.set_margin_end(margin)
+        context = self.body.get_style_context()
+        if width < 660:
+            context.add_class("compact")
+        else:
+            context.remove_class("compact")
+
+    @staticmethod
+    def _size_metrics(grid, allocation, labels):
+        columns = 3 if allocation.width < 610 else 6
+        for index, label in enumerate(labels):
+            tile = label.get_parent()
+            column, row = index % columns, index // columns
+            if grid.child_get_property(tile, "left-attach") != column:
+                grid.child_set_property(tile, "left-attach", column)
+            if grid.child_get_property(tile, "top-attach") != row:
+                grid.child_set_property(tile, "top-attach", row)
+
     def _refresh_sidebar(self):
         self.connection_list.handler_block_by_func(self._select_connection)
         for row in self.connection_list.get_children():
             self.connection_list.remove(row)
+        self.sidebar_items = {}
+        self.protocols = {}
         for connection in self.connections:
-            state = self.snapshots.get(connection.id, {})
-            icon = "network-server-symbolic" if state else "folder-remote-symbolic"
-            row_box = Gtk.Box(spacing=8)
-            row_box.pack_start(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON), False, False, 0)
-            label = Gtk.Label(label=connection.name, xalign=0, ellipsize=Pango.EllipsizeMode.END)
-            row_box.pack_start(label, True, True, 0)
+            try:
+                remote = self.service.credentials(connection).get("remote") or {}
+                kind = remote.get("kind")
+                if kind == "ftp" and remote.get("options", {}).get("explicit_tls") == "true":
+                    kind = "ftps"
+            except (OSError, ValueError, TypeError, ServiceError):
+                kind = None
+            protocol, icon = PROTOCOLS.get(kind, ("", "folder-remote-symbolic"))
+            self.protocols[connection.id] = (protocol, icon)
+            row_box = Gtk.Box(spacing=10)
+            tile = icon_tile(icon, 30)
+            row_box.pack_start(tile, False, False, 0)
+            names = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            label = style(Gtk.Label(label=connection.name, xalign=0, ellipsize=Pango.EllipsizeMode.END), "row-title")
+            label.set_max_width_chars(17)
+            names.pack_start(label, False, False, 0)
+            status = style(Gtk.Label(xalign=0), "caption")
+            names.pack_start(status, False, False, 0)
+            row_box.pack_start(names, True, True, 0)
+            count = style(Gtk.Label(), "caption")
+            row_box.pack_end(count, False, False, 0)
+            self.sidebar_items[connection.id] = (tile, status, count)
             row = Gtk.ListBoxRow()
             row.connection_id = connection.id
             row.add(row_box)
             self.connection_list.add(row)
             if row.connection_id == self.selected:
                 self.connection_list.select_row(row)
+        self._update_sidebar_status()
         self.connection_list.show_all()
         self.connection_list.handler_unblock_by_func(self._select_connection)
+
+    def _update_sidebar_status(self):
+        for identity, (tile, label, count) in self.sidebar_items.items():
+            snapshot = self.snapshots.get(identity, {})
+            status, tone, _ = status_appearance(identity, self.mounted, snapshot, self.busy)
+            label.set_text(self.t(status))
+            waiting = snapshot.get("queued", 0) + snapshot.get("uploading", 0)
+            count.set_text(str(waiting) if waiting else "")
+            set_tone(tile, tone)
+
+    def _welcome(self):
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, valign=Gtk.Align.CENTER)
+        mark = Gtk.Image.new_from_pixbuf(self.get_icon().scale_simple(76, 76, GdkPixbuf.InterpType.BILINEAR))
+        page.pack_start(mark, False, False, 0)
+        for text, kind in (("Open server files in your file manager", "headline"),
+                           ("Add a connection, connect to the server, then open and edit files as usual.", "muted")):
+            label = self._text(text, kind)
+            label.set_justify(Gtk.Justification.CENTER)
+            label.set_xalign(0.5)
+            page.pack_start(label, False, False, 0)
+        prompt = self._text("Which kind of server do you use?", "section-title")
+        prompt.set_xalign(0.5)
+        prompt.set_margin_top(18)
+        page.pack_start(prompt, False, False, 0)
+        cards = Gtk.Box(spacing=12, homogeneous=True)
+        for kind, title, detail in (
+            ("webdav", "WebDAV", "For cloud drives and NAS devices with a WebDAV address."),
+            ("ftp", "FTP / FTPS", "For file servers using FTP or FTP over TLS."),
+            ("sftp", "SFTP", "For SSH servers, including aliases you use in Terminal."),
+        ):
+            card = style(Gtk.Button(), "choice")
+            card.get_accessible().set_name(self.t("New Connection") + " · " + title)
+            card.connect("clicked", lambda _, protocol=kind: self.add_connection(protocol))
+            column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+            column.pack_start(icon_tile(PROTOCOLS[kind][1], 38), False, False, 0)
+            column.pack_start(self._text(title, "section-title"), False, False, 0)
+            description = self._text(detail, "muted")
+            description.set_max_width_chars(20)
+            description.set_yalign(0)
+            column.pack_start(description, True, True, 0)
+            column.pack_end(self._text("Add connection →", "link-label"), False, False, 0)
+            card.add(column)
+            cards.pack_start(card, True, True, 0)
+        page.pack_start(cards, False, False, 0)
+        self.body.pack_start(page, True, True, 0)
 
     def _select_connection(self, _list, row):
         if row is None:
@@ -186,30 +264,22 @@ class MainWindow(Gtk.ApplicationWindow):
             self.body.remove(child)
         connection = self._selected()
         if connection is None:
-            intro = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER)
-            intro.set_size_request(410, -1)
-            picture = Gtk.Image.new_from_icon_name("folder-remote-symbolic", Gtk.IconSize.DIALOG)
-            picture.set_halign(Gtk.Align.START)
-            intro.pack_start(picture, False, False, 0)
-            intro.pack_start(self._text("Server Files on This Computer", "title"), False, False, 0)
-            intro.pack_start(self._text("Reuse your SFTP alias or add WebDAV, FTP, or FTPS. Keep working offline and review conflicts before saving a merge.", "muted"),
-                             False, False, 0)
-            action = button(self.t("New Connection"), self.add_connection, True)
-            action.set_halign(Gtk.Align.START)
-            intro.pack_start(action, False, False, 0)
-            self.body.pack_start(intro, True, True, 0)
+            self._welcome()
             self.body.show_all()
             return
-        bar = Gtk.Box(spacing=8)
-        title = style(Gtk.Label(label=connection.name, xalign=0, ellipsize=Pango.EllipsizeMode.END), "title")
-        bar.pack_start(title, True, True, 0)
-        self.connection_status = self._text("", "pill")
+        bar = Gtk.Box(spacing=12)
+        protocol, icon = self.protocols[connection.id]
+        self.detail_tile = icon_tile(icon, 52)
+        bar.pack_start(self.detail_tile, False, False, 0)
+        names = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3, valign=Gtk.Align.CENTER)
+        title = style(Gtk.Label(label=connection.name, xalign=0, ellipsize=Pango.EllipsizeMode.END), "headline")
+        names.pack_start(title, False, False, 0)
+        subtitle = " · ".join(filter(None, (protocol, str(connection.mount))))
+        names.pack_start(style(Gtk.Label(label=subtitle, xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE), "muted"),
+                         False, False, 0)
+        bar.pack_start(names, True, True, 0)
+        self.connection_status = style(Gtk.Label(valign=Gtk.Align.CENTER), "pill")
         bar.pack_start(self.connection_status, False, False, 0)
-        self.connect_button = button("", lambda: self.toggle_connection(connection), True)
-        bar.pack_end(self.connect_button, False, False, 0)
-        self.open_button = icon_button("system-file-manager-symbolic", self.t("Open in File Manager"),
-                                       lambda: self.open_file(connection, ""))
-        bar.pack_end(self.open_button, False, False, 0)
         more = Gtk.MenuButton(image=Gtk.Image.new_from_icon_name("view-more-symbolic", Gtk.IconSize.BUTTON))
         more.set_tooltip_text(self.t("Connection Settings"))
         more.set_popup(self._menu([
@@ -217,21 +287,48 @@ class MainWindow(Gtk.ApplicationWindow):
             ("Show Service Log", lambda: self.log(connection)),
             ("Remove Connection", lambda: self.remove_connection(connection)),
         ]))
-        bar.pack_end(more, False, False, 0)
+        self.disconnect_button = icon_button("media-eject-symbolic", self.t("Disconnect"), lambda: self.toggle_connection(connection))
+        self.disconnect_button.set_no_show_all(True)
+        self.disconnect_button.set_valign(Gtk.Align.CENTER)
+        bar.pack_start(style(self.disconnect_button, "tool"), False, False, 0)
+        more.set_valign(Gtk.Align.CENTER)
+        more.get_accessible().set_name(self.t("Connection Settings"))
+        bar.pack_end(style(more, "tool"), False, False, 0)
         self.body.pack_start(bar, False, False, 0)
-        self.body.pack_start(style(Gtk.Label(label=str(connection.mount), xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE), "muted"),
-                             False, False, 0)
 
-        metrics = Gtk.Box(spacing=8, homogeneous=True)
+        self.status_card = style(Gtk.Box(spacing=12), "status-card")
+        self.status_icon = style(Gtk.Image(valign=Gtk.Align.CENTER), "disc")
+        self.status_icon.set_size_request(42, 42)
+        self.status_card.pack_start(self.status_icon, False, False, 0)
+        status_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3, valign=Gtk.Align.CENTER)
+        self.status_title = self._text("", "section-title")
+        self.status_detail = self._text("", "muted")
+        self.status_detail.set_no_show_all(True)
+        status_text.pack_start(self.status_title, False, False, 0)
+        status_text.pack_start(self.status_detail, False, False, 0)
+        self.status_card.pack_start(status_text, True, True, 0)
+        self.connect_button = button("", lambda: self.toggle_connection(connection), primary=True)
+        self.open_button = button(self.t("Open in File Manager"), lambda: self.open_file(connection, ""))
+        for control in (self.connect_button, self.open_button):
+            control.set_no_show_all(True)
+            control.set_valign(Gtk.Align.CENTER)
+            self.status_card.pack_start(control, False, False, 0)
+        self.body.pack_start(self.status_card, False, False, 0)
+
+        self.metric_bar = style(Gtk.Grid(column_homogeneous=True), "card")
+        self.metric_bar.set_no_show_all(True)
         self.metrics = {}
-        for description in ("Pending", "Uploading", "Conflicts", "Offline Ready"):
+        descriptions = ("Pending", "Uploading", "Needs Attention", "Transfer Speed", "Local Storage", "Transferred")
+        for index, description in enumerate(descriptions):
             tile = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3), "metric")
-            value = self._text("0", "metric-number")
-            self.metrics[description] = value
+            value = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
+            self.metrics[description] = style(value, "metric-number")
             tile.pack_start(value, False, False, 0)
-            tile.pack_start(self._text(description, "muted"), False, False, 0)
-            metrics.pack_start(tile, True, True, 0)
-        self.body.pack_start(metrics, False, False, 0)
+            tile.pack_start(self._text(description, "caption"), False, False, 0)
+            self.metric_bar.attach(tile, index, 0, 1, 1)
+            tile.show_all()
+        self.metric_bar.connect("size-allocate", self._size_metrics, tuple(self.metrics.values()))
+        self.body.pack_start(self.metric_bar, False, False, 0)
 
         self.recovery_bar = style(Gtk.Box(spacing=8), "notice")
         self.recovery_bar.pack_start(self._text("Server identity changed. Downloads are available, but syncing is paused."),
@@ -241,12 +338,23 @@ class MainWindow(Gtk.ApplicationWindow):
         self.recovery_bar.set_no_show_all(True)
         self.body.pack_start(self.recovery_bar, False, False, 0)
 
-        self.pages = Gtk.Notebook()
+        self.pages = style(Gtk.Notebook(), "harbor-pages")
         self._files_tab(connection)
         self._transfer_tab(connection)
         self._conflict_tab(connection)
         self.body.pack_start(self.pages, True, True, 0)
+        offline = style(style(Gtk.Box(spacing=10), "card"), "offline-card")
+        offline.pack_start(Gtk.Image.new_from_icon_name("folder-download-symbolic", Gtk.IconSize.BUTTON), False, False, 0)
+        self.offline_summary = self._text("")
+        offline.pack_start(self.offline_summary, True, True, 0)
+        offline.pack_end(button(self.t("Files"), lambda: self.pages.set_current_page(0)), False, False, 0)
+        offline.show_all()
+        offline.set_no_show_all(True)
+        self.offline_card = offline
+        self.body.pack_end(offline, False, False, 0)
+        self.recovery_bar.foreach(lambda child: child.show_all())
         self.body.show_all()
+        self.pages.set_current_page(1)
         self._display_snapshot(connection)
 
     def _menu(self, actions):
@@ -301,14 +409,47 @@ class MainWindow(Gtk.ApplicationWindow):
         self.export_button = button(self.t("Export Pending Changes…"), lambda: self.export(connection))
         controls.pack_end(self.export_button, False, False, 0)
         page.pack_start(controls, False, False, 0)
-        self.transfer_store = Gtk.ListStore(str, str, int)
-        view = Gtk.TreeView(model=self.transfer_store)
-        for label, index in (("Name", 0), ("Status", 1), ("Attempts", 2)):
-            column = Gtk.TreeViewColumn(self.t(label), Gtk.CellRendererText(), text=index)
-            column.set_expand(index == 0)
-            view.append_column(column)
-        page.pack_start(scrolled(view), True, True, 0)
+        self.transfer_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        self.transfer_list.set_header_func(
+            lambda row, previous: row.set_header(Gtk.Separator() if previous else None))
+        self.transfer_empty = self._text("No transfers in progress", "muted")
+        self.transfer_empty.set_xalign(0.5)
+        self.transfer_empty.set_margin_top(18)
+        self.transfer_list.set_placeholder(self.transfer_empty)
+        self.last_transfers = None
+        page.pack_start(scrolled(self.transfer_list), True, True, 0)
         self.pages.append_page(page, Gtk.Label(label=self.t("Transfers")))
+
+    def _draw_transfers(self, items):
+        rows = [(item["path"], item["state"], item.get("bytes", 0), item.get("total"), item.get("tries", 0))
+                for item in items[:100]]
+        if rows == self.last_transfers:
+            return
+        self.last_transfers = rows
+        for row in self.transfer_list.get_children():
+            self.transfer_list.remove(row)
+        for path, state, transferred, total, attempts in rows:
+            row = Gtk.Box(spacing=10, border_width=8)
+            icon = "go-up-symbolic" if state == "uploading" else "text-x-generic-symbolic"
+            row.pack_start(style(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON), "link-label"), False, False, 0)
+            info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+            name = style(Gtk.Label(label=path, xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE), "row-title")
+            name.set_tooltip_text(path)
+            info.pack_start(name, False, False, 0)
+            detail = self.t("Attempts: {count}", count=attempts)
+            if total is not None:
+                size = GLib.format_size(total)
+                if state in ("uploading", "download") and total > 0:
+                    progress = Gtk.ProgressBar(fraction=max(0.0, min(1.0, transferred / total)))
+                    progress.get_accessible().set_name(path)
+                    info.pack_start(progress, False, False, 0)
+                    size = GLib.format_size(transferred) + " / " + size
+                detail = size + " · " + detail
+            info.pack_start(style(Gtk.Label(label=detail, xalign=0), "caption"), False, False, 0)
+            row.pack_start(info, True, True, 0)
+            row.pack_end(self._text(TRANSFERS.get(state, state.title()), "caption"), False, False, 0)
+            self.transfer_list.add(row)
+        self.transfer_list.show_all()
 
     def _conflict_tab(self, _connection):
         self.conflict_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, border_width=8)
@@ -324,22 +465,40 @@ class MainWindow(Gtk.ApplicationWindow):
         busy = connection.id in self.busy
         read_only = self._read_only(connection)
         blocked = bool(snapshot.get("identityBlocked"))
-        if busy:
-            status = "Working…"
-        elif snapshot.get("identityBlocked") or snapshot.get("paused"):
-            status = "Sync Paused"
-        elif snapshot.get("conflicts") or snapshot.get("needsAttention") or snapshot.get("outOfSpace"):
-            status = "Needs Attention"
-        elif mounted and not active:
-            status = "Service Unavailable"
-        elif active and not snapshot.get("online"):
-            status = "Offline"
-        else:
-            status = "Connected" if active else "Disconnected"
-        self.connection_status.set_text(self.t(status))
-        self.connect_button.set_label(self.t("Disconnect" if mounted else "Connect"))
+        status, tone, icon = status_appearance(connection.id, self.mounted, snapshot, self.busy)
+        for widget in (self.detail_tile, self.connection_status, self.status_icon, self.status_card):
+            set_tone(widget, tone)
+        self.connection_status.set_text("●  " + self.t(status))
+        self.status_icon.set_from_icon_name(icon, Gtk.IconSize.LARGE_TOOLBAR)
+        title = self.t(status)
+        detail = ""
+        if status == "Connected":
+            title = self.t("Connected and up to date")
+            if snapshot.get("uploading"):
+                title = self.t("Uploading files: {count}", count=snapshot["uploading"])
+            elif snapshot.get("queued") or snapshot.get("retrying") or snapshot.get("verifying"):
+                title = self.t("Waiting to Upload")
+            detail = self.t("Read-Only" if read_only else "Changes saved here upload automatically.")
+        elif status == "Disconnected":
+            title = self.t("Ready to connect")
+            detail = self.t("Connect to open this server in your file manager.")
+        elif status == "Offline":
+            detail = self.t("Downloaded files are available while the server is offline.")
+        elif status == "Needs Attention":
+            detail = self.t("Local storage is full." if snapshot.get("outOfSpace") else
+                            "Review the transfer queue and any conflicting versions.")
+        elif status == "Service Unavailable":
+            detail = self.t("Check the service log for this connection.")
+        self.status_title.set_text(title)
+        self.status_detail.set_text(detail)
+        self.status_detail.set_visible(bool(detail))
+        self.disconnect_button.set_visible(mounted)
+        self.disconnect_button.set_sensitive(not busy)
+        self.connect_button.set_label(self.t("Connect"))
+        self.connect_button.set_visible(not mounted)
         self.connect_button.set_sensitive(not busy)
-        self.open_button.set_sensitive(active)
+        self.open_button.set_visible(active)
+        self.open_button.set_sensitive(active and not busy)
         self.recovery_bar.set_visible(blocked)
         self.recovery_bar.set_sensitive(not busy)
         self.pause_button.set_label(self.t("Resume Sync" if snapshot.get("paused") else "Pause Sync"))
@@ -349,16 +508,24 @@ class MainWindow(Gtk.ApplicationWindow):
         for widget in self.file_buttons:
             widget.set_sensitive(active and not busy)
         self.file_buttons[1].set_sensitive(active and not busy and not read_only and not blocked)
-        for caption, key in (("Pending", "queued"), ("Uploading", "uploading"), ("Conflicts", "conflicts")):
+        self.metric_bar.set_visible(active)
+        self.offline_card.set_visible(active)
+        for caption, key in (("Pending", "queued"), ("Uploading", "uploading")):
             self.metrics[caption].set_text(str(snapshot.get(key, 0)))
-        self.metrics["Offline Ready"].set_text(f"{snapshot.get('pinReady', 0)} / {snapshot.get('pinTotal', 0)}")
+        self.metrics["Needs Attention"].set_text(str(snapshot.get("conflicts", 0) + snapshot.get("needsAttention", 0)))
+        for caption, key in (("Local Storage", "bytesUsed"), ("Transferred", "bytesTransferred"), ("Transfer Speed", "speed")):
+            amount = snapshot.get(key)
+            value = "—" if amount is None else GLib.format_size(int(amount))
+            if key == "speed" and amount is not None:
+                value += "/s"
+            self.metrics[caption].set_text(value)
+            self.metrics[caption].set_tooltip_text(value)
+        self.offline_summary.set_text(self.t("Available offline: {ready} of {total}",
+                                            ready=snapshot.get("pinReady", 0), total=snapshot.get("pinTotal", 0)))
         self.breadcrumb.set_text("/" + self.relative)
         self.up_button.set_sensitive(bool(self.relative) and active)
-        self.transfer_store.clear()
         items = snapshot.get("transfers") or []
-        for entry in items[:100]:
-            state = entry["state"]
-            self.transfer_store.append([entry["path"], self.t(TRANSFERS.get(state, state.title())), entry.get("tries", 0)])
+        self._draw_transfers(items)
         contested = [entry for entry in items if entry["state"] == "conflict"]
         identity = (connection.id, busy, read_only, blocked, self.pref["ai_enabled"], contested)
         if identity != self.last_conflicts:
@@ -372,7 +539,7 @@ class MainWindow(Gtk.ApplicationWindow):
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, border_width=10)
             has_images = image_review.available(item)
             path = item["conflictOriginal"]["path"] if has_images else item["path"]
-            box.pack_start(wrap(path), False, False, 0)
+            box.pack_start(style(wrap(path), "section-title"), False, False, 0)
             for key, title in (("conflictOriginal", "Server Version"), ("conflictCopy", "Version on This Computer")):
                 if side := item.get(key):
                     line = Gtk.Box(spacing=6)
@@ -466,6 +633,7 @@ class MainWindow(Gtk.ApplicationWindow):
         future.add_done_callback(lambda _: GLib.idle_add(finish))
 
     def _redraw_status(self):
+        self._update_sidebar_status()
         if connection := self._selected():
             self._display_snapshot(connection)
 
@@ -524,11 +692,7 @@ class MainWindow(Gtk.ApplicationWindow):
                     mounted.add(key)
             for key, value in snapshots.items():
                 self._notify(self.snapshots.get(key), value)
-            if set(self.snapshots) != set(snapshots):
-                self.snapshots = snapshots
-                self._refresh_sidebar()
-            else:
-                self.snapshots = snapshots
+            self.snapshots = snapshots
             self.mounted = mounted & active_ids
             if current and current.id == self.selected and relative == self.relative and current.id not in pending and current.id not in self.busy:
                 self._show_files(rows, snapshots.get(current.id, {}).get("badges") or {})
@@ -840,11 +1004,11 @@ class MainWindow(Gtk.ApplicationWindow):
 
         self._job(connection.id, operation, review)
 
-    def add_connection(self):
+    def add_connection(self, protocol="sftp"):
         if self.open_connection_dialog:
             self.open_connection_dialog.present()
             return
-        dialog = ConnectionDialog(self, self.t)
+        dialog = ConnectionDialog(self, self.t, protocol)
         self.open_connection_dialog = dialog
         identity = str(uuid.uuid4())
 
@@ -1017,9 +1181,7 @@ class Harborleaf(Gtk.Application):
         if window := self.get_active_window():
             window.present()
             return
-        css = Gtk.CssProvider()
-        css.load_from_data(CSS)
-        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        install_theme()
         try:
             MainWindow(self, self.store, self.service, self.directory)
         except (OSError, ValueError, TypeError, ServiceError):

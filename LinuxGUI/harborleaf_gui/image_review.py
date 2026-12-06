@@ -14,6 +14,7 @@ from gi.repository import GdkPixbuf, GLib, Gtk
 
 from .backend import ServiceError
 from .conflicts import OUTPUT_LIMIT, tool_environment, tool_path
+from .appearance import style
 from .dialogs import wrap
 
 VERSIONS = (("server", "Server Version"), ("local", "Version on This Computer"))
@@ -153,7 +154,8 @@ class ImageDialog(Gtk.Dialog):
         evidence = Gtk.Box(spacing=12, homogeneous=True)
         for key, title in VERSIONS:
             column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-            column.pack_start(wrap(translate(title)), False, False, 0)
+            style(style(column, "card"), "dialog-card")
+            column.pack_start(style(wrap(translate(title)), "section-title"), False, False, 0)
             column.pack_start(wrap(evidence_text(translate, review[key])), False, False, 0)
             evidence.pack_start(column, True, True, 0)
         content.pack_start(evidence, False, False, 0)
@@ -171,7 +173,7 @@ class ImageDialog(Gtk.Dialog):
         controls.pack_start(wrap(translate("Previews are limited to 768 pixels on the longest edge.")), True, True, 0)
         content.pack_start(controls, False, False, 0)
 
-        notebook = Gtk.Notebook()
+        notebook = style(Gtk.Notebook(), "harbor-pages")
         pair = Gtk.Box(spacing=12, homogeneous=True)
         for key, title in VERSIONS:
             scroll, image = preview_widget()

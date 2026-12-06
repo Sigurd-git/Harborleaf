@@ -15,6 +15,8 @@ exec_path=${exec_path//\$/\\\$}
 exec_path=${exec_path//\`/\\\`}
 exec_path=${exec_path//%/%%}
 exec_path=${exec_path//\\/\\\\}
+icon_dir="$data/icons/hicolor/256x256/apps"
+install -Dm644 "$root/harborleaf_gui/harborleaf.png" "$icon_dir/com.sigurd.harborleaf.linux.png"
 apps=$data/applications
 mkdir -p "$apps"
 entry=$(mktemp "$apps/.harborleaf.XXXXXX")
@@ -26,7 +28,7 @@ Name=Harborleaf
 Comment=Offline access and sync for server files
 Comment[zh_CN]=离线访问和同步服务器文件
 Exec=/usr/bin/env "$exec_path"
-Icon=folder-remote
+Icon=com.sigurd.harborleaf.linux
 Categories=Network;FileTransfer;
 Terminal=false
 DESKTOP

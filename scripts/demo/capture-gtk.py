@@ -18,7 +18,7 @@ from harborleaf_gui.backend import Connection, ProfileStore, save_json
 class ExampleService:
     """The fixture never opens a connection or mounts a filesystem."""
     def credentials(self, connection):
-        return {"readOnly": False}
+        return {"readOnly": False, "remote": {"kind": "sftp"}}
 
     def is_mounted(self, connection):
         return False
@@ -35,8 +35,8 @@ def settle():
 def capture(widget, target):
     widget.set_focus(None)
     settle()
-    width, height = widget.get_size()
-    pixels = Gdk.pixbuf_get_from_window(widget.get_window(), 0, 0, width, height)
+    window = widget.get_window()
+    pixels = Gdk.pixbuf_get_from_window(window, 0, 0, window.get_width(), window.get_height())
     pixels.savev(str(target), "png", [], [])
 
 
@@ -64,15 +64,14 @@ def render(application, locale, temp):
         transfer = {"path": "notes/methods.md", "state": state, "tries": 1}
         window.snapshots[connection.id] = {"online": online, "queued": int(not online), "uploading": int(online),
                                           "pinReady": 6, "pinTotal": 6, "transfers": [transfer]}
-        window._refresh_sidebar()
-        window._display_snapshot(connection)
+        window._redraw_status()
         capture(window, folder / ("uploading.png" if online else "offline.png"))
 
     item = {"path": "notes/methods.md", "state": "conflict", "kind": "upload", "tries": 1,
             "conflictOriginal": {"path": "notes/methods.md", "complete": True},
             "conflictCopy": {"path": "notes/methods.local.md", "complete": True}}
     window.snapshots[connection.id].update(uploading=0, conflicts=1, transfers=[item])
-    window._display_snapshot(connection)
+    window._redraw_status()
     window.pages.set_current_page(2)
     capture(window, folder / "conflict.png")
 
@@ -101,9 +100,7 @@ def render(application, locale, temp):
 if __name__ == "__main__":
     application = Gtk.Application(flags=Gio.ApplicationFlags.NON_UNIQUE)
     application.register(None)
-    provider = Gtk.CssProvider()
-    provider.load_from_data(app.CSS)
-    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    app.install_theme()
     with tempfile.TemporaryDirectory(prefix="harborleaf-film-") as work:
         for language in ("en", "zh"):
             render(application, language, Path(work))

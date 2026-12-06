@@ -4,6 +4,7 @@ from pathlib import Path
 from gi.repository import GLib, Gtk, Pango
 
 from . import model_catalog
+from .appearance import PROTOCOLS, icon_tile, style
 from .backend import model_id
 
 
@@ -24,7 +25,7 @@ def add_fields(grid, fields, translate):
 
 
 class ConnectionDialog(Gtk.Dialog):
-    def __init__(self, window, translate):
+    def __init__(self, window, translate, protocol="sftp"):
         super().__init__(title=translate("New Connection"), transient_for=window, modal=True)
         self.t = translate
         self.set_default_size(600, -1)
@@ -35,14 +36,27 @@ class ConnectionDialog(Gtk.Dialog):
         self.set_default_response(Gtk.ResponseType.OK)
 
         content = self.get_content_area()
-        content.set_border_width(20)
+        content.set_border_width(18)
         content.set_spacing(12)
+        heading = Gtk.Box(spacing=12)
+        self.protocol_icon = icon_tile(PROTOCOLS[protocol][1], 44)
+        heading.pack_start(self.protocol_icon, False, False, 0)
+        self.form_heading = style(Gtk.Label(xalign=0), "section-title")
+        heading.pack_start(self.form_heading, True, True, 0)
+        content.pack_start(heading, False, False, 0)
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_propagate_natural_height(True)
+        scroll.set_min_content_height(285)
+        scroll.set_max_content_height(430)
+        content.pack_start(scroll, True, True, 0)
         grid = Gtk.Grid(column_spacing=14, row_spacing=9)
-        content.pack_start(grid, False, False, 0)
+        style(style(grid, "card"), "dialog-card")
+        scroll.add(grid)
         self.protocol = Gtk.ComboBoxText()
         for kind in ("webdav", "sftp", "ftp", "ftps"):
             self.protocol.append(kind, {"webdav": "WebDAV", "sftp": "SFTP", "ftp": "FTP", "ftps": "FTPS"}[kind])
-        self.protocol.set_active_id("sftp")
+        self.protocol.set_active_id(protocol)
         self.openssh = Gtk.CheckButton(label=translate("Use This Computer’s SSH Settings"), active=True)
         self.read_only = Gtk.CheckButton(label=translate("Read-Only"))
         self.auto = Gtk.CheckButton(label=translate("Connect Automatically"))
@@ -83,6 +97,9 @@ class ConnectionDialog(Gtk.Dialog):
 
     def update(self, *_):
         kind = self.protocol.get_active_id()
+        title, icon = PROTOCOLS[kind]
+        self.protocol_icon.set_from_icon_name(icon, Gtk.IconSize.BUTTON)
+        self.form_heading.set_text(self.t("{protocol} connection", protocol=title))
         use_ssh = kind == "sftp" and self.openssh.get_active()
         self.openssh.set_visible(kind == "sftp")
         self.ssh_hint.set_visible(use_ssh)
@@ -257,7 +274,7 @@ def preferences(window, translate, current, *, binary, executor):
     dialog.set_default_size(470, -1)
     content = dialog.get_content_area()
     content.set_border_width(18)
-    notebook = Gtk.Notebook()
+    notebook = style(Gtk.Notebook(), "harbor-pages")
     content.pack_start(notebook, True, True, 0)
 
     def settings_page(tab):
@@ -335,7 +352,7 @@ def show_draft(window, translate, draft, source):
     else:
         label = translate("Every nonblank line from both versions appears in the draft.")
     box.pack_start(wrap(label), False, False, 0)
-    notebook = Gtk.Notebook()
+    notebook = style(Gtk.Notebook(), "harbor-pages")
     for name, text in (("Draft Merge", draft.text), ("Server Version", source.server.decode()),
                        ("Version on This Computer", source.local.decode())):
         notebook.append_page(text_view(text), Gtk.Label(label=translate(name)))

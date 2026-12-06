@@ -90,10 +90,12 @@ class IsolatedDesktop(unittest.TestCase):
         def listening():
             if process.poll() is not None:
                 raise AssertionError((self.root / f"{kind}.log").read_text())
-            return ready.is_file()
+            try:
+                return json.loads(ready.read_text())["port"]
+            except (FileNotFoundError, json.JSONDecodeError):
+                return None
 
-        wait_for(listening, f"start isolated {kind} fixture")
-        return process, json.loads(ready.read_text())["port"]
+        return process, wait_for(listening, f"start isolated {kind} fixture")
 
     @staticmethod
     def stop(process):
@@ -253,6 +255,41 @@ class IsolatedDesktop(unittest.TestCase):
         self.assertEqual(prefs["provider"], "codex")
         self.assertEqual(prefs["claude_model"], "custom-claude")
         self.assertEqual(prefs["codex_model"], "vendor/codex-specific")
+
+    def test_protocol_cards_and_connection_state(self):
+        window = self.window()
+
+        def buttons(widget):
+            if isinstance(widget, Gtk.Button):
+                yield widget
+            elif isinstance(widget, Gtk.Container):
+                for child in widget.get_children():
+                    yield from buttons(child)
+
+        cards = {button.get_accessible().get_name(): button for button in buttons(window)}
+        for title, protocol in (("WebDAV", "webdav"), ("FTP / FTPS", "ftp"), ("SFTP", "sftp")):
+            cards["New Connection · " + title].clicked()
+            dialog = window.open_connection_dialog
+            self.assertEqual(dialog.values()["type"], protocol)
+            dialog.response(Gtk.ResponseType.CANCEL)
+
+        connection = self.new_connection({"type": "webdav", "endpoint": "http://127.0.0.1:24681/"})
+        window._save_list([connection])
+        self.assertFalse(window.metric_bar.get_visible())
+        self.assertTrue(window.connect_button.get_visible())
+        row = window.connection_list.get_selected_row()
+        window.mounted.add(connection.id)
+        window.snapshots[connection.id] = {"online": True, "queued": 2, "uploading": 1}
+        window._redraw_status()
+        self.assertTrue(window.metric_bar.get_visible())
+        self.assertTrue(window.disconnect_button.get_visible())
+        self.assertIs(window.connection_list.get_selected_row(), row)
+        _, status, count = window.sidebar_items[connection.id]
+        self.assertEqual((status.get_text(), count.get_text()), ("Connected", "3"))
+        window.snapshots[connection.id]["online"] = False
+        window._redraw_status()
+        self.assertEqual(status.get_text(), "Offline")
+        self.assertIn("Offline", window.connection_status.get_text())
 
     def test_mount_ownership_and_private_profiles(self):
         connection = self.new_connection({"type": "webdav", "endpoint": "http://127.0.0.1:24681/"})
