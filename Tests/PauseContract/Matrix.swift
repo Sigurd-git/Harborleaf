@@ -54,7 +54,7 @@ private struct MatrixReport: Encodable {
     }
 }
 
-func checkMatrix(in root: URL, strict: Bool = false) throws {
+func checkMatrix(in root: URL) throws {
     var report = MatrixReport()
     for language in languages {
         let localize = try select(language)
@@ -190,9 +190,7 @@ func checkMatrix(in root: URL, strict: Bool = false) throws {
     for (name, finding) in report.findings.sorted(by: { $0.key < $1.key }) {
         print("FINDING \(name) (\(finding.count)): \(finding.example)")
     }
-    if strict {
-        try require(report.findings.isEmpty, "Strict comparisons found existing gaps; see \(root.appendingPathComponent("matrix.json").path)")
-    }
+    try require(report.findings.isEmpty, "Presentation contract failed; see \(root.appendingPathComponent("matrix.json").path)")
 }
 
 private func checkFocusedInputs(_ L: HarborleafLocalizer, report: inout MatrixReport) throws -> Int {
@@ -369,8 +367,22 @@ private func checkFocusedInputs(_ L: HarborleafLocalizer, report: inout MatrixRe
     let empty = MountSnapshot(phase: .mounted, online: true, engineVersion: 2)
     try check(!space.hasLocalChanges && space.hasPendingWrites && !empty.hasPendingWrites &&
               Presentation.disconnectedMessage(empty) == kept, "Out-of-space can have no local edits")
-    if Presentation.disconnectedMessage(space) == pending {
-        report.record("space-only-disconnect-message", "\(L.language.rawValue): \(pending)")
+    for full in [false, true] {
+        for field in [\MountSnapshot.queued, \.uploading, \.errors, \.conflicts] {
+            var dirty = empty
+            dirty.outOfSpace = full
+            dirty[keyPath: field] = 1
+            try check(Presentation.disconnectedMessage(dirty) == pending, "Disconnect preserves local edits")
+        }
+        for hidden in [false, true] {
+            var filtered = empty
+            filtered.outOfSpace = full
+            filtered.unfilteredLocalChanges = hidden
+            let message = Presentation.disconnectedMessage(filtered)
+            if message != (hidden ? pending : kept) {
+                report.record("disconnect-message", "\(L.language.rawValue) space=\(full) hidden=\(hidden): \(message)")
+            }
+        }
     }
     for hidden: Bool? in [nil, false, true] {
         var snapshot = empty

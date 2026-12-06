@@ -282,7 +282,7 @@ def main() -> None:
     mode.add_argument("--matrix-only", action="store_true")
     mode.add_argument("--e2e-only", action="store_true")
     mode.add_argument("--mutations", action="store_true", help="also verify both checks fail on disposable source mutations")
-    parser.add_argument("--strict", action="store_true", help="also fail on the documented presentation gaps")
+    parser.add_argument("--strict", action="store_true", help="require zero presentation findings (also enforced by default)")
     args = parser.parse_args()
     if args.strict and (args.e2e_only or args.mutations):
         parser.error("--strict requires a matrix run without mutations")

@@ -30,6 +30,8 @@ jobs:
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
       - name: Sync locked fixture dependencies
         run: uv sync --locked
+      - name: Check pause permissions and bilingual presentation
+        run: uv run --locked python scripts/validate-pause-contract.py --strict
       - name: Test Swift and Go
         run: |
           swift test
@@ -46,6 +48,23 @@ jobs:
             --boundary after-remote-mutation --binary "$resources/harborleaf-service" \
             --rclone-binary "$resources/rclone" \
             --output "$HARBORLEAF_OUTPUT_DIR/fault-acceptance.json"
+      - name: Render bilingual pause and transfer screens
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          work="$GITHUB_WORKSPACE/.test-work/ui/pause"
+          bash scripts/render-ui-previews.sh "$work"
+          .build/ui-render/HarborleafRender.app/Contents/MacOS/Harborleaf --render-ui "$work/en" -harborleafLanguage en
+          for language in out en; do
+            mkdir -p "$RUNNER_TEMP/pause-previews/$language"
+            cp "$work/$language"/{main-paused,recovery-paused,main-uploading}.png "$RUNNER_TEMP/pause-previews/$language/"
+          done
+      - name: Attach pause and transfer previews
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: harborleaf-pause-previews
+          path: ${{ runner.temp }}/pause-previews/
+          if-no-files-found: error
       - name: Attach the local test candidate
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:

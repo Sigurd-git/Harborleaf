@@ -173,8 +173,7 @@ do {
     let root = URL(fileURLWithPath: arguments[2], isDirectory: true)
     switch arguments[1] {
     case "e2e": try checkLiveStatus(in: root)
-    case "matrix": try checkMatrix(in: root)
-    case "matrix-strict": try checkMatrix(in: root, strict: true)
+    case "matrix", "matrix-strict": try checkMatrix(in: root)
     default: throw CheckFailure(description: "unknown mode: \(arguments[1])")
     }
 } catch {

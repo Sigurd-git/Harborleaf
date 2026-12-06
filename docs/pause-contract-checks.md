@@ -1,6 +1,6 @@
 # Harborleaf 暂停保存回归检查
 
-本检查把两个 SFTP 暂停状态的实际 NFS 写入结果，与同一时刻 `/v1/status` 经 Swift 解码后得到的文案和操作对照。当前两种状态的明确保存承诺与写入结果一致。身份保护文案仍未达到路线图要求的明确程度。纯展示判断搬到 `HarborleafCore`，文案、按钮动作和 Go 写入规则沿用原实现。
+本检查把两个 SFTP 暂停状态的实际 NFS 写入结果，与同一时刻 `/v1/status` 经 Swift 解码后得到的文案和操作对照。0.2.25 起，身份阻断明确说明原位保存和新建均受限，主动暂停仍说明完整下载的文件可继续保存。
 
 ## 展示清点
 
@@ -31,23 +31,23 @@
 | 已保存，等待上传、重试或收据 | 等待上传时说明修改在本机，自动重试和核验用进度文字。两者单独在进行时，v2 不增加需处理数、不生成故障通知。进度归零后回到就绪。旧 v1 缺少 `needsAttention` 时保留用 `errors` 推导的兼容规则。 | [路线图表第 1 行](../ROADMAP.md#L19) [服务队列契约](offline-service-contract.md#L47) |
 | 固定下载未完成 | 区分已准备与缺失量，按在线、主动暂停、空间或身份阻止说明等待原因。缺失路径在详情可展开，完整项目可读。矩阵检查数字和原因。真实暂停用例检查完整文件仍可读。 | [路线图表第 2 行](../ROADMAP.md#L20) [完整缓存与缺失项](offline-service-contract.md#L41) |
 | 主动暂停 | 可写的已挂载 v2 连接可以继续原位保存和新建，修改留在本地队列。卡片或补充横幅说「仍可打开和保存」，卡片主操作为继续同步。只读连接只显示只读说明。 | [路线图表第 3 行](../ROADMAP.md#L21) [NFS 持久化边界](offline-service-contract.md#L13) |
-| SSH 目标变化 | 缓存仍可读，引擎拒绝写入并保留旧队列。同时为真的 `identityBlocked` 和 `paused` 必须导向身份恢复入口。受测位置均禁止明确的原位保存承诺。严格模式另核路线图要求的「暂时无法原位保存」。 | [路线图表第 4 行](../ROADMAP.md#L22) [共享目录恢复](offline-service-contract.md#L15) |
+| SSH 目标变化 | 缓存仍可读，引擎拒绝写入并保留旧队列。同时为真的 `identityBlocked` 和 `paused` 必须导向身份恢复入口。中英文详情卡、横幅和恢复页都须明确说明完整缓存可读、原位保存和新建受限。 | [路线图表第 4 行](../ROADMAP.md#L22) [共享目录恢复](offline-service-contract.md#L15) |
 | 双端冲突 | 保留两份可恢复的内容，卡片说「等你选择」并给入口。路线图还要求原路径与副本、时间与大小、覆盖前的影响说明。矩阵检查卡片和传输标签，冲突按钮和双版本交互已清点。 | [路线图表第 5 行](../ROADMAP.md#L23) [冲突对象字段](offline-service-contract.md#L61) |
 | 空间不足或本机保存失败 | 空间不足是暂停下载，可测时显示缺少量并提供释放空间入口。实际保存失败优先用红色，指出失败和可行的另存或腾空间动作。错误时间、文件名和原因独立于空间标志。 | [路线图表第 6 行](../ROADMAP.md#L24) [空间与保存失败字段](offline-service-contract.md#L56) |
-| 同一语义状态跨视图一致 | 比较短标题与详情的类别。冲突/空间/卡住均归「需处理」，上传/重试/核验均归「同步中」。详情在操作中临时显示进度属已有覆盖。已知的版本和队列差异记录到 `matrix.json`，新出现的类别差异会失败。 | [路线图实现要求](../ROADMAP.md#L26) [短标题](../Sources/HarborleafCore/Models.swift#L253) [详情优先级](../Sources/HarborleafCore/ConnectionPresentation.swift#L31) |
+| 同一语义状态跨视图一致 | 比较短标题与详情的类别。冲突/空间/卡住均归「需处理」，上传/重试/核验均归「同步中」。详情在操作中临时显示进度属已有覆盖。v2 普通排队和上传都归入同步，v1 仅使用旧引擎可报告的状态。分类差异会导致检查失败。 | [路线图实现要求](../ROADMAP.md#L26) [短标题](../Sources/HarborleafCore/Models.swift#L253) [详情优先级](../Sources/HarborleafCore/ConnectionPresentation.swift#L31) |
 
 ## 真实服务和矩阵
 
 - `user-paused` 调用真实控制接口的 `pause`。状态为 `paused=true, identityBlocked=false, online=true`。完整文件覆写和新建都完成，重读得到新字节，服务报告有两项待上传，两个操作都尚未写到 SFTP。界面为「同步已暂停」，说明「已下载的文件仍可打开和保存，修改会在继续同步后上传。」，主按钮为「继续同步」。
-- `identity-blocked` 改写测试私有的 OpenSSH 别名端口，并关闭原 fixture，让仍在运行的服务重新解析 SSH 目标。状态为 `paused=true, identityBlocked=true, online=false`。两项写操作均返回 NFS 的 `NFS3ERR_ACCES`，重读原字节成功，找不到新文件。界面为「同步暂停了」，说明「这次连到的服务器地址和上次不一样。已下载的文件仍可打开，新的修改暂时不会上传。」，主按钮为「查看怎么恢复」。恢复页同样说新修改暂时不会上传。这容易被读成已经存下并等待上传，英文恢复页直接说 “New changes will wait to upload.”。[现有文案](../Sources/HarborleafCore/ConnectionPresentation.swift#L65) [英文恢复说明](../Sources/HarborleafCore/EnglishStrings.swift#L485)
+- `identity-blocked` 改写测试私有的 OpenSSH 别名端口，并关闭原 fixture，让仍在运行的服务重新解析 SSH 目标。状态为 `paused=true, identityBlocked=true, online=false`。两项写操作均返回 NFS 的 `NFS3ERR_ACCES`，重读原字节成功，找不到新文件。界面说明已完整下载的文件仍可打开，暂时无法原位保存或新建。主按钮为「查看怎么恢复」。忙碌时的横幅及恢复页复用该说明。
 - 测试将同一服务进程的原始响应保存为 `status-before.json` 和 `status.json`，分开记录 `nfs.json`、`presentation.json`、`remote.json`。用户态 NFS 客户端向真实导出发送 `LOOKUP`、原句柄 `WRITE FILE_SYNC`、`CREATE`，随后重读。Swift 使用实际 `JSONDecoder`、`OfflineStatus.snapshot`、本地化和展示函数。挂载阶段由宿主提供，本测试传入 `.mounted`，因为真实 NFS 导出已可读且这个字段不在服务回包里。[测试入口](../scripts/validate-pause-contract.py) [NFS 探针](../Tests/PauseContract/nfs.go) [Swift 对照](../Tests/PauseContract/main.swift)
 - 主矩阵为六个 `phase`（`disconnected`、`connecting`、`mounted`、`draining`、`recovering`、`failed`），`engineVersion` 为 1、2，`needsAttention` 为缺省、0、1。13 个二值维度是 `online`、`paused`、`identityBlocked`、`profile.readOnly`、`busy`、`outOfSpace` 开关，`lastSaveFailedAt` 缺省或时间、`queued` 0/2、`uploading` 0/3、`conflicts` 和 `errors` 0/1、`retrying` 和 `verifying` 缺省或 1。共 `6 × 2 × 3 × 2¹³ = 294,912` 个输入组合，每种语言均执行。包括不会同时出现在目前 wire 上的组合，用来核对优先级。
-- 每种语言另有 117 项定向断言，含无快照、忙碌标签、连接许可及重连、旧引擎报错、`retrying` 和 `verifying` 显式为 0、传输明细状态/进度/重试时间、固定下载 0/8/10 与四个等待标志、空间差额缺省/0/正数、失败原因和文件路径、隐藏队列标志、旧队列、SSH 与其他身份恢复措辞，以及 Finder 文件徽标和单选状态。可读文件和回包来源由真实测试单独验证。[Swift 矩阵](../Tests/PauseContract/Matrix.swift)
-- 默认矩阵记录两个标题分类差异。v2 普通上传时短标题仍为「已连接」，详情为「正在上传」。v1 合成状态中的短标题可以显示暂停或重试、核验，详情会先遇到旧引擎的就绪分支。这些既有差异和身份文案、断开消息在 `--strict` 模式使检查返回非零。
+- 每种语言另有定向断言，实际数量见 `focusedChecksPerLanguage`，含无快照、忙碌标签、连接许可及重连、旧引擎报错、`retrying` 和 `verifying` 显式为 0、传输明细状态/进度/重试时间、固定下载 0/8/10 与四个等待标志、空间差额缺省/0/正数、失败原因和文件路径、隐藏队列标志、旧队列、SSH 与其他身份恢复措辞，以及 Finder 文件徽标和单选状态。可读文件和回包来源由真实测试单独验证。[Swift 矩阵](../Tests/PauseContract/Matrix.swift)
+- 普通排队和上传时短标题显示「正在同步」，详情分别显示等待或活动上传数。v1 的旧队列继续使用原有展示。默认检查与严格模式都要求零差异。
 
 ## 空间不足与断开消息
 
-构造 `outOfSpace=true`、没有任何本地修改且队列为空的快照时，`hasLocalChanges=false`、`hasPendingWrites=true`。断开路径因此生成「已断开；待同步数据保存在离线存储，下次连接继续同步」。本例没有待同步内容，消息的断言不成立。路线图已经把空间不足计入保护条件和复用该条件写用户文案列为两个不同的用途，所以这句属于已知遗留。当前详情的已断开卡片显示连接提示。 [路线图原记录](../ROADMAP.md#L13) [状态属性](../Sources/HarborleafCore/Models.swift#L249) [断开路径](../Sources/HarborleafCore/MountEngine.swift#L403) [详情未连接分支](../Sources/HarborleafCore/ConnectionPresentation.swift#L60)
+构造 `outOfSpace=true`、没有任何本地修改且队列为空的快照时，`hasLocalChanges=false`、`hasPendingWrites=true`。断开消息依据 `hasLocalChanges` 显示「已断开；离线存储已保留」。有本地修改（包括隐藏队列）时提示待同步数据已保留。 [路线图原记录](../ROADMAP.md#L13) [状态属性](../Sources/HarborleafCore/Models.swift#L249) [断开路径](../Sources/HarborleafCore/MountEngine.swift#L403) [详情未连接分支](../Sources/HarborleafCore/ConnectionPresentation.swift#L60)
 
 ## 重跑与 CI
 
@@ -64,4 +64,4 @@ uv run --locked python scripts/validate-pause-contract.py --matrix-only --strict
 
 脚本打印 `.test-work/pause-contract/run-*/` 的证据目录。`--mutations` 在一次性源代码和构建目录中分别让主动暂停覆盖身份暂停、让 Go `editable()` 放行身份阻断写入。前者需让原始真实回包的文案对照和 Swift 矩阵都退出 1，后者需让真实 NFS 对照退出 1。保留状态、操作结果和失败日志，自动清理植入缺陷的源代码和可执行文件。
 
-可加进 CI。仓库现有 macOS candidate 任务同时具备 Swift、Go、uv 和 SFTP fixture 前提，可直接加默认检查命令。Linux 有 Swift 6 时也可运行，本次用 Linux Swift 6.0.3 和 Go 1.26.0 验证。CI 归档可选择 `matrix.json` 和两个用例的状态/NFS/文案 JSON。此次未改 CI 配置。Mac 的 Finder、SwiftUI 窗口、系统通知和内核 NFS 没有在此次环境执行。[现有 CI](../.github/workflows/harborleaf.yml#L12)
+macOS candidate 作业在打包前运行真实 SFTP/NFS 用例和严格矩阵。Linux 安装 Swift 6 后也可运行。运行证据包括 `matrix.json` 和两个用例的状态、NFS 回执及双语文案。[CI 配置](../.github/workflows/harborleaf.yml)
