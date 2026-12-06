@@ -32,7 +32,8 @@ private func titleCategories(_ localize: HarborleafLocalizer) -> [String: Catego
     [localize("未连接"): .connect, localize("连接中"): .working, localize("正在上传剩下的修改"): .working,
      localize("恢复中"): .working, localize("已连接"): .ready, localize("同步已暂停"): .identity,
      localize("最近保存未完成"): .saveFailed, localize("需要处理"): .attention, localize("已暂停上传"): .paused,
-     localize("离线使用"): .offline, localize("正在确认服务器结果"): .syncing, localize("等待自动重试"): .syncing]
+     localize("离线使用"): .offline, localize("正在确认服务器结果"): .syncing, localize("等待自动重试"): .syncing,
+     localize("正在同步"): .syncing]
 }
 
 private struct MatrixReport: Encodable {
@@ -103,12 +104,6 @@ func checkMatrix(in root: URL, strict: Bool = false) throws {
                         if sidebar != detail {
                             if busy && detail == .working {
                                 report.busyCardOverrides += 1
-                            } else if version == 1 && detail == .ready && [.paused, .syncing].contains(sidebar) {
-                                report.record("v1-title-detail-category", context())
-                            } else if version == 2 && sidebar == .ready && detail == .syncing &&
-                                        (snapshot.queued + snapshot.uploading > 0) &&
-                                        snapshot.retrying == nil && snapshot.verifying == nil {
-                                report.record("uploading-title-detail-category", context())
                             } else {
                                 throw CheckFailure(description: "Status title and card disagree — \(context())")
                             }
@@ -260,6 +255,18 @@ private func checkFocusedInputs(_ L: HarborleafLocalizer, report: inout MatrixRe
                       "Transfer card progress with retry=\(String(describing: retry)), verify=\(String(describing: verify))")
         }
     }
+    for (queued, uploading) in [(2, 0), (0, 3), (2, 3), (0, 0)] {
+        var snapshot = MountSnapshot(phase: .mounted, queued: queued, uploading: uploading, online: true, engineVersion: 2)
+        snapshot.retrying = 0
+        snapshot.verifying = 0
+        let card = renderCard(Presentation.step(snapshot, busy: false), snapshot, profile: profile, L)
+        let title = uploading > 0 ? L("正在上传 \(uploading) 个文件") : queued > 0 ? L("等待上传") : L("已连接，一切正常")
+        try check(card.title == title && snapshot.statusTitle == (queued + uploading > 0 ? L("正在同步") : L("已连接")),
+                  "Ordinary queue, active uploads and completion have distinct display states")
+    }
+    let legacyQueue = MountSnapshot(phase: .mounted, queued: 2, uploading: 1)
+    try check(legacyQueue.statusTitle == L("已连接") && Presentation.step(legacyQueue, busy: false) == .ready,
+              "Legacy RC counters preserve the legacy connection title")
     let transferLabels: [(String, Int64, Int64, Int64?, String)] = [
         ("conflict", 0, 0, nil, L("等你选择")),
         ("verify", 0, 0, nil, L("正在确认服务器是否已收到文件")),

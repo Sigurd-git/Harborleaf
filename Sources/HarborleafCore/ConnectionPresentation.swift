@@ -92,10 +92,17 @@ package enum ConnectionPresentation {
             return Card(symbol: "wifi.slash", tone: .secondary, title: L("现在连不上服务器"),
                               detail: L("已下载的文件照常可用，联网后会自动同步。"), button: Button(label: L("在 Finder 中打开"), action: .open))
         case .uploading:
-            let waiting = (snapshot?.queued ?? 0) + (snapshot?.uploading ?? 0)
+            let title: String
+            if let uploading = snapshot?.uploading, uploading > 0 {
+                title = L("正在上传 \(uploading) 个文件")
+            } else if (snapshot?.verifying ?? 0) > 0 || (snapshot?.retrying ?? 0) > 0 {
+                title = L("正在同步")
+            } else {
+                title = L("等待上传")
+            }
             let detail = (snapshot?.verifying ?? 0) > 0 ? L("正在确认服务器是否已收到文件，稍等即可。")
                 : ((snapshot?.retrying ?? 0) > 0 ? L("有修改上次没传成功，稍后会自动再试。") : L("修改已保存在这台 Mac，会自动上传，不用等。"))
-            return Card(symbol: "arrow.up", tone: .accent, title: waiting > 0 ? L("正在上传 \(waiting) 个文件") : L("正在同步"),
+            return Card(symbol: "arrow.up", tone: .accent, title: title,
                               detail: detail, button: Button(label: L("在 Finder 中打开"), action: .open))
         case .ready:
             return Card(symbol: "checkmark", tone: .accent, title: L("已连接，一切正常"),

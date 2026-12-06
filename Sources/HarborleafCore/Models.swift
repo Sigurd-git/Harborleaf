@@ -255,10 +255,12 @@ public struct MountSnapshot: Codable, Sendable {
         if identityBlocked { return L("同步已暂停") }
         if lastSaveFailedAt != nil { return L("最近保存未完成") }
         if actionableTransfers > 0 || conflicts > 0 || outOfSpace { return L("需要处理") }
+        guard engineVersion >= 2 else { return phase.title }
         if paused { return L("已暂停上传") }
-        if !online && engineVersion >= 2 { return L("离线使用") }
+        if !online { return L("离线使用") }
         if (verifying ?? 0) > 0 { return L("正在确认服务器结果") }
         if (retrying ?? 0) > 0 { return L("等待自动重试") }
+        if queued > 0 || uploading > 0 { return L("正在同步") }
         return phase.title
     }
 }
