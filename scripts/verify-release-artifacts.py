@@ -11,7 +11,7 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parent.parent
 DOCUMENTS = ("README.md", "README.en.md", "README.zh-CN.md", "CHANGELOG.md", "LICENSE", "docs/guide.md", "docs/guide.en.md",
              "docs/troubleshooting.md", "docs/troubleshooting.en.md", "docs/linux.md", "docs/linux.en.md",
-             "docs/linux-gui.md", "docs/linux-gui.en.md")
+             "docs/linux-gui.md", "docs/linux-gui.en.md", "docs/windows.md", "docs/windows.en.md")
 ENTRIES = ("安装与迁移.md", "Install and Upgrade.md")
 
 

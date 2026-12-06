@@ -86,7 +86,7 @@ mkdir -p "$stage/Documentation/docs"
 /usr/bin/ditto "$app" "$stage/Harborleaf.app"
 ln -s /Applications "$stage/Applications"
 cp README.md README.en.md README.zh-CN.md CHANGELOG.md LICENSE "$stage/Documentation/"
-cp docs/{guide,troubleshooting,linux,linux-gui}{,.en}.md "$stage/Documentation/docs/"
+cp docs/{guide,troubleshooting,linux,linux-gui,windows}{,.en}.md "$stage/Documentation/docs/"
 cp "$manifest" "$stage/Documentation/build-manifest.json"
 cat > "$stage/安装与迁移.md" <<INSTRUCTIONS
 # Harborleaf $version 安装与迁移
