@@ -18,7 +18,7 @@ macOS 提供 Swift 桌面应用与 Finder 扩展，Linux 提供 GTK 桌面应用
 
 [**播放中文影片（42 秒，4K，有声）**](https://harborleaf.foamy-spice-3305.chatgpt.site/zh/?film=zh) · [下载 MP4](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/harborleaf-demo.mp4) · [下载中文字幕](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/harborleaf-demo.vtt)
 
-影片用 Linux 桌面版的实际界面和 macOS Finder 菜单节选，演示一份研究笔记从离线修改到同步、再到合并的过程。配乐《暮色港湾》为本片原创，作曲和录音均采用 CC0 授权。[配乐源码与授权](https://github.com/Sigurd-git/Harborleaf/blob/main/scripts/demo/MUSIC.md)
+影片用 Linux 桌面版的实际界面和 macOS Finder 菜单节选，演示一份研究笔记从离线修改到同步、再到合并的过程。原创配乐《潮汐卡农》由毛毡钢琴音色领奏，木管音色晚一小节以低八度追奏。作曲和录音均采用 CC0 授权。[试听卡农](https://harborleaf.foamy-spice-3305.chatgpt.site/assets/tide-canon.m4a) · [双声部乐谱（PDF）](https://harborleaf.foamy-spice-3305.chatgpt.site/assets/tide-canon.pdf) · [配乐源码与授权](https://github.com/Sigurd-git/Harborleaf/blob/main/scripts/demo/MUSIC.md)
 
 ### 复用本机的 SSH 配置
 

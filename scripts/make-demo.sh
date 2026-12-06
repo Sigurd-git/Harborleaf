@@ -17,3 +17,8 @@ for lang in zh en; do
     cp "$work/$lang/"{hero,connection,finder,offline,conflict,language}.png "$dest/"
     cp "$work/$lang/"harborleaf-demo.{mp4,gif,vtt} "$dest/"
 done
+ffmpeg -hide_banner -loglevel error -y -i "$work/en/harborleaf-demo.mp4" \
+    -map 0:a:0 -c:a copy -map_metadata -1 -metadata title="Tide Canon" \
+    -metadata artist="Harborleaf" -metadata comment="Original composition and recording, CC0 1.0 Universal" \
+    -metadata:s:a:0 language=zxx -movflags +faststart "$work/tide-canon.m4a"
+cp "$work/tide-canon.m4a" docs/media/

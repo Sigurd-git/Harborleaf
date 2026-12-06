@@ -163,7 +163,7 @@ def finish_film(page, video: Path, locale: str, music: Path | None, start: float
                         "-c:a", "aac", "-b:a", "160k", "-af", "volume=-4dB", "-c:s", "mov_text",
                         "-metadata:s:s:0", "language=" + ("eng" if locale == "en" else "zho"),
                         "-metadata:s:a:0", "language=zxx", "-disposition:s:0", "0",
-                        "-metadata", "comment=Original instrumental music: Harbor at Dusk (CC0 1.0)",
+                        "-metadata", "comment=Original instrumental music: Tide Canon (CC0 1.0)",
                         "-t", str(end-start), "-movflags", "+faststart", str(master)], check=True)
         master.replace(video)
 

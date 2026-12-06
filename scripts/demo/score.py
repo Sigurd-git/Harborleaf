@@ -1,91 +1,89 @@
-"""Synthesize the original 42-second Harborleaf score. Composition and master: CC0-1.0."""
+"""Synthesize Tide Canon from its two written parts. Composition and recording: CC0 1.0."""
 from __future__ import annotations
 
 import argparse
 import wave
 from pathlib import Path
+from xml.etree import ElementTree
 
 import numpy as np
 
 RATE = 48_000
 DURATION = 42
-BEAT = 60 / 72
-# Bass, three inner voices, and a short answer to the preceding bar.
-BARS = [
-    (38, (57, 62, 66), ((.5, 69), (1.75, 66), (3, 64))),
-    (43, (55, 59, 66), ((.75, 62), (2.5, 69))),
-    (47, (57, 62, 66), ((0, 71), (1.5, 69), (2.75, 66))),
-    (45, (57, 62, 64), ((.75, 64), (2, 62))),
-    (42, (57, 62, 69), ((.25, 66), (1.75, 69), (3.25, 73))),
-    (40, (55, 59, 66), ((.5, 71), (2.25, 67))),
-    (43, (59, 62, 69), ((0, 66), (1.25, 62), (3, 64))),
-    (45, (55, 61, 64), ((.5, 69), (2.75, 71))),
-    (47, (57, 62, 66), ((.25, 74), (1.5, 69), (3.25, 66))),
-    (43, (55, 59, 64), ((.5, 67), (2, 64), (3, 62))),
-    (45, (57, 62, 64), ((.25, 64), (2.5, 61))),
-    (38, (57, 62, 66), ((0, 62), (1.25, 69), (2.75, 74))),
-]
+SHEET = Path(__file__).resolve().parents[2] / "docs/media/tide-canon.musicxml"
+PITCH = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+DYNAMICS = {"p": .73, "mp": .87, "mf": 1.0}
 
 
-def frequency(note: int) -> float:
-    return 440 * 2 ** ((note - 69) / 12)
+def read_part(part, beat):
+    """Read onsets, lengths, MIDI pitches and expression from the engraved score."""
+    divisions = int(part.findtext("measure/attributes/divisions"))
+    elapsed = 0
+    strength = DYNAMICS["mp"]
+    for bar in part.findall("measure"):
+        mark = bar.find("direction/direction-type/dynamics/*")
+        if mark is not None:
+            strength = DYNAMICS[mark.tag]
+        position = 0
+        for note in bar.findall("note"):
+            length = int(note.findtext("duration"))
+            pitch = note.find("pitch")
+            if pitch is not None:
+                number = 12 * (int(pitch.findtext("octave")) + 1) + PITCH[pitch.findtext("step")]
+                number += int(pitch.findtext("alter", "0"))
+                accent = 1.05 if position == 0 else (1 if position % divisions == 0 else .86)
+                yield elapsed * beat / divisions, length * beat / divisions, number, strength * accent
+            elapsed += length
+            position += length
 
 
-def mix(stereo, mono, start, pan):
-    offset = round(start * RATE)
-    count = min(len(mono), len(stereo) - offset)
-    if count > 0:
-        angle = (pan + 1) * np.pi / 4
-        stereo[offset:offset + count, 0] += mono[:count] * np.cos(angle)
-        stereo[offset:offset + count, 1] += mono[:count] * np.sin(angle)
+def felt_piano(frequency, duration):
+    t = np.arange(round((duration + 1.0) * RATE)) / RATE
+    phase = 2 * np.pi * frequency * t
+    partials = (
+        (.47 + .53 * np.exp(-2.25 * t)) * np.sin(phase)
+        + .30 * np.exp(-1.60 * t) * np.sin(2.0007 * phase)
+        + .13 * np.exp(-2.20 * t) * np.sin(3.002 * phase)
+        + .048 * np.exp(-3.30 * t) * np.sin(4.006 * phase)
+        + .025 * np.exp(-5.00 * t) * np.sin(5.011 * phase)
+    )
+    attack = 1 - np.exp(-t / .011)
+    damp = np.exp(-.32 * t - np.maximum(0, t - .93 * duration) / .23)
+    return partials * attack * damp * np.minimum(1, (len(t)/RATE - t) / .05)
 
 
-def pluck(note: int, length: float):
-    t = np.arange(round(length * RATE)) / RATE
-    phase = 2 * np.pi * frequency(note) * t
-    return (1 - np.exp(-110 * t)) * (
-        np.sin(phase) * np.exp(-1.65 * t)
-        + .29 * np.sin(phase * 2.001) * np.exp(-3.1 * t)
-        + .12 * np.sin(phase * 3.006) * np.exp(-4.2 * t)
-        + .035 * np.sin(phase * 5.01) * np.exp(-6.5 * t)
-    ) * np.minimum(1, (length - t) * 8)
-
-
-def swell(note: int, length: float, detune: float):
-    t = np.arange(round(length * RATE)) / RATE
-    envelope = np.minimum(1, t / .6) * np.minimum(1, (length - t) / .95)
-    phase = 2 * np.pi * frequency(note) * t
-    return envelope ** 1.4 * (.80 * np.sin(phase * detune) + .20 * np.sin(2 * phase * detune))
+def soft_reed(frequency, duration):
+    t = np.arange(round((duration + .72) * RATE)) / RATE
+    phase = 2 * np.pi * frequency * t
+    phase += .085 * (1 - np.exp(-t / .52)) * np.sin(2 * np.pi * 4.9 * t)
+    breath = (1 - np.exp(-t / .064)) * (.83 + .17 * np.exp(-.9 * t))
+    release = np.exp(-np.maximum(0, t - .91 * duration) / .13)
+    tone = np.sin(phase) + .17 * np.sin(3 * phase) + .065 * np.sin(2 * phase) + .035 * np.sin(5 * phase)
+    return tone * breath * release * np.minimum(1, (len(t)/RATE - t) / .04)
 
 
 def compose():
-    stereo = np.zeros((RATE * DURATION, 2))
-    for bar, (bass, voicing, tune) in enumerate(BARS):
-        start = bar * 4 * BEAT
-        mix(stereo, .12 * swell(bass, 4.25 * BEAT, 1), start, 0)
-        for index, note in enumerate(voicing):
-            pan = (-.48, .12, .54)[index]
-            mix(stereo, .042 * swell(note, 4.5 * BEAT, 1 + pan * .0012), start, pan)
-        for index, beat in enumerate((.05, 1.0, 2.55)):
-            note = voicing[(bar + index) % 3]
-            mix(stereo, .052 * pluck(note, 2.1), start + beat * BEAT, (-.35, .34, -.2)[index])
-        for index, (beat, note) in enumerate(tune):
-            mix(stereo, .145 * pluck(note, 3.3), start + beat * BEAT, .08 + .13 * (-1) ** index)
+    sheet = ElementTree.parse(SHEET)
+    beat = 60 / float(sheet.find(".//sound[@tempo]").get("tempo"))
+    stereo = np.zeros((DURATION * RATE, 2))
+    # The higher, left-hand sound states the subject. The lower, right-hand reed answers it.
+    instruments = ((felt_piano, -.32, 1.0), (soft_reed, .34, .76))
+    for part, (instrument, pan, gain) in zip(sheet.findall("part"), instruments, strict=True):
+        angle = (pan + 1) * np.pi / 4
+        placement = np.array([np.cos(angle), np.sin(angle)])
+        for start, duration, number, strength in read_part(part, beat):
+            tone = instrument(440 * 2 ** ((number - 69) / 12), duration)
+            offset = round(start * RATE)
+            count = min(len(tone), len(stereo) - offset)
+            stereo[offset:offset + count] += (tone[:count] * strength * gain)[:, None] * placement
 
-    # A short stereo room, followed by a quiet, band-limited tide. All sounds are synthesized.
+    # Synthesized room reflections keep the answer distinct without adding another melody.
     dry = stereo.copy()
-    for delay, gain in ((.091, .10), (.168, .075), (.274, .045), (.417, .025)):
+    for delay, gain in ((.047, .09), (.107, .065), (.181, .045), (.297, .031), (.467, .018)):
         lag = round(delay * RATE)
         stereo[lag:] += gain * dry[:-lag, ::-1]
-    t = np.arange(len(stereo)) / RATE
-    rng = np.random.default_rng(48217)
-    for side in range(2):
-        grid = np.arange(0, DURATION + 1 / 460, 1 / 460)
-        noise = np.interp(t, grid, rng.normal(0, 1, len(grid)))
-        stereo[:, side] += .006 * (.5 + .5 * np.sin(2 * np.pi * t / 8.8 + .3 * side)) ** 2 * noise
-    envelope = np.minimum(1, t / .75) * np.minimum(1, (DURATION - t) / 2.3) ** 1.6
-    stereo *= envelope[:, None]
-    return np.clip(stereo * (.51 / np.max(np.abs(stereo))), -1, 1)
+    stereo[-RATE//3:] *= np.linspace(1, 0, RATE//3)[:, None]
+    return stereo * (.53 / np.max(np.abs(stereo)))
 
 
 if __name__ == "__main__":

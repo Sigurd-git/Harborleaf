@@ -18,7 +18,7 @@ The macOS app includes a Swift desktop interface and a Finder extension. Linux h
 
 [**Play the English film with sound (42 seconds, 4K)**](https://harborleaf.foamy-spice-3305.chatgpt.site/en/?film=en) · [Download MP4](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/harborleaf-demo.mp4) · [Download English captions](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/harborleaf-demo.vtt)
 
-Follow a research note from an offline edit through upload and merge review. The film shows the Linux desktop app and an excerpt from the macOS Finder menu. Its original instrumental score, *Harbor at Dusk*, is available under CC0, including the composition and recording. [Music source and license](https://github.com/Sigurd-git/Harborleaf/blob/main/scripts/demo/MUSIC.md)
+Follow a research note from an offline edit through upload and merge review. The film shows the Linux desktop app and an excerpt from the macOS Finder menu. Its original score, *Tide Canon*, pairs felt piano with a soft reed that enters one bar later, an octave below. The composition and recording are available under CC0. [Listen to the canon](https://harborleaf.foamy-spice-3305.chatgpt.site/assets/tide-canon.m4a) · [Two-part score (PDF)](https://harborleaf.foamy-spice-3305.chatgpt.site/assets/tide-canon.pdf) · [Music source and license](https://github.com/Sigurd-git/Harborleaf/blob/main/scripts/demo/MUSIC.md)
 
 ### Reuse your SSH configuration
 
