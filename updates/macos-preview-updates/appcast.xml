@@ -3,17 +3,17 @@
   <channel>
     <title>Harborleaf</title>
     <item>
-      <title>Harborleaf 0.2.26</title>
-      <pubDate>Sun, 06 Dec 2026 21:29:00 GMT</pubDate>
-      <sparkle:version>32</sparkle:version>
-      <sparkle:shortVersionString>0.2.26</sparkle:shortVersionString>
+      <title>Harborleaf 0.2.27</title>
+      <pubDate>Sun, 06 Dec 2026 23:10:42 GMT</pubDate>
+      <sparkle:version>33</sparkle:version>
+      <sparkle:shortVersionString>0.2.27</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
       <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-      <enclosure url="https://github.com/Sigurd-git/Harborleaf/releases/download/v0.2.26/Harborleaf-0.2.26-arm64-local.dmg" length="53566332" type="application/octet-stream" sparkle:edSignature="z91rRdX+ONN4BVVMkaVslCOBBgZHV1gP+YsoTk1CLbc7ialIlJoElHoqr/gMfG/nvyG3VGU8JZ4LO6s3ngTsBQ==" />
+      <enclosure url="https://github.com/Sigurd-git/Harborleaf/releases/download/v0.2.27/Harborleaf-0.2.27-arm64-local.dmg" length="53541505" type="application/octet-stream" sparkle:edSignature="IWwfPdmCcpxeBxR7AZJ/orWM2tLw7euflReyqJMsLZbW5ByT9PUf+NisuwLuqyIkkjvOHduItexruaKlf78aBg==" />
     </item>
   </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: cwyEL+TP2NYKtx3v8ijtuqwdBmoWAfpq7zetXQ2XHF1OeVd1xEmsYZuycWOyAHM0w03e6kPuQf+116ZvzI/wBA==
+edSignature: JDCEg/JTpQi/hipQdtPYNwfMMV/t3FSNcJQoD5dAi3tWODwl7I53y7CLleZctXmRsypi/hJcvZq2T21gTYn4Aw==
 length: 853
 -->
