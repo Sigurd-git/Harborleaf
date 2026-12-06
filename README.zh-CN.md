@@ -104,6 +104,12 @@ macOS 安装包的 `Documentation` 文件夹提供中英文使用指南、排错
 | [技术索引](https://github.com/Sigurd-git/Harborleaf/blob/main/docs/technical-index.md) | 实现概览、协议与服务契约、历版验收记录、开发者测试命令 |
 | [第三方许可证清单](https://github.com/Sigurd-git/Harborleaf/blob/main/docs/third-party-licenses.md) | 许可证文本同时随应用安装在 `Harborleaf.app/Contents/Resources/ThirdPartyLicenses` |
 
+## Star 历史
+
+![Harborleaf 的 GitHub Star 累计曲线](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/star-history.svg)
+
+曲线按加星日期累计当前有效的 Star。新增 Star 后自动更新，每天校正撤星。
+
 ## 参与开发与许可证
 
 [开发与贡献指南](https://github.com/Sigurd-git/Harborleaf/blob/main/CONTRIBUTING.md)包含目录结构和各平台的测试命令。[安全报告说明](https://github.com/Sigurd-git/Harborleaf/blob/main/SECURITY.md)提供私下报告方式。Harborleaf 自有代码采用 [MIT 许可证](LICENSE)。第三方代码遵循各自附带的许可证。

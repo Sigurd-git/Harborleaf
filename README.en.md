@@ -104,6 +104,12 @@ The `Documentation` folder in the macOS package includes the English and Chinese
 | [Technical index](https://github.com/Sigurd-git/Harborleaf/blob/main/docs/technical-index.md) | Implementation overview, protocol and service contracts, verification records, and test commands |
 | [Third-party licenses](https://github.com/Sigurd-git/Harborleaf/blob/main/docs/third-party-licenses.md) | License texts also ship in `Harborleaf.app/Contents/Resources/ThirdPartyLicenses` |
 
+## Star history
+
+![Cumulative GitHub stars for Harborleaf by date](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/star-history.svg)
+
+The chart groups current stars by the dates they were added. It refreshes after new stars and checks daily for removals.
+
 ## Contributing and license
 
 The contribution guide covers the project layout and platform test commands. Use the security policy to report a vulnerability privately. Harborleaf’s own code uses the MIT License. Third-party code follows its accompanying licenses. [Contributing](https://github.com/Sigurd-git/Harborleaf/blob/main/CONTRIBUTING.md) · [Security policy](https://github.com/Sigurd-git/Harborleaf/blob/main/SECURITY.md) · [MIT License](LICENSE)
