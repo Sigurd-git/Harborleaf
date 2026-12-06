@@ -551,6 +551,80 @@ public actor MountEngine {
         try await resolveConflict(id, operationID: operationID.uuidString, resolution: resolution)
     }
 
+    public func reviewImages(_ id: UUID, operationID: String) async throws -> ImageReview {
+        guard let runtime = offline[id] else { throw HarborleafError.unavailable(L("该操作需要已恢复的离线引擎会话。")) }
+        guard disconnects[id] == nil, busy.insert(id).inserted else { throw HarborleafError.pending(L("该连接正在执行操作。")) }
+        defer { busy.remove(id) }
+        try await waitForObservation(id)
+        guard runtime.record.owned else { throw HarborleafError.engine(L("离线服务已退出或 PID 身份改变，拒绝操作。")) }
+        return try await runtime.record.control.reviewImages(operationID)
+    }
+
+    public func resolveImages(_ id: UUID, operationID: String, resolution: String, review: ImageReview) async throws {
+        try await action(id, OfflineAction(action: "resolveImages", operationID: operationID, resolution: resolution,
+                                           serverSHA256: review.server.sha256, localSHA256: review.local.sha256))
+    }
+
+    public func imageAdvice(_ review: ImageReview, provider: AIProvider, tool: AITool, model: String? = nil) async throws -> ImageAdvice {
+        guard let binary = offlineBinaryURL else { throw HarborleafError.unavailable(L("缺少离线服务程序。")) }
+        var arguments = ["image-advice", "--provider", provider == .claude ? "claude" : "codex", "--tool", tool.executable.path, "--language", HarborleafLanguage.selected.resolved == .english ? "en" : "zh"]
+        if let model, !model.isEmpty { arguments += ["--model", model] }
+        let result = try await ProcessRunner.run(executable: binary, arguments: arguments, environment: tool.environment, input: JSONEncoder().encode(review), seekableInput: true, timeout: 180, killTree: true)
+        guard result.status == 0, let data = result.output.data(using: .utf8) else { throw HarborleafError.engine(L("图片建议未能完成，请检查 AI 工具后重试。")) }
+        return try JSONDecoder().decode(ImageAdvice.self, from: data)
+    }
+
+    public func mergeLargeText(_ evidence: ConflictEvidence, provider: AIProvider, tool: AITool, model: String? = nil) async throws -> ConflictMerge {
+        guard ConflictAdvisor.canMerge(evidence), let server = evidence.server?.text, let local = evidence.mine?.text,
+              let binary = offlineBinaryURL else { throw HarborleafError.invalid(L("请确认两个版本都是完整的 UTF-8 文字文件。")) }
+        struct Input: Encodable { let server: String; let local: String }
+        struct Reply: Decodable { let merged: String; let summary: String; let reasons: [String] }
+        var arguments = ["text-advice", "--provider", provider == .claude ? "claude" : "codex", "--tool", tool.executable.path,
+                         "--language", HarborleafLanguage.selected.resolved == .english ? "en" : "zh", "--merge"]
+        if let model, !model.isEmpty { arguments += ["--model", model] }
+        let output = try await ProcessRunner.run(executable: binary, arguments: arguments, environment: tool.environment,
+            input: JSONEncoder().encode(Input(server: server, local: local)), seekableInput: true,
+            timeout: TimeInterval.greatestFiniteMagnitude, killTree: true)
+        guard output.status == 0, let outputData = output.output.data(using: .utf8),
+              let reply = try? JSONDecoder().decode(Reply.self, from: outputData) else {
+            throw HarborleafError.engine(L("分段合并未完成，没有生成合并稿。请重试。"))
+        }
+        let validationData = try JSONSerialization.data(withJSONObject: ["merged": reply.merged, "summary": reply.summary, "notes": reply.reasons])
+        return try ConflictAdvisor.validateMerge(validationData, provider: provider, evidence: evidence)
+    }
+
+    public func adviseLargeText(_ evidence: ConflictEvidence, provider: AIProvider, tool: AITool, model: String?) async throws -> ConflictAdvice {
+        guard let server = evidence.server?.text, let local = evidence.mine?.text,
+              evidence.server?.truncated == false, evidence.mine?.truncated == false,
+              evidence.server?.isBinary == false, evidence.mine?.isBinary == false,
+              let binary = offlineBinaryURL else { throw HarborleafError.invalid(L("无法完整读取两个文字版本，请检查连接和文件后重试。")) }
+        struct Input: Encodable { let server: String; let local: String }
+        struct Reply: Decodable { let recommendation: String; let summary: String; let reasons: [String] }
+        var args = ["text-advice", "--provider", provider == .claude ? "claude" : "codex", "--tool", tool.executable.path,
+                    "--language", HarborleafLanguage.selected.resolved == .english ? "en" : "zh"]
+        if let model, !model.isEmpty { args += ["--model", model] }
+        let result = try await ProcessRunner.run(executable: binary, arguments: args, environment: tool.environment,
+            input: JSONEncoder().encode(Input(server: server, local: local)), seekableInput: true,
+            timeout: TimeInterval.greatestFiniteMagnitude, killTree: true)
+        guard result.status == 0, let data = result.output.data(using: .utf8), let reply = try? JSONDecoder().decode(Reply.self, from: data),
+              ["keepLocal", "keepRemote", "undecided"].contains(reply.recommendation) else {
+            throw HarborleafError.engine(L("全文比较未完成，请重试。"))
+        }
+        let validated = try JSONSerialization.data(withJSONObject: ["recommendation": reply.recommendation == "undecided" ? "keepBoth" : reply.recommendation,
+            "confidence": "low", "summary": reply.summary, "reasons": reply.reasons])
+        return try ConflictAdvisor.validate(validated, provider: provider, evidence: evidence)
+    }
+
+    public func applyTextMerge(_ id: UUID, operationID: String, serverText: String, localText: String, mergedText: String) async throws {
+        guard let runtime = offline[id] else { throw HarborleafError.unavailable(L("该操作需要已恢复的离线引擎会话。")) }
+        guard disconnects[id] == nil, busy.insert(id).inserted else { throw HarborleafError.pending(L("该连接正在执行操作。")) }
+        defer { busy.remove(id) }
+        try await waitForObservation(id)
+        guard runtime.record.owned else { throw HarborleafError.engine(L("离线服务已退出或 PID 身份改变，拒绝操作。")) }
+        func hash(_ text: String) -> String { SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined() }
+        try await runtime.record.control.applyTextMerge(operationID, serverHash: hash(serverText), localHash: hash(localText), text: mergedText)
+    }
+
     private func action(_ id: UUID, _ action: OfflineAction) async throws {
         try action.validate()
         guard let runtime = offline[id] else { throw HarborleafError.unavailable(L("该操作需要已恢复的离线引擎会话。")) }

@@ -16,7 +16,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
-from . import conflicts
+from . import conflicts, image_review
 from .backend import Connection, ProfileStore, Service, ServiceError, filesystem_path, save_json
 from .dialogs import ConnectionDialog, preferences, show_draft, text_view, wrap
 from .translations import ERRORS, resolved, translate
@@ -370,7 +370,9 @@ class MainWindow(Gtk.ApplicationWindow):
             self.conflict_list.remove(row)
         for item in items[:100]:
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, border_width=10)
-            box.pack_start(wrap(item["path"]), False, False, 0)
+            has_images = image_review.available(item)
+            path = item["conflictOriginal"]["path"] if has_images else item["path"]
+            box.pack_start(wrap(path), False, False, 0)
             for key, title in (("conflictOriginal", "Server Version"), ("conflictCopy", "Version on This Computer")):
                 if side := item.get(key):
                     line = Gtk.Box(spacing=6)
@@ -380,18 +382,24 @@ class MainWindow(Gtk.ApplicationWindow):
                                               lambda path=side["path"]: self.open_file(connection, path)), False, False, 0)
                     box.pack_start(line, False, False, 0)
             actions = Gtk.Box(spacing=6)
-            for title, resolution in RESOLUTIONS:
-                if resolution == "keepBoth" and item.get("kind") == "delete":
-                    continue
-                if item.get("kind") == "delete" and resolution == "keepLocal":
-                    title = "Delete Server File…"
-                action = button(self.t(title), lambda current=item, choice=resolution: self.resolve(connection, current, choice))
-                can_replace = item.get("kind") == "delete" or (
-                    (copy := item.get("conflictCopy")) and copy.get("complete") and not copy.get("isDirectory")
-                )
-                action.set_sensitive(not read_only and not busy and (resolution != "keepLocal" or (can_replace and not blocked)))
-                actions.pack_start(action, False, False, 0)
-            if self.pref["ai_enabled"] and not blocked and item.get("conflictOriginal") and item.get("conflictCopy"):
+            if not has_images or blocked:
+                for title, resolution in RESOLUTIONS:
+                    if resolution == "keepBoth" and item.get("kind") == "delete":
+                        continue
+                    if item.get("kind") == "delete" and resolution == "keepLocal":
+                        title = "Delete Server File…"
+                    action = button(self.t(title), lambda current=item, choice=resolution:
+                                    self.resolve(connection, current, choice))
+                    action.set_sensitive(not read_only and not busy and (
+                        resolution != "keepLocal" or (self._can_use_local(item) and not blocked)
+                    ))
+                    actions.pack_start(action, False, False, 0)
+            if has_images:
+                compare = button(self.t("Compare Images…"), lambda current=item: self.compare_images(connection, current),
+                                 primary=True)
+                compare.set_sensitive(not busy)
+                actions.pack_end(compare, False, False, 0)
+            elif self.pref["ai_enabled"] and not blocked and item.get("conflictOriginal") and item.get("conflictCopy"):
                 merge = button(self.t("Draft a Merge…"), lambda current=item: self.ask_ai(connection, current, merge=True),
                                primary=True)
                 merge.set_sensitive(not busy and not read_only)
@@ -405,14 +413,19 @@ class MainWindow(Gtk.ApplicationWindow):
             self.conflict_list.add(self._text("No conflicts", "muted"))
         self.conflict_list.show_all()
 
+    @staticmethod
+    def _can_use_local(item):
+        copy = item.get("conflictCopy")
+        return item.get("kind") == "delete" or bool(copy and copy.get("complete") and not copy.get("isDirectory"))
+
     def _read_only(self, connection):
         try:
             return self.service.credentials(connection).get("readOnly", False)
         except (OSError, ValueError, TypeError, ServiceError):
             return True
 
-    def _message(self, title, details="", *, confirm=False):
-        dialog = Gtk.MessageDialog(transient_for=self, modal=True,
+    def _message(self, title, details="", *, confirm=False, parent=None):
+        dialog = Gtk.MessageDialog(transient_for=parent or self, modal=True,
                                    message_type=Gtk.MessageType.QUESTION if confirm else Gtk.MessageType.INFO,
                                    buttons=Gtk.ButtonsType.NONE, text=self.t(title))
         if details:
@@ -688,19 +701,127 @@ class MainWindow(Gtk.ApplicationWindow):
 
         self._job(connection.id, operation)
 
+    def compare_images(self, connection, item):
+        def fetch():
+            return self.service.action(connection, "reviewImages", operationID=item["id"])["review"]
+
+        def unavailable(error):
+            code = getattr(error, "code", "")
+            if code in ("conflict_changed", "identity_changed"):
+                self.error(error)
+                return
+            self.image_preview_unavailable(connection, item, code)
+
+        def present(review):
+            blocked = self.snapshots.get(connection.id, {}).get("identityBlocked", False)
+            try:
+                dialog = image_review.ImageDialog(self, self.t, item["conflictOriginal"]["path"], review,
+                                                  allow_resolve=not self._read_only(connection),
+                                                  allow_ai=self.pref["ai_enabled"] and not blocked)
+            except (GLib.Error, KeyError, OSError, OverflowError, ValueError, TypeError):
+                unavailable(ServiceError("image_unavailable"))
+                return
+            dialog.set_response_sensitive(dialog.local_response, not blocked)
+
+            def respond(dialog, response):
+                if response == dialog.advice_response:
+                    self.ask_image_advice(dialog, review)
+                    return
+                choice = dialog.choices.get(response)
+                if choice == "keepLocal" and not self._message(
+                    "Replace the server version with the local version?",
+                    "If the server file changes again before upload, Harborleaf will report a new conflict.",
+                    confirm=True, parent=dialog
+                ):
+                    return
+                if choice and connection.id in self.busy:
+                    return
+                dialog.destroy()
+                if choice:
+                    self._job(connection.id,
+                              lambda: image_review.resolve(self.service, connection, item["id"], review, choice))
+
+            dialog.connect("response", respond)
+            dialog.show_all()
+
+        self._job(connection.id, fetch, present, unavailable)
+
+    def image_preview_unavailable(self, connection, item, code):
+        dialog = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.INFO,
+                                   buttons=Gtk.ButtonsType.NONE, text=self.t("Image previews are unavailable."))
+        reason = self.t(ERRORS.get(code, "The service could not prepare the image previews."))
+        help_text = self.t("Open the two versions in your image viewer to compare them.")
+        evidence = image_review.fallback_evidence(self.t, item)
+        dialog.format_secondary_text("\n\n".join((reason, evidence, help_text)))
+        dialog.add_button(self.t("Decide Later"), Gtk.ResponseType.CLOSE)
+        choices = {}
+        blocked = self.snapshots.get(connection.id, {}).get("identityBlocked", False)
+        if not self._read_only(connection):
+            for response, (label, choice) in enumerate(RESOLUTIONS, 101):
+                choices[response] = choice
+                action = dialog.add_button(self.t(label), response)
+                action.set_sensitive(choice != "keepLocal" or (self._can_use_local(item) and not blocked))
+        dialog.set_default_response(Gtk.ResponseType.CLOSE)
+        response = dialog.run()
+        dialog.destroy()
+        if response in choices:
+            self.resolve(connection, item, choices[response])
+
+    def selected_ai(self):
+        provider = self.pref["provider"]
+        model = self.pref.get(f"{provider}_model", "")
+        name = "Claude" if provider == "claude" else "ChatGPT / Codex"
+        return provider, model, f"{name} · {model}" if model else name
+
+    def ask_image_advice(self, dialog, review):
+        provider, model, name = self.selected_ai()
+        language = resolved(self.pref["language"])
+        if not self._message(
+            self.t("Send image previews to {provider}?", provider=name),
+            "Harborleaf sends previews stripped of embedded metadata, dimensions and pixel differences, "
+            "plus modification and available capture or generation times. The provider receives no "
+            "filenames, GPS data, or original files. You decide which version to use.",
+            confirm=True, parent=dialog
+        ):
+            return
+        response = dialog.advice_response
+        dialog.set_response_sensitive(response, False)
+        dialog.show_advice(self.t("Waiting for image advice…"))
+        future = self.executor.submit(image_review.ask, self.service.binary, provider, review, language, model=model)
+
+        def finish():
+            if self.closed or not dialog.get_visible():
+                return GLib.SOURCE_REMOVE
+            dialog.set_response_sensitive(response, True)
+            try:
+                answer = future.result()
+            except Exception as error:
+                text = self.t(ERRORS.get(getattr(error, "code", ""), ERRORS["ai_failed"]))
+            else:
+                labels = {"keepLocal": "Keep Local Version…", "keepRemote": "Keep Server Version",
+                          "undecided": "Unsure which version to keep"}
+                label = self.t(labels[answer["recommendation"]])
+                text = "\n".join([self.t("Image advice: {recommendation}", recommendation=label),
+                                  answer["summary"], *answer["reasons"]])
+            dialog.show_advice(text)
+            return GLib.SOURCE_REMOVE
+
+        future.add_done_callback(lambda _: GLib.idle_add(finish))
+
     def ask_ai(self, connection, item, *, merge):
         if not self.pref["ai_enabled"]:
             return
-        provider, language = self.pref["provider"], resolved(self.pref["language"])
-        name = "Claude" if provider == "claude" else "ChatGPT"
-        if not self._message(self.t("Send both text versions to {provider}?", provider=name),
-                             "Harborleaf sends the selected file name and the text of both versions, up to 48 KiB each. You review the reply before saving.",
+        provider, model, name = self.selected_ai()
+        language = resolved(self.pref["language"])
+        if not self._message(self.t("Send text from both versions to {provider}?", provider=name),
+                             "Harborleaf sends text from both versions and may include the filename. "
+                             "It may compare longer files in several requests. You review the reply before saving.",
                              confirm=True):
             return
 
         def operation():
             source = conflicts.evidence(self.service, connection, item["id"])
-            return source, conflicts.ask(provider, source, language, merge=merge)
+            return source, conflicts.ask(provider, source, language, merge=merge, model=model, binary=self.service.binary)
 
         def review(result):
             source, reply = result

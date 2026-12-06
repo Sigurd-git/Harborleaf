@@ -23,22 +23,6 @@ type writeChunk struct {
 	data                       []byte
 }
 
-func (s *Store) chunks(id, gen, lo, hi int64) ([]writeChunk, error) {
-	rows, e := s.db.Query(`SELECT offset,length,generation,data FROM chunks WHERE node=? AND generation<=? AND (offset<0 OR (offset<? AND offset+length>?)) ORDER BY seq`, id, gen, hi, lo)
-	if e != nil {
-		return nil, e
-	}
-	defer rows.Close()
-	var out []writeChunk
-	for rows.Next() {
-		var c writeChunk
-		if e = rows.Scan(&c.offset, &c.length, &c.generation, &c.data); e != nil {
-			return nil, e
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
-}
 func (s *Store) readAt(id int64, buf []byte, offset int64) (int, error) {
 	if offset < 0 {
 		return 0, syscall.EINVAL
@@ -109,14 +93,6 @@ func (s *Store) readLocalLocked(n *Node, buf []byte, offset int64) error {
 	// insertion increments it in the same transaction; restoring a remote base
 	// resets it only while deleting that journal. Avoid one SQLite query per NFS
 	// read for these clean remote files, including partially downloaded ranges.
-	var chunks []writeChunk
-	var e error
-	if n.Generation != 0 {
-		chunks, e = s.chunks(id, n.Generation, offset, offset+count)
-	}
-	if e != nil {
-		return e
-	}
 	clear(buf[:count])
 	base, e := os.Open(s.content(id))
 	if e == nil {
@@ -128,19 +104,33 @@ func (s *Store) readLocalLocked(n *Node, buf []byte, offset int64) error {
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return e
 	}
-	for _, c := range chunks {
-		if c.offset < 0 {
-			if c.length < offset+count {
-				clear(buf[max(0, c.length-offset):count])
-			}
-			continue
+	if n.Generation == 0 {
+		return nil
+	}
+	// Read only the intersecting bytes of each journal row. Historical rows
+	// may be larger than this caller's buffer or overlap many earlier edits.
+	end := offset + count
+	rows, err := s.db.Query(`SELECT offset,length,substr(data,max(0,?-offset)+1,min(offset+length,?)-max(offset,?))
+		FROM chunks WHERE node=? AND generation<=? AND (offset<0 OR (offset<? AND offset+length>?)) ORDER BY seq`, offset, end, offset, id, n.Generation, end, offset)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var start, length int64
+		var data []byte
+		if err := rows.Scan(&start, &length, &data); err != nil {
+			return err
 		}
-		lo, hi := max(offset, c.offset), min(offset+count, c.offset+c.length)
-		if lo < hi {
-			copy(buf[lo-offset:hi-offset], c.data[lo-c.offset:hi-c.offset])
+		if start < 0 {
+			if length < end {
+				clear(buf[max(0, length-offset):])
+			}
+		} else {
+			copy(buf[max(0, start-offset):], data)
 		}
 	}
-	return nil
+	return rows.Err()
 }
 func (s *Store) hasRange(id, lo, hi int64) (bool, error) {
 	rows, e := s.db.Query(`SELECT start,end FROM ranges WHERE node=? AND end>? AND start<? ORDER BY start`, id, lo, hi)

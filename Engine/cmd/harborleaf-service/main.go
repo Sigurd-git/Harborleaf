@@ -42,12 +42,14 @@ type configuration struct {
 	Remote              remote.Config `json:"remote"`
 }
 type action struct {
-	Action      string           `json:"action"`
-	Path        string           `json:"path"`
-	Source      string           `json:"source"`
-	OperationID string           `json:"operationID"`
-	Resolution  string           `json:"resolution"`
-	Merge       *store.TextMerge `json:"merge,omitempty"`
+	Action       string           `json:"action"`
+	Path         string           `json:"path"`
+	Source       string           `json:"source"`
+	OperationID  string           `json:"operationID"`
+	Resolution   string           `json:"resolution"`
+	ServerSHA256 string           `json:"serverSHA256,omitempty"`
+	LocalSHA256  string           `json:"localSHA256,omitempty"`
+	Merge        *store.TextMerge `json:"merge,omitempty"`
 }
 
 type connections struct {
@@ -102,6 +104,14 @@ func main() {
 	}
 }
 func run() error {
+	if len(os.Args) > 1 && (os.Args[1] == "image-advice" || os.Args[1] == "text-advice") {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if os.Args[1] == "text-advice" {
+			return textAdviceCommand(ctx, os.Args[2:], os.Stdin, os.Stdout)
+		}
+		return imageAdviceCommand(ctx, os.Args[2:], os.Stdin, os.Stdout)
+	}
 	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
 		return profileCommand(os.Args[1:])
 	}

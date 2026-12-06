@@ -1,13 +1,13 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,6 +15,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Sigurd-git/harborleaf/engine/internal/imageadvice"
+	"github.com/Sigurd-git/harborleaf/engine/internal/imagecompare"
 	"github.com/Sigurd-git/harborleaf/engine/internal/remote"
 	"github.com/Sigurd-git/harborleaf/engine/internal/store"
 	"golang.org/x/sys/windows"
@@ -41,7 +43,15 @@ type request struct {
 	Path          string          `json:"path"`
 	OperationID   string          `json:"operationID"`
 	Resolution    string          `json:"resolution"`
+	ServerSHA256  string          `json:"serverSHA256"`
+	LocalSHA256   string          `json:"localSHA256"`
+	ServerMtime   int64           `json:"serverModifiedAt"`
+	LocalMtime    int64           `json:"localModifiedAt"`
+	Provider      string          `json:"provider"`
+	Model         string          `json:"model"`
+	AI            aiSettings      `json:"ai"`
 	Merge         store.TextMerge `json:"merge"`
+	Draft         io.Reader       `json:"-"`
 	Language      string          `json:"language"`
 }
 
@@ -110,7 +120,7 @@ func (c *controller) state() any {
 		}
 		views = append(views, entry)
 	}
-	return map[string]any{"connections": views, "language": c.preferences.Language, "version": version}
+	return map[string]any{"connections": views, "language": c.preferences.Language, "ai": c.preferences.AI, "version": version}
 }
 
 func (c *controller) storePreferences(next preferences) error {
@@ -143,18 +153,72 @@ func (c *controller) draft(r request, previous savedProfile) (savedProfile, erro
 }
 
 func (c *controller) handle(ctx context.Context, r request) (any, error) {
+	// Read the reviewed sources under the mount lock. Release the lock before
+	// starting the selected model so the user can still make local decisions.
+	if r.Action == "imageAdvice" || r.Action == "textAdvice" || r.Action == "textDraft" {
+		c.mu.Lock()
+		settings := c.preferences.AI
+		c.mu.Unlock()
+		if r.Provider != settings.Provider || r.Model != settings.selectedModel() {
+			return nil, uiError("ai_settings_changed")
+		}
+		if r.Language != "zh" && r.Language != "en" {
+			return nil, uiError("invalid")
+		}
+		tool, err := exec.LookPath(r.Provider)
+		if err != nil {
+			return nil, uiError("image_ai_missing")
+		}
+		query := r
+		query.Action = "review"
+		if r.Action == "imageAdvice" {
+			query.Action = "reviewImages"
+		}
+		result, err := c.handle(ctx, query)
+		if err != nil {
+			return nil, err
+		}
+		if query.Action == "review" {
+			review := result.(textReview)
+			if review.Server.Hash != r.ServerSHA256 || review.Local.Hash != r.LocalSHA256 {
+				return nil, store.ErrConflictChanged
+			}
+			reply, err := imageadvice.Text(ctx, r.Provider, tool, r.Language, r.Model, review.Server.Text, review.Local.Text, r.Action == "textDraft")
+			if err != nil {
+				return nil, uiError("text_ai_failed")
+			}
+			return reply, nil
+		}
+		review := result.(*imagecompare.Review)
+		if review.Server.SHA256 != r.ServerSHA256 || review.Local.SHA256 != r.LocalSHA256 ||
+			review.Server.ModifiedAt != r.ServerMtime || review.Local.ModifiedAt != r.LocalMtime {
+			return nil, store.ErrConflictChanged
+		}
+		advice, err := imageadvice.Ask(ctx, r.Provider, tool, r.Language, review, r.Model)
+		if err != nil {
+			return nil, uiError("image_ai_failed")
+		}
+		return advice, nil
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.reap()
 	switch r.Action {
 	case "state":
 		return c.state(), nil
-	case "language":
+	case "settings", "language":
 		if !validLanguage(r.Language) {
 			return nil, uiError("invalid")
 		}
 		next := c.preferences
 		next.Language = r.Language
+		if r.Action == "settings" {
+			ai, err := r.AI.normalized()
+			if err != nil {
+				return nil, err
+			}
+			next.AI = ai
+		}
 		return nil, c.storePreferences(next)
 	}
 
@@ -220,7 +284,7 @@ func (c *controller) handle(ctx context.Context, r request) (any, error) {
 	if m == nil || !m.visible() {
 		return nil, uiError("not_connected")
 	}
-	return mountedAction(m, r)
+	return mountedAction(ctx, m, r)
 }
 
 func (c *controller) connect(p savedProfile) error {
@@ -292,7 +356,7 @@ func probe(ctx context.Context, p savedProfile) error {
 	return err
 }
 
-func mountedAction(m *mount, r request) (any, error) {
+func mountedAction(ctx context.Context, m *mount, r request) (any, error) {
 	s := m.fs.store
 	switch r.Action {
 	case "open":
@@ -324,7 +388,18 @@ func mountedAction(m *mount, r request) (any, error) {
 		return nil, s.Resolve(r.OperationID, r.Resolution)
 	case "review":
 		return reviewConflict(s, r.OperationID)
+	case "reviewImages":
+		review, err := s.ReviewImages(ctx, r.OperationID)
+		if err != nil && mountError(err) == "operation_failed" {
+			return nil, uiError("image_unavailable")
+		}
+		return review, err
+	case "resolveImages":
+		return nil, s.ResolveImages(r.OperationID, r.Resolution, r.ServerSHA256, r.LocalSHA256)
 	case "merge":
+		if r.Draft != nil {
+			return nil, s.ApplyTextMergeReader(ctx, r.OperationID, r.Merge.ServerSHA256, r.Merge.LocalSHA256, r.Draft)
+		}
 		return nil, s.ApplyTextMerge(r.OperationID, r.Merge)
 	default:
 		return nil, uiError("invalid")
@@ -336,9 +411,14 @@ type textVersion struct {
 	Hash string `json:"hash"`
 }
 
+type textReview struct {
+	Server textVersion `json:"server"`
+	Local  textVersion `json:"local"`
+}
+
 func versionText(s *store.Store, file *store.ConflictFile) (textVersion, error) {
 	var result textVersion
-	if file == nil || file.IsDirectory || file.Size > 48<<10 {
+	if file == nil || file.IsDirectory {
 		return result, uiError("merge_text_only")
 	}
 	handle, err := s.Open(file.Path)
@@ -346,15 +426,20 @@ func versionText(s *store.Store, file *store.ConflictFile) (textVersion, error) 
 		return result, err
 	}
 	defer handle.Close()
-	data, err := io.ReadAll(io.LimitReader(handle, (48<<10)+1))
+	var content strings.Builder
+	digest := sha256.New()
+	n, err := io.Copy(io.MultiWriter(&content, digest), handle)
 	if err != nil {
 		return result, err
 	}
-	if int64(len(data)) != file.Size || !utf8.Valid(data) || bytes.IndexByte(data, 0) != -1 {
+	if n != file.Size {
+		return result, store.ErrConflictChanged
+	}
+	if !utf8.ValidString(content.String()) || strings.IndexByte(content.String(), 0) != -1 {
 		return result, uiError("merge_text_only")
 	}
-	result.Text = string(data)
-	result.Hash = fmt.Sprintf("%x", sha256.Sum256(data))
+	result.Text = content.String()
+	result.Hash = fmt.Sprintf("%x", digest.Sum(nil))
 	return result, nil
 }
 
@@ -375,7 +460,7 @@ func reviewConflict(s *store.Store, id string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return map[string]textVersion{"server": original, "local": copy}, nil
+		return textReview{Server: original, Local: copy}, nil
 	}
 	return nil, uiError("conflict_changed")
 }

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Sigurd-git/harborleaf/engine/internal/remote"
@@ -99,5 +100,34 @@ func TestActionPermanentDeleteAndTrashRejection(t *testing.T) {
 	items, err := s.ListTrash()
 	if err != nil || len(items) != 0 {
 		t.Fatalf("unexpected trash: %+v %v", items, err)
+	}
+}
+
+func TestActionStreamedMergeBody(t *testing.T) {
+	s, err := store.Open(store.Options{Path: t.TempDir(), Volume: "00112233-4455-4677-8899-aabbccddeeff", Identity: "stream-merge"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	handler := actionHandler(s, func() {}, func(w http.ResponseWriter, status int, v any) { w.WriteHeader(status); json.NewEncoder(w).Encode(v) })
+	call := func(target, kind, draft string) (int, string) {
+		r := httptest.NewRequest(http.MethodPost, target, strings.NewReader(draft))
+		r.Header.Set("Content-Type", kind)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w.Code, w.Body.String()
+	}
+	large := strings.Repeat("x", (1<<20)+1)
+	target := "/v1/action?action=mergeText&operationID=12345678-1234-4234-8234-123456789abc&serverSHA256=" + strings.Repeat("0", 64) + "&localSHA256=" + strings.Repeat("1", 64)
+	// Validate an invalid byte after the former ceiling. The valid counterpart
+	// reaches lookup and fails only because this store has no pending conflict.
+	if code, body := call(target, "text/plain; charset=utf-8", large+"\xff"); code != 409 || !strings.Contains(body, `"code":"invalid"`) {
+		t.Fatalf("invalid draft: %d %s", code, body)
+	}
+	if code, body := call(target, "text/plain; charset=utf-8", large); code != 409 || !strings.Contains(body, "no rows") {
+		t.Fatalf("large merge: %d %s", code, body)
+	}
+	if code, _ := call("/v1/action", "application/json", `{"action":"sync","path":"`+large+`"}`); code != 400 {
+		t.Fatalf("unrelated oversized request: %d", code)
 	}
 }

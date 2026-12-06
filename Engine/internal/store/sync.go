@@ -516,7 +516,7 @@ func (s *Store) checkBaseline(ctx context.Context, b remote.Backend, p string, b
 	if !sameVersion(base, v) {
 		return remote.ErrConflict
 	}
-	if !base.IsDir && base.Size <= 1<<20 && !(strong(base) && strong(v)) {
+	if !base.IsDir && (base.Size <= 1<<20 || base.Hash != "") && !(strong(base) && strong(v)) {
 		if base.Hash == "" {
 			return fmt.Errorf("缺少可靠基准哈希，已停止覆盖: %w", remote.ErrConflict)
 		}
@@ -1451,6 +1451,10 @@ func redirectConflictOperations(tx *sql.Tx, rootID int64, originalID, recoveryID
 }
 
 func (s *Store) Resolve(id, resolution string) error {
+	return s.resolve(id, resolution, nil, "")
+}
+
+func (s *Store) resolve(id, resolution string, reviewed *imagePair, serverHash string) error {
 	if resolution != "keepBoth" && resolution != "keepLocal" && resolution != "keepRemote" {
 		return errors.New("请选择保留双方、保留本地或保留远端")
 	}
@@ -1485,6 +1489,11 @@ func (s *Store) Resolve(id, resolution string) error {
 	if resolution != "keepLocal" {
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		if reviewed != nil {
+			if e := reviewed.checkLocked(s, id); e != nil {
+				return e
+			}
+		}
 		_, e = s.db.Exec(`UPDATE ops SET state='resolved' WHERE id=? AND state='conflict'`, id)
 		if e == nil && resolution == "keepRemote" {
 			s.lastError = "已保留远端内容；独立的本地冲突副本仍保留"
@@ -1590,6 +1599,15 @@ func (s *Store) Resolve(id, resolution string) error {
 	if original.Dir {
 		return errors.New("远端原路径是目录，已保留本地文件副本")
 	}
+	if reviewed != nil {
+		if e := reviewed.checkLocked(s, id); e != nil {
+			return e
+		}
+		if e := s.editable(); e != nil {
+			return e
+		}
+		original.Base.Hash = serverHash
+	}
 	tx, e := s.db.Begin()
 	if e != nil {
 		return e
@@ -1624,15 +1642,19 @@ func journalSnapshot(tx *sql.Tx, node, generation int64, p string, size int64) e
 		return e
 	}
 	defer f.Close()
-	if _, e = tx.Exec(`INSERT INTO chunks(node,generation,offset,length) VALUES(?,?,-1,0)`, node, generation); e != nil {
+	return journalReader(tx, node, generation, f, size)
+}
+
+func journalReader(tx *sql.Tx, node, generation int64, r io.Reader, size int64) error {
+	if _, e := tx.Exec(`INSERT INTO chunks(node,generation,offset,length) VALUES(?,?,-1,0)`, node, generation); e != nil {
 		return e
 	}
 	buf := make([]byte, 256<<10)
 	var offset int64
 	for {
-		count, readErr := f.Read(buf)
+		count, readErr := r.Read(buf)
 		if count > 0 {
-			if _, e = tx.Exec(`INSERT INTO chunks(node,generation,offset,length,data) VALUES(?,?,?,?,?)`, node, generation, offset, count, buf[:count]); e != nil {
+			if _, e := tx.Exec(`INSERT INTO chunks(node,generation,offset,length,data) VALUES(?,?,?,?,?)`, node, generation, offset, count, buf[:count]); e != nil {
 				return e
 			}
 			offset += int64(count)

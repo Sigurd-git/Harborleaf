@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import json
 import os
@@ -10,9 +11,9 @@ import uuid
 from pathlib import Path
 from unittest.mock import patch
 
-from harborleaf_gui import app, conflicts
+from harborleaf_gui import app, conflicts, image_review
 from harborleaf_gui.backend import Connection, ProfileStore, Service, ServiceError, mount_entry, private_json
-from gi.repository import Gio, GLib, Gtk
+from gi.repository import GdkPixbuf, Gio, GLib, Gtk
 
 REPO = Path(os.environ["HARBORLEAF_GUI_REPO"])
 PACKAGE = Path(os.environ["HARBORLEAF_GUI_PACKAGE"])
@@ -141,28 +142,32 @@ class IsolatedDesktop(unittest.TestCase):
         dialog.openssh.set_active(False)
         self.assertTrue(dialog.entries["password"].get_visible())
         dialog.response(Gtk.ResponseType.CANCEL)
-        def languages(widget):
-            if isinstance(widget, Gtk.ComboBoxText) and widget.get_active_id() == "system":
-                return widget
+        def controls(widget):
+            yield widget
             if isinstance(widget, Gtk.Container):
                 for child in widget.get_children():
-                    if chooser := languages(child):
-                        return chooser
-            return None
+                    yield from controls(child)
 
         def select_language():
             settings = next(dialog for dialog in Gtk.Window.list_toplevels()
                             if isinstance(dialog, Gtk.Dialog) and dialog.get_transient_for() == window)
-            chooser = languages(settings)
-            if chooser:
-                chooser.set_active_id("zh-Hans")
-            settings.response(Gtk.ResponseType.OK if chooser else Gtk.ResponseType.CANCEL)
+            inputs = list(controls(settings))
+            chooser = next(widget for widget in inputs if isinstance(widget, Gtk.ComboBoxText)
+                           and widget.get_active_id() == "system")
+            chooser.set_active_id("zh-Hans")
+            ids = {"Claude model": "claude-sonnet-4-6", "Codex model": "gpt-5.4-mini"}
+            entries = {widget.get_accessible().get_name(): widget for widget in inputs if isinstance(widget, Gtk.Entry)}
+            for name, model in ids.items():
+                entries[name].set_text(model)
+            settings.response(Gtk.ResponseType.OK)
             return GLib.SOURCE_REMOVE
 
         GLib.idle_add(select_language)
         window.settings()
         self.assertEqual(window.settings_button.get_tooltip_text(), "设置")
         self.assertEqual(self.store.preferences()["language"], "zh-Hans")
+        self.assertEqual(self.store.preferences()["claude_model"], "claude-sonnet-4-6")
+        self.assertEqual(self.store.preferences()["codex_model"], "gpt-5.4-mini")
         self.assertEqual(self.store.settings.stat().st_mode & 0o777, 0o600)
 
     def test_mount_ownership_and_private_profiles(self):
@@ -212,9 +217,12 @@ class IsolatedDesktop(unittest.TestCase):
             self.service.test_profile(self.store.profile(connection))
 
     def test_offline_upload_conflict_and_merge(self):
-        original = b"Shared heading\nFirst draft\n"
-        local = b"Shared heading\nEdited while offline\n"
-        server = b"Shared heading\nIndependent server edit\n"
+        beginning = ("Shared heading 数据\n" * 3600).encode()
+        ending = "\nFinal section 必须保留。\n".encode()
+        original = beginning + b"First draft\n" + ending
+        local = beginning + "".join(f"Local edit {line} 本机内容\n" for line in range(650)).encode() + ending
+        server = beginning + "".join(f"Remote edit {line} 服务器资料\n" for line in range(650)).encode() + ending
+        self.assertGreater(min(len(server), len(local)), 48 * 1024)
         (self.remote / "project.txt").write_bytes(original)
         fixture, port, host_key, client_key, _, options = self.openssh_fixture()
         connection = self.new_connection(options)
@@ -295,7 +303,9 @@ class IsolatedDesktop(unittest.TestCase):
         else:
             source = conflicts.evidence(self.service, connection, item["id"])
         self.assertEqual((source.server, source.local), (server, local))
-        draft = self.local_ai_reply(source)
+        draft = self.large_local_ai_reply(source)
+        self.assertTrue(draft.text.encode().startswith(beginning))
+        self.assertTrue(draft.text.encode().endswith(ending))
         self.assertEqual((draft.missing_server, draft.missing_local), (0, 0))
         with self.assertRaisesRegex(ServiceError, "conflict_changed"):
             self.service.action(connection, "mergeText", operationID=item["id"], merge={
@@ -314,7 +324,8 @@ class IsolatedDesktop(unittest.TestCase):
             wait_for(lambda: contents(self.remote / "project.txt") == draft.text.encode(), "sync approved merge")
         except AssertionError as error:
             snapshot = self.service.status(connection)
-            raise AssertionError(f"{error}. Fixture file: {contents(self.remote / 'project.txt')!r}; "
+            received = contents(self.remote / "project.txt")
+            raise AssertionError(f"{error}. Fixture received {len(received)} bytes; "
                                  f"service status: {snapshot}") from error
         if not CONTROL_ONLY:
             self.assertEqual((connection.mount / item["conflictCopy"]["path"]).read_bytes(), local)
@@ -322,13 +333,39 @@ class IsolatedDesktop(unittest.TestCase):
         self.disconnect(connection)
         self.assertFalse(self.service.is_mounted(connection))
 
+    def large_local_ai_reply(self, source):
+        executable = self.root / "codex"
+        calls = self.root / "model-pages"
+        executable.write_text(
+            "#!/usr/bin/python3\n"
+            "import json, pathlib, sys\n"
+            "flag = '-m' if '-m' in sys.argv else '--model'\n"
+            "assert sys.argv[sys.argv.index(flag) + 1] == 'gpt-5.4-mini'\n"
+            "payload = json.loads(sys.stdin.read().rsplit('\\n\\n', 1)[-1])\n"
+            f"with pathlib.Path({str(calls)!r}).open('a') as output:\n"
+            "    output.write('page\\n')\n"
+            "server = payload['server']\n"
+            "if server and payload['local'] and not server.endswith('\\n'):\n"
+            "    server += '\\n'\n"
+            "answer = dict(summary='Kept both changes', reasons=['Merged section'], merged=server + payload['local'])\n"
+            "pathlib.Path(sys.argv[sys.argv.index('-o') + 1]).write_text(json.dumps(answer))\n"
+            "print(json.dumps({'type': 'turn.completed'}))\n"
+        )
+        executable.chmod(0o700)
+        with patch.object(conflicts, "tool_path", return_value=str(executable)):
+            result = conflicts.ask("codex", source, "en", merge=True, model="gpt-5.4-mini", binary=self.service.binary)
+        self.assertGreater(len(calls.read_text().splitlines()), 1)
+        return result
+
     def local_ai_reply(self, source, provider="codex"):
         expected = source.server.decode() + source.local.decode().split("\n", 1)[1]
         executable = self.root / provider
+        model = "claude-sonnet-4-6" if provider == "claude" else "gpt-5.4-mini"
         executable.write_text(
             "#!/usr/bin/python3\n"
             "import json, pathlib, sys\n"
             "payload = sys.stdin.read()\n"
+            f"assert sys.argv[sys.argv.index('--model') + 1] == {model!r}\n"
             "assert 'Independent server edit' in payload and 'Edited while offline' in payload\n"
             f"answer = {dict(summary='Kept both changes', notes=[], merged=expected)!r}\n"
             "if '--output-schema' in sys.argv:\n"
@@ -341,7 +378,7 @@ class IsolatedDesktop(unittest.TestCase):
         )
         executable.chmod(0o700)
         with patch.object(conflicts, "tool_path", return_value=str(executable)):
-            return conflicts.ask(provider, source, "en", merge=True)
+            return conflicts.ask(provider, source, "en", merge=True, model=model)
 
     def test_ai_review_validates_both_provider_replies_and_detects_stale_text(self):
         connection = Connection(str(uuid.uuid4()), "Fixture share", self.root / "stale")
@@ -363,6 +400,73 @@ class IsolatedDesktop(unittest.TestCase):
             with self.assertRaisesRegex(ServiceError, "conflict_changed"):
                 conflicts.save_merge(self.service, connection, source, output)
             self.assertEqual((connection.mount / "project.txt").read_bytes(), source.server)
+
+    def test_image_review_requires_consent_and_uses_reviewed_hashes(self):
+        window = self.window()
+        window.pref.update(ai_enabled=True, provider="codex", codex_model="gpt-5.4-mini")
+        connection = Connection(str(uuid.uuid4()), "Fixture share", self.root / "images")
+        item = {"id": "image-test", "kind": "move", "path": "old.png",
+                "conflictOriginal": {"path": "figure.png", "complete": True, "size": 2048, "modifiedAt": 1700000000},
+                "conflictCopy": {"path": "figure (conflict).png", "complete": True, "size": 0, "modifiedAt": 0}}
+        self.assertTrue(image_review.available(item))
+        self.assertFalse(image_review.available({**item, "kind": "delete"}))
+        fallback = image_review.fallback_evidence(window.t, item)
+        self.assertIn("2.0 KiB", " ".join(fallback.split()))
+        self.assertIn("File modified: Unavailable", fallback)
+        self.assertNotIn("1970", fallback)
+
+        def preview(color):
+            pixbuf = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, 20, 10)
+            pixbuf.fill(color)
+            _, data = pixbuf.save_to_bufferv("png", [], [])
+            return base64.b64encode(data).decode()
+
+        server = {"previewPNG": preview(0xFFFFFFFF), "width": 20, "height": 10, "format": "png",
+                  "hasTransparency": False, "modifiedAt": 1700000000, "sha256": "a" * 64}
+        local = {**server, "previewPNG": preview(0x226666FF), "capturedAt": "2024-01-01 12:00:00 (EXIF)",
+                 "modifiedAt": 0, "sha256": "b" * 64}
+        local_evidence = image_review.evidence_text(window.t, local)
+        self.assertIn(local["capturedAt"], local_evidence)
+        self.assertIn("File modified: Unavailable", local_evidence)
+        review = {"server": server, "local": local, "differencePNG": preview(0xFF00FFFF),
+                  "compared": True, "changedPixels": 200, "totalPixels": 200}
+        recommendation = {"recommendation": "undecided", "summary": "Review both versions.", "reasons": []}
+        with patch.object(self.service, "action", return_value={"review": review}) as action, \
+             patch.object(window, "_read_only", return_value=False), \
+             patch.object(window, "_message", side_effect=(False, True)) as consent, \
+             patch.object(image_review, "ask", return_value=recommendation) as ask:
+            window.compare_images(connection, item)
+            dialog = wait_for(lambda: next((entry for entry in Gtk.Window.list_toplevels()
+                                            if isinstance(entry, image_review.ImageDialog) and entry.is_visible()), None),
+                              "open image review", tick=events)
+            self.addCleanup(dialog.destroy)
+            self.assertEqual([image.get_pixbuf().get_width() for image, _ in dialog.views], [320, 320, 320])
+            dialog.set_zoom(200)
+            self.assertEqual([image.get_pixbuf().get_width() for image, _ in dialog.views], [640, 640, 640])
+            self.assertEqual(dialog.overlay_view.get_pixbuf().get_width(), 640)
+            dialog.opacity.set_value(0)
+            self.assertEqual(dialog.overlay_view.get_pixbuf().get_pixels(), dialog.views[0][0].get_pixbuf().get_pixels())
+            dialog.opacity.set_value(100)
+            self.assertEqual(dialog.overlay_view.get_pixbuf().get_pixels(), dialog.views[1][0].get_pixbuf().get_pixels())
+            uneven = {**review, "local": {**local, "width": 10}, "compared": False}
+            different_sizes = image_review.ImageDialog(window, window.t, item["conflictOriginal"]["path"], uneven,
+                                                        allow_resolve=False, allow_ai=False)
+            self.assertIsNone(different_sizes.overlay_sources)
+            self.assertIsNone(different_sizes.difference_view)
+            different_sizes.destroy()
+            dialog.response(dialog.advice_response)
+            self.assertIn("GPS data", consent.call_args.args[1])
+            ask.assert_not_called()
+            dialog.response(dialog.advice_response)
+            wait_for(lambda: dialog.advice.get_text().startswith("Image advice:"), "show image advice", tick=events)
+            self.assertIn("Unsure which version to keep", dialog.advice.get_text())
+            ask.assert_called_once_with(self.service.binary, "codex", review, "en", model="gpt-5.4-mini")
+            action.assert_called_once_with(connection, "reviewImages", operationID=item["id"])
+            remote_response = next(response for response, choice in dialog.choices.items() if choice == "keepRemote")
+            dialog.response(remote_response)
+            wait_for(lambda: action.call_count == 2, "record reviewed image decision", tick=events)
+            action.assert_called_with(connection, "resolveImages", operationID=item["id"], resolution="keepRemote",
+                                      serverSHA256=server["sha256"], localSHA256=local["sha256"])
 
     def test_release_launcher_and_desktop_registration(self):
         layout = self.root / "Harborleaf 100%"

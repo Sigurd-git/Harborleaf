@@ -28,8 +28,12 @@ Host keys must already be trusted. Verify a new host key in a terminal first. If
 
 In **Files**, right-click an item and choose **Download for Offline Use**, or choose **Keep This Folder Offline**. Wait for the status to show that the item is downloaded. Open files from Harborleaf or your file manager. Edits to downloaded files can be queued while the server is offline. Use **Transfers** to pause, resume, retry, or export pending changes. Disconnect from Harborleaf when you want to unmount cleanly. Closing only the window keeps mounted connections running.
 
+## Compare image conflicts
+
+In **Conflicts**, choose **Compare Images…** for static PNG and JPEG files. Zoom both previews together, or compare equal-sized versions using the overlay and pixel difference views. Modification, capture and creation times are listed separately. **Decide Later** leaves the conflict open. Asking AI requires confirmation to send the two metadata-stripped previews, dimensions, pixel differences and available times. Choosing a version checks both original files again.
+
 ## Review a conflict with AI
 
-In **Settings**, enable **AI Conflict Suggestions** and select Claude or ChatGPT / Codex. Install and sign in to the corresponding CLI in a terminal. In **Conflicts**, select **Ask AI** for a recommendation or **Draft a Merge** for a proposed file. Harborleaf asks before sending the selected filename and up to 48 KiB from each UTF-8 text version. Review the draft and compare both originals before confirming. Harborleaf checks that both versions still match the reviewed content and preserves the previous local version as a separate file.
+In **Settings**, enable **AI Conflict Suggestions** and select Claude or ChatGPT / Codex. Pick a preset or enter a model ID for each provider. Install and sign in to the corresponding CLI in a terminal. In **Conflicts**, select **Ask AI** for a recommendation or **Draft a Merge** for a proposed file. Harborleaf asks before sending text for review. It processes the differences in long inputs in sections and offers a draft after all sections succeed. Review the draft and compare both originals before confirming. Harborleaf checks that both versions still match the reviewed content and preserves the previous local version as a separate file.
 
 **Settings → Language** offers System Language, English, and Simplified Chinese.

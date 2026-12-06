@@ -6,9 +6,11 @@ struct OfflineAction: Codable, Sendable {
     var source: String?
     var operationID: String?
     var resolution: String?
+    var serverSHA256: String?
+    var localSHA256: String?
 
     func validate() throws {
-        guard ["pin", "unpin", "evict", "pause", "resume", "retry", "sync", "import", "resolve", "flush", "shutdown", "delete", "restore", "export"].contains(action) else {
+        guard ["pin", "unpin", "evict", "pause", "resume", "retry", "sync", "import", "resolve", "flush", "shutdown", "delete", "restore", "export", "reviewImages", "resolveImages"].contains(action) else {
             throw HarborleafError.invalid(L("未知离线服务操作。"))
         }
         if action == "export" {
@@ -32,6 +34,13 @@ struct OfflineAction: Codable, Sendable {
                 throw HarborleafError.invalid(L("导入源必须是本地绝对路径。"))
             }
         } else if source != nil { throw HarborleafError.invalid(L("只有导入操作接受本地源路径。")) }
+        if ["reviewImages", "resolveImages"].contains(action) {
+            guard let operationID, UUID(uuidString: operationID) != nil else { throw FileIntegrationError.invalidRequest }
+            if action == "resolveImages" {
+                guard ["keepLocal", "keepRemote", "keepBoth"].contains(resolution ?? ""),
+                      [serverSHA256, localSHA256].allSatisfy({ $0?.count == 64 && $0!.allSatisfy({ $0.isHexDigit }) }) else { throw FileIntegrationError.invalidRequest }
+            }
+        }
         if action == "resolve" {
             guard let operationID, UUID(uuidString: operationID) != nil,
                   let resolution, !resolution.isEmpty, resolution.count <= 64,
@@ -103,6 +112,8 @@ struct OfflineControl: Sendable {
                 case "identity_changed": throw HarborleafError.invalid(L("SSH 设置和上次连接时仍然不一样，所以还不能继续同步。如果只是换了计算节点、文件夹还是原来那个，请选“核对并恢复同步”。"))
                 case "exists": throw FileIntegrationError.collision
                 case "needs_network": throw FileIntegrationError.needsNetwork
+                case "image_unavailable": throw HarborleafError.engine(L("无法读取图片。请确认图片完整且格式受支持，或在 Finder 中查看。"))
+                case "conflict_changed": throw HarborleafError.engine(L("图片版本已经变化，请重新比较后再选择。"))
                 case "busy": throw FileIntegrationError.busy
                 case "forbidden": throw FileIntegrationError.forbidden
                 case "read_only": throw FileIntegrationError.readOnly
@@ -134,10 +145,44 @@ struct OfflineControl: Sendable {
     func action(_ action: OfflineAction) async throws -> CacheEvictionResult? {
         try action.validate()
         _ = try await status()
-        let timeout: TimeInterval = ["import", "delete", "evict"].contains(action.action) ? 1800 : (action.action == "resume" ? 30 : 5)
+        let timeout: TimeInterval = ["import", "delete", "evict"].contains(action.action) ? 1800 : (action.action == "resolveImages" ? 180 : (action.action == "resume" ? 30 : 5))
         let result: ActionResult = try await call("action", body: JSONEncoder().encode(action), timeout: timeout)
         guard result.ok else { throw HarborleafError.engine(L("离线服务未确认操作成功。")) }
         return result.eviction
+    }
+
+    func applyTextMerge(_ operationID: String, serverHash: String, localHash: String, text: String) async throws {
+        guard UUID(uuidString: operationID) != nil,
+              [serverHash, localHash].allSatisfy({ $0.count == 64 && $0.allSatisfy(\.isHexDigit) }) else { throw FileIntegrationError.invalidRequest }
+        _ = try await status()
+        var request = try request("action", body: Data(), timeout: 1800)
+        var components = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "action", value: "mergeText"), URLQueryItem(name: "operationID", value: operationID),
+                                 URLQueryItem(name: "serverSHA256", value: serverHash), URLQueryItem(name: "localSHA256", value: localHash)]
+        request.url = components.url; request.httpBody = nil
+        request.setValue("text/plain; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("merge.txt")
+        guard FileManager.default.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600]) else { throw FileIntegrationError.invalidRequest }
+        try Data(text.utf8).write(to: file)
+        let (data, response) = try await session.upload(for: request, fromFile: file)
+        guard let http = response as? HTTPURLResponse, http.url?.host == "127.0.0.1", http.url?.port == Int(port),
+              (200..<300).contains(http.statusCode), data.count <= 16_777_216,
+              let result = try? JSONDecoder().decode(ActionResult.self, from: data), result.ok else {
+            throw HarborleafError.engine(L("未能保存合并稿，文件可能已变化或服务不支持此操作。请重新比较后重试。"))
+        }
+    }
+
+    func reviewImages(_ operationID: String) async throws -> ImageReview {
+        let action = OfflineAction(action: "reviewImages", operationID: operationID)
+        try action.validate()
+        _ = try await status()
+        struct Result: Decodable { let ok: Bool; let review: ImageReview? }
+        let result: Result = try await call("action", body: JSONEncoder().encode(action), timeout: 180)
+        guard result.ok, let review = result.review else { throw FileIntegrationError.invalidResponse }
+        return review
     }
 
     func exportChanges(to parent: URL) async throws -> OfflineExportReceipt {

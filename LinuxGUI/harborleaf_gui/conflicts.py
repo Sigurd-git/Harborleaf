@@ -14,7 +14,7 @@ from pathlib import Path
 
 from .backend import ServiceError, filesystem_path
 
-TEXT_LIMIT = 48 * 1024
+SINGLE_REQUEST_BYTES = 48 * 1024
 OUTPUT_LIMIT = 1024 * 1024
 CODEX_FEATURES = (
     "shell_tool", "unified_exec", "unified_exec_tty", "code_mode_host", "apps", "plugins", "remote_plugin",
@@ -69,7 +69,7 @@ def _safe_file(root, relative):
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         metadata = os.fstat(descriptor)
-        if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > TEXT_LIMIT:
+        if not stat.S_ISREG(metadata.st_mode):
             raise ServiceError("ai_needs_text")
         return os.fdopen(descriptor, "rb")
     except Exception:
@@ -78,8 +78,8 @@ def _safe_file(root, relative):
 
 
 def _read(stream):
-    data = stream.read(TEXT_LIMIT + 1)
-    if len(data) > TEXT_LIMIT or b"\x00" in data:
+    data = stream.read()
+    if b"\x00" in data:
         raise ServiceError("ai_needs_text")
     try:
         data.decode("utf-8")
@@ -99,7 +99,7 @@ def evidence(service, connection, operation_id):
     versions = [item.get("conflictOriginal"), item.get("conflictCopy")]
     for index, side in enumerate(versions):
         available = side and (side.get("complete") or (index == 0 and snapshot.get("online")))
-        if not available or side.get("isDirectory") or side.get("size", 0) > TEXT_LIMIT:
+        if not available or side.get("isDirectory"):
             raise ServiceError("ai_needs_text")
     with _safe_file(connection.mount, versions[0]["path"]) as server, _safe_file(connection.mount, versions[1]["path"]) as local:
         return Evidence(item, _read(server), _read(local))
@@ -138,7 +138,12 @@ def _reply(provider, directory, log):
         raise ServiceError("ai_failed") from cause
 
 
-def ask(provider, source, language, *, merge):
+def ask(provider, source, language, *, merge, model="", binary=None):
+    if max(len(source.server), len(source.local)) > SINGLE_REQUEST_BYTES:
+        if binary is None:
+            raise ServiceError("ai_unavailable")
+        return _ask_long(binary, provider, source, language, merge=merge, model=model)
+
     executable = tool_path(provider)
     if not executable:
         raise ServiceError("ai_unavailable")
@@ -162,12 +167,14 @@ def ask(provider, source, language, *, merge):
             if provider == "claude":
                 arguments = ["-p", "--output-format", "json", "--json-schema", json.dumps(schema), "--tools", "",
                              "--safe-mode", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence",
-                             "--model", "sonnet", "--system-prompt", system]
+                             "--model", model or "sonnet", "--system-prompt", system]
             else:
                 schema_file = directory / "schema.json"
                 schema_file.write_text(json.dumps(schema))
                 arguments = ["exec", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "--ephemeral",
                              "--sandbox", "read-only", "--color", "never", "--json", "-c", 'web_search="disabled"']
+                if model:
+                    arguments.extend(("--model", model))
                 for feature in CODEX_FEATURES:
                     arguments.extend(("-c", f"features.{feature}=false"))
                 arguments.extend(("--output-schema", str(schema_file), "-o", str(directory / "reply.json"),
@@ -203,14 +210,55 @@ def ask(provider, source, language, *, merge):
             raise ServiceError("ai_failed")
         return answer["recommendation"], summary[:1200], notes
     text = answer["merged"]
-    if not isinstance(text, str) or not text.strip() or "\x00" in text or len(text.encode()) > 2 * TEXT_LIMIT + 4096:
+    if not isinstance(text, str) or not text.strip() or "\x00" in text or len(text.encode()) > 2 * SINGLE_REQUEST_BYTES + 4096:
         raise ServiceError("ai_failed")
+    return _draft(source, text, summary, notes)
+
+
+def _draft(source, text, summary, notes):
     used = {line.strip() for line in text.splitlines() if line.strip()}
 
     def missing(payload):
         return sum(bool(line.strip()) and line.strip() not in used for line in payload.decode().splitlines())
 
     return Draft(text, summary[:1200], notes, missing(source.server), missing(source.local))
+
+
+def _ask_long(binary, provider, source, language, *, merge, model):
+    executable = tool_path(provider)
+    if not executable:
+        raise ServiceError("ai_unavailable")
+    args = [binary, "text-advice", "--provider", provider, "--tool", executable,
+            "--language", "zh" if language == "zh-Hans" else "en"]
+    if model:
+        args.extend(("--model", model))
+    if merge:
+        args.append("--merge")
+    payload = json.dumps({"server": source.server.decode("utf-8"), "local": source.local.decode("utf-8")},
+                         ensure_ascii=False).encode("utf-8")
+    try:
+        result = subprocess.run(args, input=payload, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                env=tool_environment())
+        if result.returncode:
+            raise ServiceError("ai_failed")
+        answer = json.loads(result.stdout)
+    except (OSError, ValueError) as cause:
+        raise ServiceError("ai_failed") from cause
+    if not isinstance(answer, dict):
+        raise ServiceError("ai_failed")
+    summary, reasons = answer.get("summary"), answer.get("reasons")
+    if not isinstance(summary, str) or not summary.strip() or not isinstance(reasons, list) or not all(isinstance(reason, str) for reason in reasons):
+        raise ServiceError("ai_failed")
+    notes = tuple(reason.strip()[:600] for reason in reasons[:5])
+    if merge:
+        text = answer.get("merged")
+        if not isinstance(text, str) or not text.strip() or "\x00" in text:
+            raise ServiceError("ai_failed")
+        return _draft(source, text, summary, notes)
+    recommendation = answer.get("recommendation")
+    if recommendation not in ("keepLocal", "keepRemote", "undecided"):
+        raise ServiceError("ai_failed")
+    return "keepBoth" if recommendation == "undecided" else recommendation, summary[:1200], notes
 
 
 def save_merge(service, connection, original, draft):

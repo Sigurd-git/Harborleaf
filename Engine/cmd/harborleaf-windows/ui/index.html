@@ -8,6 +8,8 @@
   <link rel="icon" href="icon.png">
   <link rel="stylesheet" href="style.css">
   <script defer src="app.js"></script>
+  <script defer src="paged-text.js"></script>
+  <script defer src="image-review.js"></script>
 </head>
 <body>
   <div class="workspace">
@@ -93,6 +95,19 @@
         <label class="field"><span data-copy="language"></span>
           <select name="language"><option value="system" data-copy="systemLanguage"></option><option lang="en" value="en">English</option><option lang="zh-CN" value="zh">简体中文</option></select>
         </label>
+        <label class="field"><span data-copy="aiProvider"></span>
+          <select name="aiProvider"><option value="codex">ChatGPT / Codex</option><option value="claude">Claude</option></select>
+        </label>
+        <label class="field"><span data-copy="claudeModel"></span>
+          <input name="claudeModel" list="claude-models" spellcheck="false" autocomplete="off" data-model-input>
+        </label>
+        <datalist id="claude-models"><option value="sonnet"></option><option value="opus"></option><option value="haiku"></option></datalist>
+        <label class="field"><span data-copy="codexModel"></span>
+          <input name="codexModel" list="codex-models" spellcheck="false" autocomplete="off" data-model-input>
+        </label>
+        <datalist id="codex-models"><option value="gpt-5.4"></option><option value="gpt-5.3-codex"></option></datalist>
+        <p class="field-note" data-copy="modelHint"></p>
+        <p id="settings-feedback" class="dialog-feedback error" role="status"></p>
       </div>
       <footer class="dialog-actions end"><button class="quiet" type="button" data-close="settings-dialog" data-copy="cancel"></button><button class="primary" type="submit" data-copy="save"></button></footer>
     </form>
@@ -105,6 +120,39 @@
     </form>
   </dialog>
 
+  <dialog id="image-dialog" aria-labelledby="image-title">
+    <header class="dialog-heading"><div class="tile teal" data-icon="files"></div><div><h2 id="image-title" data-copy="compareImages"></h2><p id="image-file"></p></div></header>
+    <div class="dialog-body">
+      <div class="image-controls">
+        <label><span data-copy="imageView"></span>
+          <select id="image-mode"><option value="side" data-copy="sideBySide"></option><option value="overlay" data-copy="imageOverlay"></option><option value="difference" data-copy="pixelDifference"></option></select>
+        </label>
+        <label><span data-copy="zoom"></span>
+          <select id="image-zoom"><option value="1" data-copy="fitImage"></option><option value="2">2×</option><option value="4">4×</option></select>
+        </label>
+      </div>
+      <div id="image-panes" class="image-panes" data-zoom="1"></div>
+      <p class="field-note" data-copy="previewLimit"></p>
+      <div id="image-details" class="image-details"></div>
+      <p id="image-facts"></p>
+      <div class="image-ai">
+        <div class="button-group">
+          <span id="image-model"></span>
+          <button type="button" id="image-ask" class="secondary" data-copy="imageAsk"></button>
+        </div>
+        <div id="image-advice" aria-live="polite"></div>
+      </div>
+    </div>
+    <footer class="dialog-actions">
+      <button type="button" class="quiet" data-close="image-dialog" data-copy="decideLater"></button>
+      <div class="button-group">
+        <button type="button" class="secondary" data-image-choice="keepBoth" data-copy="keepBoth"></button>
+        <button type="button" class="secondary" data-image-choice="keepRemote" data-copy="useRemote"></button>
+        <button type="button" class="secondary" data-image-choice="keepLocal" data-copy="useLocal"></button>
+      </div>
+    </footer>
+  </dialog>
+
   <dialog id="merge-dialog" class="merge-dialog" aria-labelledby="merge-title">
     <form id="merge-form">
       <header class="dialog-heading"><div class="tile teal" data-icon="files"></div><div><h2 id="merge-title" data-copy="reviewMerge"></h2><p id="merge-file"></p></div></header>
@@ -113,7 +161,17 @@
           <label class="field"><span data-copy="serverVersion"></span><textarea id="server-text" readonly rows="7"></textarea></label>
           <label class="field"><span data-copy="localVersion"></span><textarea id="local-text" readonly rows="7"></textarea></label>
         </div>
-        <label class="field"><span data-copy="mergedDraft"></span><textarea id="merge-text" required rows="7" maxlength="100000"></textarea></label>
+        <div class="button-group">
+          <span id="text-model"></span>
+          <button id="text-ask" type="button" class="secondary" data-copy="imageAsk"></button>
+          <button id="text-draft" type="button" class="secondary" data-copy="askTextDraft"></button>
+        </div>
+        <div id="text-advice" aria-live="polite"></div>
+        <div id="text-proposal" hidden>
+          <label class="field"><span data-copy="proposedDraft"></span><textarea id="ai-text-draft" readonly rows="6"></textarea></label>
+          <button id="use-text-draft" type="button" class="secondary" data-copy="copyDraft"></button>
+        </div>
+        <label class="field"><span data-copy="mergedDraft"></span><textarea id="merge-text" rows="7"></textarea></label>
         <p class="field-note" data-copy="mergeHint"></p>
       </div>
       <footer class="dialog-actions end"><button class="quiet" type="button" data-close="merge-dialog" data-copy="cancel"></button><button class="primary" type="submit" data-copy="saveMerge"></button></footer>

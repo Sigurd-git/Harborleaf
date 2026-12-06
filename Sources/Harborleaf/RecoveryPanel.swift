@@ -239,6 +239,7 @@ struct ConflictDetails: View {
     /// The two versions as they were when the replacement dialog opened.
     @State private var overwriteBasis = ""
     @State private var showingMerge = false
+    @State private var showingImages = false
 
     init(model: AppModel, profile: ConnectionProfile, snapshot: MountSnapshot, item: OfflineTransfer) {
         self.model = model; self.profile = profile; self.snapshot = snapshot; self.item = item
@@ -280,7 +281,12 @@ struct ConflictDetails: View {
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
-            adviceView
+            if AppModel.isImageConflict(item) {
+                Button { showingImages = true } label: { Label(L("比较图片并选择…"), systemImage: "photo.on.rectangle") }
+                    .disabled(snapshot.phase != .mounted || model.isBusy(profile.id))
+            } else if !AppModel.isImageFile(item) {
+                adviceView
+            }
             HStack(spacing: 8) {
                 Button(isDelete ? L("保留服务器上的文件") : L("用服务器上的版本")) { resolve("keepRemote") }
                 Button(isDelete ? L("仍然删除…") : L("用这台 Mac 上的版本…")) { confirmOverwrite() }
@@ -302,10 +308,13 @@ struct ConflictDetails: View {
                         showingMerge = true
                     } label: { Label(L("让 \(settings.aiProvider.title) 把两个版本合在一起…"), systemImage: "arrow.triangle.merge") }
                         .controlSize(.small).disabled(unavailable != nil || model.isBusy(profile.id))
-                    Text(L("两边的修改都想留时用。先给你看合并结果，你同意后才保存。")).font(.caption).foregroundStyle(.secondary)
+                    Text(L("点击后会完整读取两个版本。长文本仅分段发送差异和附近的文字。请核对草稿后再保存。")).font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+        }
+        .sheet(isPresented: $showingImages) {
+            ImageConflictReview(model: model, profile: profile, snapshot: snapshot, item: item) { showingImages = false }
         }
         .sheet(isPresented: $showingMerge) {
             MergePreview(model: model, profile: profile, item: item) { showingMerge = false }
@@ -370,6 +379,7 @@ struct ConflictDetails: View {
                 ProgressView().controlSize(.small)
                 Text(usingAI ? L("正在请 \(settings.aiProvider.title) 看看这两个版本…") : L("正在比较两个版本…"))
                     .font(.caption).foregroundStyle(.secondary)
+                if usingAI { Button(L("取消")) { model.cancelAdvice(item) }.controlSize(.small) }
             }
         case .ready(let advice):
             adviceCard(advice)
@@ -396,6 +406,7 @@ struct ConflictDetails: View {
                 Button { model.requestAdvice(item, connectionID: profile.id, automatic: false) } label: {
                     Label(L("让 \(settings.aiProvider.title) 看看该留哪个"), systemImage: "sparkles")
                 }.controlSize(.small)
+                Text(L("主动询问大文本时，会完整读取两个版本，向 AI 分段发送差异及附近的文字。")).font(.caption).foregroundStyle(.secondary)
             } else {
                 SettingsLink { Label(L("拿不准？可以在设置里开启 AI 建议"), systemImage: "sparkles") }
                     .buttonStyle(.link).font(.caption)
@@ -428,7 +439,7 @@ struct ConflictDetails: View {
                 Spacer(minLength: 0)
             }.padding(.top, 2)
             Text(fromAI == nil ? L("由 Harborleaf 在这台 Mac 上比较得出，没有发送任何内容。")
-                 : L("AI 的判断可能出错。你点“同意”之后才会处理；不同意就用下面的按钮自己选。"))
+                 : L("自动建议可能只基于开头节选；主动询问大文本会读取完整版本。AI 可能出错，请自行核对后选择。"))
                 .font(.caption2).foregroundStyle(.tertiary).fixedSize(horizontal: false, vertical: true)
         }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -491,7 +502,7 @@ struct MergePreview: View {
             case .loading, .none:
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
-                    Text(L("正在请 \(settings.aiProvider.title) 合并，通常需要十几秒。两个版本的文字已发送给它。"))
+                    Text(L("正在读取完整版本并请 \(settings.aiProvider.title) 合并。大文件可能需要更长时间，内容可能分多次发送。"))
                 }.foregroundStyle(.secondary)
                 Spacer()
             }

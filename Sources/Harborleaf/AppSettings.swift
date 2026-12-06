@@ -16,6 +16,8 @@ final class AppSettings: ObservableObject {
     /// Off until the user turns it on: asking an AI sends file names and text off this Mac.
     @Published private(set) var aiAdvice = UserDefaults.standard.bool(forKey: "aiAdviceEnabled")
     @Published private(set) var aiProvider = AIProvider(rawValue: UserDefaults.standard.string(forKey: "aiAdviceProvider") ?? "") ?? .claude
+    @Published private(set) var claudeModel = UserDefaults.standard.string(forKey: "aiClaudeModel") ?? "sonnet"
+    @Published private(set) var codexModel = UserDefaults.standard.string(forKey: "aiCodexModel") ?? ""
     @Published private(set) var aiAutomatic = UserDefaults.standard.object(forKey: "aiAdviceAutomatic") as? Bool ?? true
     /// Off unless switched on: a conflict copy identical to its original is cleared
     /// without asking. Clearing deletes the uploaded copy on the server too, so
@@ -68,6 +70,16 @@ final class AppSettings: ObservableObject {
     func setAIProvider(_ provider: AIProvider) {
         aiProvider = provider
         UserDefaults.standard.set(provider.rawValue, forKey: "aiAdviceProvider")
+    }
+
+    func aiModel(_ provider: AIProvider) -> String? {
+        let value = (provider == .claude ? claudeModel : codexModel).trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+
+    func setAIModel(_ value: String, provider: AIProvider) {
+        if provider == .claude { claudeModel = value } else { codexModel = value }
+        UserDefaults.standard.set(value, forKey: provider == .claude ? "aiClaudeModel" : "aiCodexModel")
     }
 
     func setAutoCleanIdentical(_ enabled: Bool) {
@@ -235,8 +247,19 @@ struct SettingsView: View {
                 Toggle(L("同一个文件两边都改了时，让 AI 帮我看看该留哪个"), isOn: Binding(get: { settings.aiAdvice }, set: { settings.setAIAdvice($0) }))
                 if settings.aiAdvice {
                     Picker(L("使用哪个 AI"), selection: Binding(get: { settings.aiProvider }, set: { settings.setAIProvider($0) })) {
-                        ForEach(AIProvider.allCases) { Text($0.title).tag($0) }
+                        ForEach(AIProvider.allCases) { Text($0 == .claude ? "Claude" : "ChatGPT / Codex").tag($0) }
                     }.pickerStyle(.segmented)
+                    HStack {
+                        Text(L("模型 ID"))
+                        TextField(settings.aiProvider == .claude ? L("留空使用 Sonnet") : L("留空使用 Codex 默认模型"), text: Binding(get: { settings.aiProvider == .claude ? settings.claudeModel : settings.codexModel }, set: { settings.setAIModel($0, provider: settings.aiProvider) }))
+                        Menu(L("模型预设")) {
+                            Button(L("默认")) { settings.setAIModel("", provider: settings.aiProvider) }
+                            Divider()
+                            ForEach(settings.aiProvider == .claude ? ["sonnet", "opus", "haiku"] : ["gpt-5.4", "gpt-5.4-mini", "gpt-5.3-codex"], id: \.self) { preset in
+                                Button(preset) { settings.setAIModel(preset, provider: settings.aiProvider) }
+                            }
+                        }
+                    }
                     aiStatus(settings.aiProvider)
                     Toggle(L("打开冲突页面时自动给出建议"), isOn: Binding(get: { settings.aiAutomatic }, set: { settings.setAIAutomatic($0) }))
                 }
@@ -248,7 +271,7 @@ struct SettingsView: View {
                     if settings.aiAdvice {
                         note(L("关闭“自动给出建议”后，需要你在每个冲突上点“让 AI 看看”才会发送。"))
                         Label {
-                            note(L("会发送给 \(settings.aiProvider.title) 的内容：这个文件的名称、大小、修改时间，以及两个版本里的文字（每个版本最多约 48 KB）。图片、图件等非文字文件只发送名称、大小和时间，不发送文件内容。其他文件不会被发送。"))
+                            note(L("会发送给 \(settings.aiProvider.title) 的内容：这个文件的名称、大小、修改时间，以及两个版本里的文字（自动建议可能只发送节选；短文本合并会发送全文，长文本会分段发送差异和附近的文字）。在图片比较窗口单独同意后，会发送两张去除嵌入元数据的预览图、尺寸、像素差异和可用的修改、拍摄、生成时间。"))
                         } icon: { Image(systemName: "hand.raised.fill").font(.caption).foregroundStyle(.secondary) }
                     }
                 }

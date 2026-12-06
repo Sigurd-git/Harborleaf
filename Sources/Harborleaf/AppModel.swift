@@ -69,11 +69,14 @@ final class AppModel: ObservableObject {
     /// shown or carried out while both versions are still exactly those.
     private var adviceBasis: [String: String] = [:]
     private var adviceQueue: Task<Void, Never>?
+    private var adviceTasks: [String: Task<Void, Never>] = [:]
     /// What was read of each conflict's two versions, kept for a later merge request.
     private var conflictEvidence: [String: ConflictEvidence] = [:]
     /// Merged texts waiting for the person's decision, by conflict.
     @Published private(set) var merges: [String: ConflictMergeState] = [:]
     private var mergeSources: [String: (basis: String, evidence: ConflictEvidence)] = [:]
+    private var mergeTasks: [String: Task<Void, Never>] = [:]
+    private var mergeRequests: [String: UUID] = [:]
     /// Identical conflict copies cleared automatically since the person last acknowledged it.
     @Published var cleanedCopies: [UUID: Int] = [:]
     private var automaticAdviceRequests = 0
@@ -363,7 +366,7 @@ final class AppModel: ObservableObject {
             // Keep advice across a brief disconnect; drop it once every connection reports and the conflict is gone.
             if snapshots.values.allSatisfy({ $0.phase == .mounted || $0.phase == .disconnected }) {
                 conflictAdvice.removeValue(forKey: key); adviceBasis.removeValue(forKey: key)
-                conflictEvidence.removeValue(forKey: key); merges.removeValue(forKey: key); mergeSources.removeValue(forKey: key)
+                conflictEvidence.removeValue(forKey: key); discardMerge(key)
             }
         }
         // Compared on this Mac without waiting for anyone to open the list; nothing is sent anywhere.
@@ -901,7 +904,7 @@ final class AppModel: ObservableObject {
         guard item.state == "conflict", let snapshot = snapshots[connectionID], snapshot.phase == .mounted,
               let profile = profiles.first(where: { $0.id == connectionID }) else { return }
         let basis = Self.adviceBasis(item)
-        let wantsAI = !background && settings.aiAdvice && (!automatic || (settings.aiAutomatic && automaticAdviceRequests < 40))
+        let wantsAI = !Self.isImageFile(item) && !background && settings.aiAdvice && (!automatic || (settings.aiAutomatic && automaticAdviceRequests < 40))
         if adviceBasis[item.id] == basis, let state = conflictAdvice[item.id] {
             if case .loading = state { return }
             if background { return }
@@ -915,11 +918,11 @@ final class AppModel: ObservableObject {
         let mountPath = snapshot.mountPath, previous = adviceQueue
         // While the server is reachable, a small version that is not downloaded yet may be fetched for comparison.
         let fetchLimit = snapshot.online ? ConflictEvidence.smallFetchLimit : 0
-        adviceQueue = Task { [weak self] in
+        let task = Task { [weak self] in
             await previous?.value
             // A result is recorded only for the versions it was asked about: a
             // newer request for the same file owns the entry from then on.
-            @MainActor func current() -> Bool { self?.adviceBasis[item.id] == basis && self?.conflictAdvice[item.id] != nil }
+            @MainActor func current() -> Bool { !Task.isCancelled && self?.adviceBasis[item.id] == basis && self?.conflictAdvice[item.id] != nil }
             guard current() else { return }
             let evidence = await ConflictEvidence.gather(item: item, mountPath: mountPath, allowsKeepLocal: allowsKeepLocal, fetchLimit: fetchLimit, timeout: 20)
             guard let self, current() else { return }
@@ -939,11 +942,66 @@ final class AppModel: ObservableObject {
                 return
             }
             let state: ConflictAdviceState?
-            do { state = .ready(try await ConflictAdvisor.advise(evidence: evidence, provider: provider, tool: tool)) }
+            do {
+                if !automatic, !item.isDirectory, item.kind != "delete",
+                   evidence.server?.isBinary == false, evidence.mine?.isBinary == false,
+                   max(evidence.server?.size ?? 0, evidence.mine?.size ?? 0) > 48 * 1024 {
+                    let full = await ConflictEvidence.gather(item: item, mountPath: mountPath, allowsKeepLocal: allowsKeepLocal,
+                        fetchLimit: snapshot.online ? Int64.max : 0, fullText: true, timeout: 1800)
+                    guard current(), let latest = await self.currentConflict(connectionID, operationID: item.id), Self.adviceBasis(latest) == basis else { return }
+                    if full.server?.text != nil, full.mine?.text != nil {
+                        guard let engine = self.engine else { throw HarborleafError.unavailable(L("请先连接。")) }
+                        state = .ready(try await engine.adviseLargeText(full, provider: provider, tool: tool, model: self.settings.aiModel(provider)))
+                    } else {
+                        state = .ready(try await ConflictAdvisor.advise(evidence: evidence, provider: provider, tool: tool, model: self.settings.aiModel(provider)))
+                    }
+                } else {
+                    state = .ready(try await ConflictAdvisor.advise(evidence: evidence, provider: provider, tool: tool, model: self.settings.aiModel(provider)))
+                }
+            }
             catch is CancellationError { state = nil }
             catch { state = .failed(error.localizedDescription) }
             if current() { self.conflictAdvice[item.id] = state }
         }
+        adviceQueue = task
+        adviceTasks[item.id] = task
+    }
+
+    func cancelAdvice(_ item: OfflineTransfer) {
+        adviceTasks.removeValue(forKey: item.id)?.cancel()
+        conflictAdvice[item.id] = .compared(.unknown)
+    }
+
+    static func isImageFile(_ item: OfflineTransfer) -> Bool {
+        guard !item.isDirectory, item.kind != "delete" else { return false }
+        return ["png", "jpg", "jpeg"].contains(((item.conflictOriginal?.path ?? item.path) as NSString).pathExtension.lowercased())
+    }
+
+    static func isImageConflict(_ item: OfflineTransfer) -> Bool {
+        guard ["upload", "move"].contains(item.kind), !item.isDirectory,
+              let original = item.conflictOriginal, let copy = item.conflictCopy,
+              !original.isDirectory, !copy.isDirectory else { return false }
+        return isImageFile(item)
+    }
+
+    func imageReview(_ id: UUID, operationID: String) async throws -> ImageReview {
+        guard let engine else { throw HarborleafError.unavailable(L("请先连接。")) }
+        return try await engine.reviewImages(id, operationID: operationID)
+    }
+
+    func imageAdvice(_ review: ImageReview, provider: AIProvider, modelID: String?) async throws -> ImageAdvice {
+        guard let engine, settings.aiAdvice, settings.aiProvider == provider else { throw HarborleafError.unavailable(L("请先在设置中启用并配置 AI 工具。")) }
+        guard let tool = await settings.aiTool(), settings.aiAdvice, settings.aiProvider == provider else { throw HarborleafError.unavailable(L("请先在设置中启用并配置 AI 工具。")) }
+        guard settings.aiModel(provider) == modelID else { throw HarborleafError.unavailable(L("AI 设置已更改，请重新确认服务和模型。")) }
+        return try await engine.imageAdvice(review, provider: provider, tool: tool, model: modelID)
+    }
+
+    func resolveImage(_ id: UUID, operationID: String, resolution: String, review: ImageReview) async throws {
+        guard let engine, !isBusy(id) else { throw HarborleafError.pending(L("连接正在处理其他操作。")) }
+        busyIDs.insert(id)
+        defer { busyIDs.remove(id) }
+        try await engine.resolveImages(id, operationID: operationID, resolution: resolution, review: review)
+        await collectSnapshots()
     }
 
     static func adviceBasis(_ item: OfflineTransfer) -> String { ConflictApproval.basis(item) }
@@ -984,33 +1042,53 @@ final class AppModel: ObservableObject {
 
     /// True when the AI may be asked to combine this conflict's two versions.
     func canMerge(_ item: OfflineTransfer) -> Bool {
-        guard settings.aiAdvice, adviceBasis[item.id] == Self.adviceBasis(item), let evidence = conflictEvidence[item.id] else { return false }
-        return ConflictAdvisor.canMerge(evidence)
+        guard !Self.isImageFile(item), settings.aiAdvice, adviceBasis[item.id] == Self.adviceBasis(item),
+              let evidence = conflictEvidence[item.id], !evidence.isDeletion, !evidence.isDirectory,
+              evidence.allowsKeepLocal, evidence.comparison != .identical,
+              let server = evidence.server, let mine = evidence.mine, !server.isBinary, !mine.isBinary else { return false }
+        return true
     }
 
-    /// Asks the chosen AI for one text holding both versions' changes. Nothing is saved.
+    /// An explicit request may download and read the complete files; background advice stays bounded.
     func requestMerge(_ item: OfflineTransfer, connectionID: UUID) {
-        guard canMerge(item), let evidence = conflictEvidence[item.id] else { return }
+        guard canMerge(item), let snapshot = snapshots[connectionID] else { return }
         if case .loading = merges[item.id] { return }
-        let basis = Self.adviceBasis(item)
+        let basis = Self.adviceBasis(item), token = UUID()
+        mergeRequests[item.id] = token
         merges[item.id] = .loading
-        mergeSources[item.id] = (basis, evidence)
-        Task { [weak self] in
+        mergeTasks[item.id] = Task { [weak self] in
             guard let self else { return }
-            let provider = self.settings.aiProvider
+            let provider = self.settings.aiProvider, model = self.settings.aiModel(provider)
+            let evidence = await ConflictEvidence.gather(item: item, mountPath: snapshot.mountPath, allowsKeepLocal: true,
+                fetchLimit: snapshot.online ? Int64.max : 0, fullText: true, timeout: 1800)
+            guard self.mergeRequests[item.id] == token, self.merges[item.id] == .loading else { return }
+            guard let current = await self.currentConflict(connectionID, operationID: item.id), Self.adviceBasis(current) == basis else {
+                self.merges[item.id] = .failed(L("文件刚刚又变了，请重新比较后再合并。")); return
+            }
+            guard self.mergeRequests[item.id] == token else { return }
+            self.mergeSources[item.id] = (basis, evidence)
             let state: ConflictMergeState
-            if let tool = await self.settings.aiTool() {
-                do { state = .ready(try await ConflictAdvisor.merge(evidence: evidence, provider: provider, tool: tool)) }
+            if let tool = await self.settings.aiTool(), self.settings.aiAdvice, self.settings.aiProvider == provider {
+                do {
+                    let merged: ConflictMerge
+                    if max(evidence.server?.text?.utf8.count ?? 0, evidence.mine?.text?.utf8.count ?? 0) > 48 * 1024, let engine = self.engine {
+                        merged = try await engine.mergeLargeText(evidence, provider: provider, tool: tool, model: model)
+                    } else {
+                        merged = try await ConflictAdvisor.merge(evidence: evidence, provider: provider, tool: tool, model: model)
+                    }
+                    state = .ready(merged)
+                }
                 catch { state = .failed(error.localizedDescription) }
             } else {
                 state = .failed(L("这台 Mac 上没有找到 \(provider.toolName)。\(provider.setupHint)"))
             }
-            // Dropped if the person closed the preview or the files changed meanwhile.
-            if self.mergeSources[item.id]?.basis == basis, self.merges[item.id] == .loading { self.merges[item.id] = state }
+            if self.mergeRequests[item.id] == token, self.mergeSources[item.id]?.basis == basis, self.merges[item.id] == .loading { self.merges[item.id] = state }
         }
     }
 
     func discardMerge(_ operationID: String) {
+        mergeRequests.removeValue(forKey: operationID)
+        mergeTasks.removeValue(forKey: operationID)?.cancel()
         merges.removeValue(forKey: operationID); mergeSources.removeValue(forKey: operationID)
     }
 
@@ -1029,10 +1107,21 @@ final class AppModel: ObservableObject {
             discardMerge(item.id); notice = changed; return false
         }
         let fresh = await ConflictEvidence.gather(item: current, mountPath: snapshot.mountPath, allowsKeepLocal: true,
-                                                  fetchLimit: snapshot.online ? ConflictEvidence.smallFetchLimit : 0, timeout: 20)
-        guard let serverText = source.evidence.server?.text, fresh.server?.text == serverText, fresh.server?.truncated == false,
-              fresh.mine?.text == source.evidence.mine?.text else {
+                                                  fetchLimit: snapshot.online ? Int64.max : 0, fullText: true, timeout: 1800)
+        guard let serverText = source.evidence.server?.text, let freshServer = fresh.server?.text,
+              freshServer.utf8.elementsEqual(serverText.utf8), fresh.server?.truncated == false,
+              let localText = source.evidence.mine?.text, let freshLocal = fresh.mine?.text,
+              freshLocal.utf8.elementsEqual(localText.utf8), fresh.mine?.truncated == false else {
             discardMerge(item.id); notice = changed; return false
+        }
+        if max(serverText.utf8.count, localText.utf8.count) > 48 * 1024 {
+            do { try await engine.applyTextMerge(id, operationID: item.id, serverText: serverText, localText: localText, mergedText: merge.text) }
+            catch { showError(L("合并后的内容没有保存成功"), error); return false }
+            discardMerge(item.id)
+            conflictAdvice.removeValue(forKey: item.id); adviceBasis.removeValue(forKey: item.id); conflictEvidence.removeValue(forKey: item.id)
+            await collectSnapshots()
+            notice = AppNotice(title: L("已保存合并后的内容"), message: L("合并稿已保存并排队上传，原来的本地副本仍然保留。"))
+            return true
         }
         let merged = Data(merge.text.utf8), previous = Data(serverText.utf8)
         do {

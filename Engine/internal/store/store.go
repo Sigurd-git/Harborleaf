@@ -246,6 +246,12 @@ func Open(opts Options) (*Store, error) {
 		lock.Close()
 		return nil, fmt.Errorf("离线文件层已被另一服务使用: %w", err)
 	}
+	// The process lock guarantees no active reviews own these temporary files.
+	if leftover, err := filepath.Glob(filepath.Join(opts.Path, "snapshots", "review-*")); err == nil {
+		for _, name := range leftover {
+			_ = os.Remove(name)
+		}
+	}
 	cache := &metadataCache{}
 	statusEvents := newStatusNotifier()
 	sqlite := &sqlite3.SQLiteDriver{ConnectHook: func(connection *sqlite3.SQLiteConn) error {

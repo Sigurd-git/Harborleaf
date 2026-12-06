@@ -212,7 +212,39 @@ legend { padding: 0; margin-bottom: 5px; }
 .dialog-feedback { color: var(--focus); }
 .dialog-feedback.error { color: var(--red-ink); }
 .merge-dialog { width: min(850px, calc(100vw - 38px)); }
+#image-dialog { width: min(940px, calc(100vw - 32px)); }
+#image-dialog[open] { display: flex; flex-direction: column; }
+#image-dialog .dialog-heading, #image-dialog .dialog-actions { flex: none; }
+#image-dialog .dialog-actions { flex-wrap: wrap; }
+.image-controls, .image-controls label { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.image-controls { gap: 16px; }
+.image-controls select, .image-ai select { width: auto; }
+.image-panes, .image-details { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; gap: 10px; }
+.image-panes figure { margin: 0; min-width: 0; }
+.image-panes figcaption { margin-bottom: 4px; font-weight: 600; }
+.image-viewport {
+  overflow: auto; height: clamp(145px, 30vh, 310px); border: 1px solid var(--line); border-radius: 6px;
+  background: repeating-conic-gradient(#ececec 0 25%, #fff 0 50%) 0 0 / 16px 16px;
+}
+.image-frame { display: grid; width: 100%; height: 100%; }
+.image-panes[data-zoom="2"] .image-frame { width: 200%; height: 200%; }
+.image-panes[data-zoom="4"] .image-frame { width: 400%; height: 400%; }
+.image-frame img { grid-area: 1 / 1; width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; }
+.image-frame img + img { opacity: .5; }
+.image-details section { min-width: 0; overflow-wrap: anywhere; }
+.image-details dl { margin: 4px 0 0; font-size: 12px; }
+.image-details dt, .image-details dd { display: inline; }
+.image-details dt { color: var(--muted); }
+.image-details dd { margin-left: .5em; }
+.image-details dd::after { content: ""; display: block; }
+.image-ai { border-top: 1px solid var(--line); padding-top: 10px; }
+#image-advice:not(:empty) { margin-top: 8px; }
+#image-advice ul { margin: 4px 0; padding-inline-start: 22px; }
 textarea { resize: vertical; font-family: Consolas, ui-monospace, monospace; }
+.text-page-field { min-width: 0; }
+.text-page-controls { display: flex; align-items: center; gap: 4px; margin-top: 4px; color: var(--muted); }
+.text-page-controls input[type=number] { width: 6em; padding: 3px 6px; }
+.text-page-controls button { min-height: 26px; padding: 0 9px; font-size: 19px; }
 @media (max-width: 820px) {
   .workspace { grid-template-columns: 178px minmax(0, 1fr); }
   .main { padding: 21px 18px; }

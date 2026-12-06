@@ -473,6 +473,46 @@ final class ConflictAdvisorTests: XCTestCase {
                          comparison: comparison, allowsKeepLocal: allowsKeepLocal)
     }
 
+    func testLargeFullReadAndFailedMergeProducesNoDraft() async throws {
+        let common = (0..<4000).map { "common line \($0) with enough bytes\n" }.joined()
+        let server = common + "SERVER ONLY\n", mine = common + "LOCAL ONLY\n"
+        let one = try write("large.txt", Data(server.utf8), modifiedAt: 1_795_000_000)
+        let two = try write("large-copy.txt", Data(mine.utf8), modifiedAt: 1_794_000_000)
+        let item = conflict(path: "large.txt", copy: "large-copy.txt", serverSize: one, mineSize: two)
+        let gathered = ConflictEvidence.gather(item: item, mountPath: root.path, allowsKeepLocal: true, fullText: true)
+        XCTAssertEqual(gathered.server?.text, server)
+        XCTAssertEqual(gathered.mine?.text, mine)
+        XCTAssertFalse(gathered.server?.truncated ?? true)
+        // A failed tool invocation must never yield a draft.
+        let tool = AITool(executable: URL(fileURLWithPath: "/usr/bin/false"), environment: [:])
+        do { _ = try await ConflictAdvisor.merge(evidence: gathered, provider: .claude, tool: tool, model: "opus"); XCTFail("failed invocation must reject the merge") }
+        catch { }
+    }
+
+    func testDifferentProvidersReceiveSelectedModel() {
+        let claude = ConflictAdvisor.claudeArguments(system: "S", model: "opus")
+        XCTAssertEqual(claude[claude.firstIndex(of: "--model")! + 1], "opus")
+        let codex = ConflictAdvisor.codexArguments(directory: URL(fileURLWithPath: "/tmp"), model: "gpt-selected")
+        XCTAssertEqual(codex[codex.firstIndex(of: "-m")! + 1], "gpt-selected")
+    }
+
+    func testFullComparisonUsesBytesInsteadOfUnicodeEquivalence() throws {
+        let one = try write("unicode.txt", Data("é".utf8), modifiedAt: 1_795_000_000)
+        let two = try write("unicode-copy.txt", Data("e\u{301}".utf8), modifiedAt: 1_794_000_000)
+        let item = conflict(path: "unicode.txt", copy: "unicode-copy.txt", serverSize: one, mineSize: two)
+        let evidence = ConflictEvidence.gather(item: item, mountPath: root.path, allowsKeepLocal: true, fullText: true)
+        XCTAssertEqual(evidence.comparison, .different)
+    }
+
+    func testKnownBinarySignatureIsNotTextEvidence() throws {
+        let one = try write("document", Data("%PDF-1.7\n".utf8), modifiedAt: 1_795_000_000)
+        let two = try write("document-copy", Data([0x50, 0x4b, 0x03, 0x04, 0x41]), modifiedAt: 1_794_000_000)
+        let item = conflict(path: "document", copy: "document-copy", serverSize: one, mineSize: two)
+        let evidence = ConflictEvidence.gather(item: item, mountPath: root.path, allowsKeepLocal: true)
+        XCTAssertEqual(evidence.server?.isBinary, true)
+        XCTAssertEqual(evidence.mine?.isBinary, true)
+    }
+
     func testMergeIsOfferedOnlyForTwoCompleteTextsThatMayReplaceTheServerFile() {
         XCTAssertTrue(ConflictAdvisor.canMerge(mergeable(server: "a\n", mine: "b\n")))
         XCTAssertFalse(ConflictAdvisor.canMerge(mergeable(server: "a\n", mine: "b\n", truncated: true)), "a cut-off text would lose its tail")

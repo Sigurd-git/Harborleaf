@@ -38,6 +38,31 @@ const words = {
     details: "Connection details", installedDrive: "Drive", notAssigned: "Assigned when connected",
     removeTitle: "Remove this connection?", removeBody: "The connection disappears from the sidebar. Previously downloaded data stays on this computer.",
     keepBoth: "Keep both", useLocal: "Use this computer’s version", replaceTitle: "Replace the server version?",
+    compareImages: "Compare images", useRemote: "Use server version", decideLater: "Decide later",
+    imageView: "View", sideBySide: "Side by side", imageOverlay: "50% overlay", pixelDifference: "Pixel differences",
+    zoom: "Zoom both images", fitImage: "Fit to view", aiProvider: "AI provider", imageAsk: "Ask for a recommendation…",
+    previousPage: "Previous page", nextPage: "Next page", pageNumber: "Page number",
+    claudeModel: "Claude model", codexModel: "Codex model", cliDefault: "CLI default", claudeDefault: "Sonnet (default)",
+    modelHint: "Select a suggestion or enter a model ID supported by your CLI. An empty Claude field uses Sonnet. An empty Codex field uses the CLI default.",
+    invalid_ai_settings: "Choose Claude or Codex and enter a model ID without spaces or a leading dash.",
+    ai_settings_changed: "The AI settings changed. Reopen the review to confirm the provider and model.",
+    askTextDraft: "Draft with AI…", proposedDraft: "AI proposal", copyDraft: "Use proposal in editor",
+    textConsent: p => `Send both text versions to ${p}?`,
+    textConsentBody: "Harborleaf checks both complete texts and sends differing passages with nearby context to the selected model. This can include the entire contents.", sendTexts: "Send text",
+    text_ai_failed: "The model could not process these texts. Check its context window and sign-in, or continue editing here.",
+    withAlpha: "Transparent pixels", opaque: "Opaque", fileModified: "File modified", captured: "Capture time (image metadata)",
+    generated: "Creation time (image metadata)", unknownTime: "Unknown", imageUnknown: "Choose which version to keep.",
+    compareUnavailable: "Pixel differences could not be aligned. Compare the two previews.",
+    changedPixels: (n, total) => `${n} of ${total} pixels differ.`,
+    changedRegion: (x, y, w, h) => `Changed area starts at (${x}, ${y}) and spans ${w} × ${h} pixels.`,
+    sameImagePixels: "Pixels match. The original file bytes differ.", sameFileBytes: "The files match byte for byte.",
+    previewLimit: "Previews are up to 768 px on the long edge. Pixel counts use the original resolution.",
+    aiConsent: p => `Send the two previews to ${p}?`, aiConsentBody: "Harborleaf sends resized images with embedded metadata removed, pixel differences, and the listed time evidence. Details visible in the pictures can still be read.",
+    sendPreviews: "Send previews", askingImageAI: "Waiting for a recommendation…", imageUndecided: "No recommendation. Choose the version to keep.",
+    imageRecommendation: label => `Suggested choice: ${label}`, image_ai_missing: "Install and sign in to the selected provider’s command-line tool, then try again.",
+    image_ai_failed: "The provider did not return a recommendation. You can still compare the images and choose.",
+    image_unavailable: "Harborleaf could not decode the two images. Check that they are readable, static PNG or JPEG files and that enough memory is available.",
+    fetchImages: "Download the images for comparison?", fetchImagesBody: size => `Up to ${size} may be read from the server to prepare the local previews.`,
     replaceBody: "Harborleaf uploads the chosen content to the original path. The separate local conflict copy stays available.",
     reviewMerge: "Review and merge text", saveMerge: "Use merged content", serverVersion: "Server version",
     localVersion: "This computer’s version", mergedDraft: "Merged draft", mergeHint: "Edit the draft before saving. Harborleaf checks both original versions again.",
@@ -64,7 +89,7 @@ const words = {
     network: "The server is unreachable. Check the address and connection.",
     needs_network: "The requested content has not finished downloading. Reconnect and try again.",
     not_connected: "Connect the drive and try again.", not_found: "The connection or file could not be found.",
-    merge_text_only: "Text review requires two UTF-8 files of at most 48 KB.",
+    merge_text_only: "Text review requires two readable UTF-8 files without NUL characters.",
     conflict_changed: "One of the versions changed. Reopen the conflict and review it again.",
     operation_failed: "Harborleaf could not finish the operation. Check the connection and try again."
   },
@@ -103,6 +128,30 @@ const words = {
     details: "连接的详细信息", installedDrive: "盘符", notAssigned: "连接时分配",
     removeTitle: "移除此连接？", removeBody: "侧栏将不再显示此连接。已下载的数据仍保存在本机。",
     keepBoth: "保留两个版本", useLocal: "用本机版本", replaceTitle: "替换服务器上的版本？",
+    compareImages: "比较两张图片", useRemote: "用服务器版本", decideLater: "稍后决定",
+    imageView: "显示方式", sideBySide: "并排查看", imageOverlay: "半透明叠加", pixelDifference: "像素差异",
+    zoom: "同步缩放", fitImage: "适应窗口", aiProvider: "AI 服务", imageAsk: "请 AI 给出建议…",
+    previousPage: "上一页", nextPage: "下一页", pageNumber: "页码",
+    claudeModel: "Claude 模型", codexModel: "Codex 模型", cliDefault: "命令行默认模型", claudeDefault: "Sonnet（默认）",
+    modelHint: "从建议列表选择，或输入命令行工具支持的模型 ID。Claude 留空使用 Sonnet，Codex 留空沿用命令行默认模型。",
+    invalid_ai_settings: "请选择 Claude 或 Codex，并填写不含空格、不以短横线开头的模型 ID。",
+    ai_settings_changed: "AI 设置已变更，请重新打开对照窗口并确认服务与模型。",
+    askTextDraft: "让 AI 起草合并…", proposedDraft: "AI 合并草稿", copyDraft: "将草稿放入编辑区",
+    textConsent: p => `将两份文本发送给 ${p}？`,
+    textConsentBody: "Harborleaf 会核对两份完整文件，并把有差异的文字和邻近上下文发给所选模型。差异遍布全文时可能发送全部内容。", sendTexts: "发送文本",
+    text_ai_failed: "模型未能处理这两份文本。可检查登录状态和模型上下文容量，也可继续手动编辑。",
+    withAlpha: "含透明像素", opaque: "不透明", fileModified: "文件修改时间", captured: "拍摄时间（图片元数据）",
+    generated: "创建时间（图片元数据）", unknownTime: "未知", imageUnknown: "请选择要保留的版本。",
+    compareUnavailable: "未能对齐两张图片进行逐像素比较，可分别查看两边的预览。",
+    changedPixels: (n, total) => `共 ${total} 个像素，其中 ${n} 个不同。`,
+    changedRegion: (x, y, w, h) => `变化区域从 (${x}, ${y}) 开始，范围为 ${w} × ${h} 像素。`,
+    sameImagePixels: "画面像素相同，两份原文件的字节有差异。", sameFileBytes: "两个文件的字节完全相同。",
+    previewLimit: "预览图的长边最多为 768 像素。像素数量按原始分辨率计算。",
+    aiConsent: p => `将两张预览图发送给 ${p}？`, aiConsentBody: "Harborleaf 会发送已移除嵌入元数据的缩略图、像素差异和列出的时间信息。图片中可见的细节也会一同发送。",
+    sendPreviews: "发送预览图", askingImageAI: "正在等待建议…", imageUndecided: "证据不足，请自行选择要保留的版本。",
+    imageRecommendation: label => `建议：${label}`, image_ai_missing: "请安装并登录所选 AI 服务的命令行工具，再重试。",
+    image_ai_failed: "AI 没有返回建议，仍可比较图片并自行选择。", image_unavailable: "图片解码失败。请检查两份文件是否都是可读取的静态 PNG 或 JPEG，以及可用内存是否充足。",
+    fetchImages: "下载图片来比较？", fetchImagesBody: size => `生成本地预览可能需要从服务器读取最多 ${size} 的文件。`,
     replaceBody: "Harborleaf 会把选定内容上传到原路径。本机的独立冲突副本仍可使用。",
     reviewMerge: "核对并合并文本", saveMerge: "使用合并后的内容", serverVersion: "服务器上的版本",
     localVersion: "这台电脑上的版本", mergedDraft: "合并稿", mergeHint: "保存前可以编辑合并稿。Harborleaf 会再次核对两个原版本。",
@@ -129,7 +178,7 @@ const words = {
     network: "无法访问服务器。请检查地址和网络连接。",
     needs_network: "所需内容尚未完整下载。请联网后重试。",
     not_connected: "请先连接盘符。", not_found: "找不到连接或文件。",
-    merge_text_only: "文本合并需要两份不超过 48 KB 的 UTF-8 文本。",
+    merge_text_only: "文本合并需要两份可读取且没有空字节的 UTF-8 文本。",
     conflict_changed: "其中一个版本已经改变。请重新打开并核对这两份文件。",
     operation_failed: "Harborleaf 无法完成此操作，请检查连接后重试。"
   }
@@ -206,12 +255,27 @@ function translate() {
     if (node instanceof HTMLButtonElement) node.title = t(node.dataset.label);
   }
   $("settings").replaceChildren(icon("settings"), t("settings"));
+  for (const node of document.querySelectorAll("[data-model-input]")) node.placeholder = t(node.name === "claudeModel" ? "claudeDefault" : "cliDefault");
 }
 
-async function api(action, data = {}) {
-  const response = await fetch("api", {
-    method: "POST", headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({action, ...data}), mode: "same-origin", credentials: "omit", redirect: "error"
+function selectedAI() {
+  const ai = state.ai || {};
+  const provider = ai.provider || "codex";
+  const model = (provider === "claude" ? ai.claudeModel : ai.codexModel) || "";
+  const name = provider === "claude" ? "Claude" : "Codex";
+  return {provider, model, label: `${name} · ${model || t(provider === "claude" ? "claudeDefault" : "cliDefault")}`};
+}
+
+async function api(action, data = {}, signal) {
+  const merge = action === "merge" ? data.merge : null;
+  const headers = merge ? {
+    "Content-Type": "text/plain; charset=utf-8", "X-Harborleaf-Connection": data.id,
+    "X-Harborleaf-Operation": data.operationID, "X-Harborleaf-Server-Hash": merge.serverSHA256,
+    "X-Harborleaf-Local-Hash": merge.localSHA256
+  } : {"Content-Type": "application/json"};
+  const response = await fetch(merge ? "api/merge" : "api", {
+    method: "POST", headers, body: merge ? merge.text : JSON.stringify({action, ...data}),
+    signal, mode: "same-origin", credentials: "omit", redirect: "error"
   });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || "operation_failed");
@@ -418,12 +482,19 @@ function transfers(connection) {
     if (op.state === "conflict") {
       const actions = element("div", "button-group conflict-actions");
       const resolve = resolution => act("resolve", connection.id, {operationID: op.id, resolution});
-      actions.append(button("keepBoth", "secondary", () => resolve("keepBoth"), null, `both-${op.id}`),
-                     button("useLocal", "quiet", async () => {
-                       if (await confirm("replaceTitle", "replaceBody", "useLocal")) resolve("keepLocal");
-                     }, null, `local-${op.id}`));
+      const keepBoth = button("keepBoth", "secondary", () => resolve("keepBoth"), null, `both-${op.id}`);
+      const useLocal = button("useLocal", "quiet", async () => {
+        if (await confirm("replaceTitle", "replaceBody", "useLocal")) resolve("keepLocal");
+      }, null, `local-${op.id}`);
+      actions.append(keepBoth, useLocal);
       if (op.conflictCopy && op.conflictOriginal && !op.conflictOriginal.isDirectory) {
-        actions.append(button("reviewMerge", "quiet", () => openMerge(connection, op), null, `merge-${op.id}`));
+        if (/\.(png|jpe?g)$/i.test(op.conflictOriginal.path) && !op.conflictCopy.isDirectory) {
+          keepBoth.disabled = Boolean(connection.readOnly);
+          useLocal.disabled = Boolean(connection.readOnly || connection.status?.identityBlocked || !op.conflictCopy.complete);
+          actions.prepend(button("compareImages", "secondary", () => openImageReview(connection, op), null, `images-${op.id}`));
+        } else {
+          actions.append(button("reviewMerge", "quiet", () => openMerge(connection, op), null, `merge-${op.id}`));
+        }
       }
       copy.append(actions);
     }
@@ -534,10 +605,10 @@ function editorFeedback(label, error = false) {
   $("editor-feedback").classList.toggle("error", error);
 }
 
-function confirm(title, body, actionName) {
+function confirm(title, body, actionName, {titleArgs = [], bodyArgs = []} = {}) {
   const modal = $("confirm");
-  $("confirm-title").textContent = t(title);
-  $("confirm-body").textContent = t(body);
+  $("confirm-title").textContent = t(title, ...titleArgs);
+  $("confirm-body").textContent = t(body, ...bodyArgs);
   $("confirm-action").textContent = t(actionName);
   modal.returnValue = "cancel";
   modal.showModal();
@@ -558,13 +629,52 @@ function openPin(action, id) {
 
 function openMerge(c, op) {
   run("review", {id: c.id, operationID: op.id}, result => {
-    mergeReview = {id: c.id, operationID: op.id, serverSHA256: result.server.hash, localSHA256: result.local.hash};
+    mergeReview = {id: c.id, operationID: op.id, serverSHA256: result.server.hash, localSHA256: result.local.hash,
+                   ai: selectedAI(), task: null};
+    $("text-model").textContent = mergeReview.ai.label;
+    $("text-proposal").hidden = true;
+    $("text-ask").disabled = $("text-draft").disabled = false;
     $("merge-file").textContent = op.path;
-    $("server-text").value = result.server.text;
-    $("local-text").value = result.local.text;
-    $("merge-text").value = result.server.text;
+    textPanes["server-text"].load(result.server.text);
+    textPanes["local-text"].load(result.local.text);
+    textPanes["merge-text"].load(result.server.text);
     $("merge-dialog").showModal();
   });
+}
+
+async function requestTextAI(draft) {
+  const session = mergeReview;
+  if (!session || session.task || !await confirm("textConsent", "textConsentBody", "sendTexts", {titleArgs: [session.ai.label]})) return;
+  if (mergeReview !== session) return;
+  session.task = new AbortController();
+  $("text-ask").disabled = $("text-draft").disabled = true;
+  const output = $("text-advice");
+  output.textContent = t("askingImageAI");
+  try {
+    const {id, operationID, serverSHA256, localSHA256, ai} = session;
+    const reply = await api(draft ? "textDraft" : "textAdvice", {
+      id, operationID, serverSHA256, localSHA256, provider: ai.provider, model: ai.model, language
+    }, session.task.signal);
+    if (mergeReview !== session) return;
+    if (draft) {
+      textPanes["ai-text-draft"].load(reply.merged);
+      $("text-proposal").hidden = false;
+      output.replaceChildren(element("strong", "", t("proposedDraft")));
+    } else {
+      const label = {keepRemote: "useRemote", keepLocal: "useLocal"}[reply.recommendation];
+      output.replaceChildren(element("strong", "", label ? t("imageRecommendation", t(label)) : t("imageUndecided")));
+    }
+    const reasons = element("ul");
+    for (const reason of reply.reasons || []) reasons.append(element("li", "", reason));
+    output.append(element("p", "", reply.summary), reasons);
+  } catch (error) {
+    if (mergeReview === session) output.textContent = t(error.message);
+  } finally {
+    if (mergeReview === session) {
+      session.task = null;
+      $("text-ask").disabled = $("text-draft").disabled = false;
+    }
+  }
 }
 
 $("new-connection").append(icon("plus"));
@@ -577,6 +687,11 @@ $("settings").addEventListener("click", () => {
   if (busy) return;
   $("app-version").textContent = state.version ? `Harborleaf ${state.version} · Windows x64` : "Harborleaf · Windows x64";
   $("settings-form").elements.language.value = state.language;
+  const fields = $("settings-form").elements;
+  fields.aiProvider.value = selectedAI().provider;
+  fields.claudeModel.value = state.ai?.claudeModel || "";
+  fields.codexModel.value = state.ai?.codexModel || "";
+  $("settings-feedback").textContent = "";
   $("settings-dialog").showModal();
 });
 $("editor").addEventListener("close", () => { editor.password.value = ""; });
@@ -610,20 +725,31 @@ $("pin-form").addEventListener("submit", event => {
 });
 $("settings-form").addEventListener("submit", event => {
   event.preventDefault();
-  const language = $("settings-form").elements.language.value;
-  run("language", {language}, () => $("settings-dialog").close());
+  const fields = $("settings-form").elements;
+  const ai = {provider: fields.aiProvider.value, claudeModel: fields.claudeModel.value.trim(), codexModel: fields.codexModel.value.trim()};
+  run("settings", {language: fields.language.value, ai}, () => $("settings-dialog").close(),
+      error => { $("settings-feedback").textContent = t(error.message); });
+});
+$("text-ask").addEventListener("click", () => requestTextAI(false));
+$("text-draft").addEventListener("click", () => requestTextAI(true));
+$("use-text-draft").addEventListener("click", () => {
+  if (!mergeReview || $("text-proposal").hidden) return;
+  textPanes["merge-text"].load(textPanes["ai-text-draft"].contents());
+  $("merge-text").focus();
 });
 $("merge-form").addEventListener("submit", async event => {
   event.preventDefault();
   if (!mergeReview || busy || !await confirm("replaceTitle", "replaceBody", "saveMerge")) return;
   const {id, operationID, serverSHA256, localSHA256} = mergeReview;
-  const text = $("merge-text").value;
-  $("merge-dialog").close();
-  act("merge", id, {operationID, merge: {serverSHA256, localSHA256, text}});
+  const text = textPanes["merge-text"].contents();
+  run("merge", {id, operationID, merge: {serverSHA256, localSHA256, text}}, () => $("merge-dialog").close(),
+      error => { $("text-advice").textContent = t(error.message); });
 });
 $("merge-dialog").addEventListener("close", () => {
+  mergeReview?.task?.abort();
   mergeReview = null;
-  for (const id of ["server-text", "local-text", "merge-text"]) $(id).value = "";
+  $("text-advice").replaceChildren();
+  for (const pane of Object.values(textPanes)) pane.load("");
 });
 translate();
 poll();

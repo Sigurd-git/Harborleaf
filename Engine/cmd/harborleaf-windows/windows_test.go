@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -77,6 +78,53 @@ func TestDesktopSessionChecksOrigin(t *testing.T) {
 		if rec.Code != item.status {
 			t.Errorf("%s from %q: got %d, want %d", item.path, item.origin, rec.Code, item.status)
 		}
+	}
+}
+
+func TestDesktopConflictModelsAndLargeDraftTransport(t *testing.T) {
+	root := t.TempDir()
+	// Existing preference files only have language and connections.
+	if err := os.WriteFile(filepath.Join(root, "connections.json"), []byte(`{"profiles":[],"language":"zh"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	previous, err := readPreferences(root)
+	if err != nil || previous.AI.Provider != "codex" || previous.AI.selectedModel() != "" {
+		t.Fatalf("default model for existing preferences: %#v, %v", previous.AI, err)
+	}
+	app := &controller{root: root, preferences: previous}
+	handler := appHandler(app, "127.0.0.1:54321", "test-session")
+	post := func(path, mediaType, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "http://127.0.0.1:54321/test-session/"+path, strings.NewReader(body))
+		req.Header.Set("Origin", "http://127.0.0.1:54321")
+		req.Header.Set("Content-Type", mediaType)
+		req.Header.Set("X-Harborleaf-Connection", strings.Repeat("a", 32))
+		req.Header.Set("X-Harborleaf-Operation", strings.Repeat("b", 36))
+		req.Header.Set("X-Harborleaf-Server-Hash", strings.Repeat("1", 64))
+		req.Header.Set("X-Harborleaf-Local-Hash", strings.Repeat("2", 64))
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	result := post("api", "application/json", `{"action":"settings","language":"en","ai":{"provider":"claude","claudeModel":"opus","codexModel":"my-codex"}}`)
+	if result.Code != http.StatusOK {
+		t.Fatalf("save settings: %d %s", result.Code, result.Body.String())
+	}
+	persisted, err := readPreferences(root)
+	if err != nil || persisted.AI.selectedModel() != "opus" || persisted.AI.CodexModel != "my-codex" {
+		t.Fatalf("saved models: %#v, %v", persisted, err)
+	}
+	if result = post("api", "application/json", `{"action":"imageAdvice","provider":"claude","model":"different","language":"en"}`); !strings.Contains(result.Body.String(), "ai_settings_changed") {
+		t.Fatalf("stale consent: %d %s", result.Code, result.Body.String())
+	}
+	draft := strings.Repeat("草稿\n", 170_000)
+	result = post("api/merge", "text/plain; charset=utf-8", draft)
+	// No such connection, but a complete large body reaches the controller.
+	if result.Code != http.StatusConflict || !strings.Contains(result.Body.String(), "not_found") {
+		t.Fatalf("large merge body: %d %s", result.Code, result.Body.String())
+	}
+	oversized, _ := json.Marshal(request{Action: "state", Path: draft})
+	if result = post("api", "application/json", string(oversized)); result.Code != http.StatusBadRequest {
+		t.Fatalf("unrelated operation accepted oversized control body: %d", result.Code)
 	}
 }
 

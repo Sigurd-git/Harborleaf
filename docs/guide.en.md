@@ -49,9 +49,11 @@ Use **Stop Keeping on This Mac** if a file no longer needs to stay offline. Use 
 
 Harborleaf keeps the server version at its original path and saves this Mac’s version beside it as a conflict copy. You can use either version or keep both.
 
-To ask AI for suggestions, open **Settings → File Conflicts**, enable **AI Conflict Suggestions**, and select Claude or ChatGPT. This uses Claude Code or Codex with a signed-in subscription. You can disable automatic suggestions and ask individually instead.
+For a static PNG or JPEG, choose **Compare images and choose…** on the conflict card. View the two images side by side, overlay them or highlight changed pixels. Capture, generation and file modification times are shown with their sources when available. You can choose a version yourself or ask your selected model to explain the differences.
 
-For two fully downloaded text versions, each up to about 48 KB, choose **Ask Claude to Merge Both Versions…** or the equivalent for ChatGPT. Review the merged draft and any lines Harborleaf reports as missing. Choose **Use Merged Content…** and confirm only after checking it. Harborleaf verifies that neither version has changed since the draft. The original Mac version stays beside the file as a copy.
+To ask AI for suggestions, open **Settings → File Conflicts**, enable **AI Conflict Suggestions**, and select Claude or ChatGPT and its model. Each provider remembers its own model ID. This uses Claude Code or Codex with a signed-in subscription. You can disable automatic suggestions and ask individually instead.
+
+For two available UTF-8 text versions, choose **Ask Claude to Merge Both Versions…** or the equivalent for ChatGPT. Review the merged draft and any lines Harborleaf reports as missing. Choose **Use Merged Content…** and confirm only after checking it. Harborleaf verifies that neither version has changed since the draft. The original Mac version stays beside the file as a copy.
 
 ## Update and back up
 

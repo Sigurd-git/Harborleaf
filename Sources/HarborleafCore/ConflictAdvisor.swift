@@ -47,6 +47,7 @@ public struct ConflictEvidence: Equatable, Sendable {
         public var complete: Bool
         public var text: String?
         public var truncated: Bool
+        public var isBinary: Bool = false
         public init(path: String, size: Int64, modifiedAt: Int64, complete: Bool, text: String? = nil, truncated: Bool = false) {
             self.path = path; self.size = size; self.modifiedAt = modifiedAt
             self.complete = complete; self.text = text; self.truncated = truncated
@@ -74,7 +75,6 @@ public struct ConflictEvidence: Equatable, Sendable {
     public var includesText: Bool { server?.text != nil || mine?.text != nil }
 
     static let textLimit = 48 * 1024
-    static let compareLimit: Int64 = 1 << 30
 
     /// Versions no larger than this may be read even before they are downloaded.
     public static let smallFetchLimit: Int64 = 1 << 20
@@ -84,7 +84,7 @@ public struct ConflictEvidence: Equatable, Sendable {
     /// it is no larger than `fetchLimit`: right after a conflict the server's
     /// version is known by size and time alone, and reading it downloads it.
     /// Pass 0 (the default) when the server cannot be reached.
-    public static func gather(item: OfflineTransfer, mountPath: String, allowsKeepLocal: Bool, fetchLimit: Int64 = 0,
+    public static func gather(item: OfflineTransfer, mountPath: String, allowsKeepLocal: Bool, fetchLimit: Int64 = 0, fullText: Bool = false,
                               stop: () -> Bool = { false }) -> ConflictEvidence {
         func readable(_ version: OfflineTransfer.Version?) -> OpenedFile.Expected? {
             guard let version, !version.isDirectory, version.complete || (version.size > 0 && version.size <= fetchLimit),
@@ -94,7 +94,25 @@ public struct ConflictEvidence: Equatable, Sendable {
         func describe(_ version: OfflineTransfer.Version?, _ file: OpenedFile?) -> Side? {
             guard let version else { return nil }
             var side = Side(path: version.path, size: version.size, modifiedAt: version.modifiedAt, complete: version.complete)
-            if let file, let excerpt = readText(file.handle, size: version.size) { side.text = excerpt.text; side.truncated = excerpt.truncated }
+            if let file {
+                if (try? file.handle.seek(toOffset: 0)) != nil, let prefix = try? file.handle.read(upToCount: 4096) {
+                    side.isBinary = prefix.contains(0) || prefix.starts(with: Data("%PDF-".utf8)) || prefix.starts(with: [0x50, 0x4b, 0x03, 0x04]) || prefix.starts(with: [0x50, 0x4b, 0x05, 0x06]) || prefix.starts(with: [0x7f, 0x45, 0x4c, 0x46])
+                }
+                if side.isBinary { return side }
+                if fullText {
+                    if !stop(), (try? file.handle.seek(toOffset: 0)) != nil {
+                        var data = Data(), readFailed = false
+                        while !stop() {
+                            do {
+                                guard let chunk = try file.handle.read(upToCount: 256 * 1024), !chunk.isEmpty else { break }
+                                data.append(chunk)
+                            } catch { readFailed = true; break }
+                        }
+                        if !readFailed, !stop(), Int64(data.count) == version.size, !data.contains(0),
+                           let text = String(data: data, encoding: .utf8) { side.text = text }
+                    }
+                } else if let excerpt = readText(file.handle, size: version.size) { side.text = excerpt.text; side.truncated = excerpt.truncated }
+            }
             return side
         }
         // Both files are opened before either is read, so that each can be
@@ -105,7 +123,9 @@ public struct ConflictEvidence: Equatable, Sendable {
         var comparison = Comparison.unknown
         if let server, let mine, let first = files.server, let second = files.mine {
             if server.size != mine.size { comparison = .different }
-            else if server.size <= compareLimit, let one = digest(first.handle, stop: stop), let other = digest(second.handle, stop: stop) {
+            else if fullText, let a = server.text, let b = mine.text {
+                comparison = a.utf8.elementsEqual(b.utf8) ? .identical : .different
+            } else if let one = digest(first.handle, stop: stop), let other = digest(second.handle, stop: stop) {
                 comparison = one == other ? .identical : .different
             }
         }
@@ -116,18 +136,19 @@ public struct ConflictEvidence: Equatable, Sendable {
 
     /// `gather` with a deadline: a stalled read of the mounted folder must not
     /// leave the conflict without any advice. Falls back to names, sizes and times.
-    public static func gather(item: OfflineTransfer, mountPath: String, allowsKeepLocal: Bool, fetchLimit: Int64 = 0,
+    public static func gather(item: OfflineTransfer, mountPath: String, allowsKeepLocal: Bool, fetchLimit: Int64 = 0, fullText: Bool = false,
                               timeout: TimeInterval) async -> ConflictEvidence {
         final class Once: @unchecked Sendable {
-            private let lock = NSLock(); private var fired = false
+            private let lock = NSLock(); private var fired = false; private var cancelled = false
             func fire() -> Bool { lock.lock(); defer { lock.unlock() }; if fired { return false }; fired = true; return true }
-            var hasFired: Bool { lock.lock(); defer { lock.unlock() }; return fired }
+            func cancel() { lock.lock(); cancelled = true; lock.unlock() }
+            var hasFired: Bool { lock.lock(); defer { lock.unlock() }; return fired || cancelled }
         }
-        return await withCheckedContinuation { continuation in
-            let once = Once()
+        let once = Once()
+        return await withTaskCancellationHandler(operation: { await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
                 // Past the deadline the answer is no longer wanted, so reading stops too.
-                let evidence = gather(item: item, mountPath: mountPath, allowsKeepLocal: allowsKeepLocal, fetchLimit: fetchLimit, stop: { once.hasFired })
+                let evidence = gather(item: item, mountPath: mountPath, allowsKeepLocal: allowsKeepLocal, fetchLimit: fetchLimit, fullText: fullText, stop: { once.hasFired })
                 if once.fire() { continuation.resume(returning: evidence) }
             }
             DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + timeout) {
@@ -140,7 +161,7 @@ public struct ConflictEvidence: Equatable, Sendable {
                     server: bare(item.conflictOriginal), mine: bare(item.conflictCopy),
                     comparison: .unknown, allowsKeepLocal: allowsKeepLocal))
             }
-        }
+        } }, onCancel: { once.cancel() })
     }
 
     public static func localURL(_ relative: String, mountPath: String) -> URL? {
@@ -579,7 +600,7 @@ public enum ConflictAdvisor {
     /// saved here: the result is shown to the person, who decides.
     public static func merge(evidence: ConflictEvidence, provider: AIProvider, tool: AITool,
                              model: String? = nil, timeout: TimeInterval = 180) async throws -> ConflictMerge {
-        guard canMerge(evidence) else { throw HarborleafError.invalid(L("这个文件不能由 AI 合并：只有两个版本都是完整下载的文字文件（各不超过约 48 KB）才可以。")) }
+        guard canMerge(evidence) else { throw HarborleafError.invalid(L("这个文件不能由 AI 合并：请确认两个版本都是完整的 UTF-8 文字文件。")) }
         let reply = try await ask(system: mergeSystemPrompt, user: mergeUserPrompt(evidence), schema: mergeSchema,
                                   provider: provider, tool: tool, model: model, timeout: timeout)
         return try validateMerge(reply, provider: provider, evidence: evidence)
@@ -626,7 +647,7 @@ public enum ConflictAdvisor {
     public static func canMerge(_ evidence: ConflictEvidence) -> Bool {
         guard !evidence.isDeletion, !evidence.isDirectory, evidence.allowsKeepLocal, evidence.comparison != .identical,
               let server = evidence.server, let mine = evidence.mine,
-              server.text != nil, mine.text != nil, !server.truncated, !mine.truncated else { return false }
+              !server.isBinary, !mine.isBinary, server.text != nil, mine.text != nil, !server.truncated, !mine.truncated else { return false }
         return true
     }
 

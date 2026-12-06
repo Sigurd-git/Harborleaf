@@ -15,14 +15,29 @@ import urllib.request
 import uuid
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from urllib.parse import urlencode
 
 LIMIT = 16 * 1024 * 1024
+MERGE_CHUNK = 64 * 1024
+MODEL_IDS = ("claude_model", "codex_model")
 
 
 class ServiceError(Exception):
     def __init__(self, code):
         self.code = code
         super().__init__(code)
+
+
+def model_id(value):
+    if not isinstance(value, str):
+        return ""
+    value = value.strip()
+    return value if re.fullmatch(r"[A-Za-z0-9][^\s\x00-\x1f\x7f]*", value) else ""
+
+
+def utf8_body(text):
+    for start in range(0, len(text), MERGE_CHUNK):
+        yield text[start:start + MERGE_CHUNK].encode("utf-8")
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -108,6 +123,8 @@ class ProfileStore:
             result["language"] = "system"
         if result["provider"] not in ("claude", "codex"):
             result["provider"] = "claude"
+        for key in MODEL_IDS:
+            result[key] = model_id(result.get(key))
         return result
 
 
@@ -194,11 +211,11 @@ class Service:
             raise ServiceError("invalid_profile")
         return profile
 
-    def _request(self, profile, endpoint, body=None, timeout=5):
+    def _request(self, profile, endpoint, body=None, timeout=5, *, content_type="application/json"):
+        data = json.dumps(body).encode() if body is not None and content_type == "application/json" else body
         request = urllib.request.Request(
-            f"http://127.0.0.1:{profile['controlPort']}/v1/{endpoint}",
-            data=json.dumps(body).encode() if body is not None else None,
-            headers={"Authorization": "Bearer " + profile["token"], "Content-Type": "application/json"},
+            f"http://127.0.0.1:{profile['controlPort']}/v1/{endpoint}", data=data,
+            headers={"Authorization": "Bearer " + profile["token"], "Content-Type": content_type},
         )
         try:
             with self.opener.open(request, timeout=timeout) as response:
@@ -231,7 +248,15 @@ class Service:
     def action(self, connection, action, **fields):
         profile = self.credentials(connection)
         self._status(profile)
-        result = self._request(profile, "action", {"action": action, **fields}, timeout=180 if action in {"import", "export", "evict"} else 30)
+        timeout = 180 if action in {"import", "export", "evict", "mergeText", "reviewImages", "resolveImages"} else 30
+        merge = fields["merge"] if action == "mergeText" else None
+        if merge and (len(merge["text"]) >= MERGE_CHUNK or len(merge["text"].encode("utf-8")) >= MERGE_CHUNK):
+            query = urlencode({"action": action, "operationID": fields["operationID"],
+                               "serverSHA256": merge["serverSHA256"], "localSHA256": merge["localSHA256"]})
+            result = self._request(profile, "action?" + query, utf8_body(merge["text"]), timeout=timeout,
+                                   content_type="text/plain; charset=utf-8")
+        else:
+            result = self._request(profile, "action", {"action": action, **fields}, timeout=timeout)
         if not result.get("ok"):
             raise ServiceError("action_failed")
         return result

@@ -3,6 +3,8 @@ from pathlib import Path
 
 from gi.repository import Gtk
 
+from .backend import MODEL_IDS, model_id
+
 
 def wrap(text, **properties):
     label = Gtk.Label(label=text, xalign=0, **properties)
@@ -137,23 +139,52 @@ def preferences(window, translate, current):
     general.pack_start(notifications, False, False, 0)
 
     ai = settings_page("AI Conflict Suggestions")
-    enabled = Gtk.CheckButton(label=translate("Enable AI for text conflicts"), active=current["ai_enabled"])
+    ai_page = notebook.get_n_pages() - 1
+    enabled = Gtk.CheckButton(label=translate("Enable AI for text and image conflicts"), active=current["ai_enabled"])
     ai.pack_start(enabled, False, False, 0)
     provider = Gtk.ComboBoxText()
     provider.append("claude", "Claude")
     provider.append("codex", "ChatGPT / Codex")
     provider.set_active_id(current["provider"])
-    grid = Gtk.Grid(column_spacing=15)
-    list(add_fields(grid, [("AI provider", provider)], translate))
+    grid = Gtk.Grid(column_spacing=15, row_spacing=8)
+    models = {}
+    for key, presets in zip(MODEL_IDS, (("sonnet", "opus", "haiku"), ("gpt-5.4", "gpt-5.4-mini"))):
+        chooser = Gtk.ComboBoxText.new_with_entry()
+        for preset in presets:
+            chooser.append_text(preset)
+        entry = chooser.get_child()
+        caption = translate("Claude model" if key == "claude_model" else "Codex model")
+        entry.get_accessible().set_name(caption)
+        chooser.get_accessible().set_name(caption)
+        entry.set_placeholder_text(translate("Default: Sonnet" if key == "claude_model" else "Use the Codex default"))
+        entry.set_text(current.get(key, ""))
+        models[key] = chooser
+    fields = [("AI provider", provider), ("Claude model", models["claude_model"]), ("Codex model", models["codex_model"])]
+    list(add_fields(grid, fields, translate))
     ai.pack_start(grid, False, False, 0)
-    ai.pack_start(wrap(translate("Sign in using Claude Code or Codex in a terminal. Each request asks before sending either version.")),
+    error = wrap("")
+    error.set_no_show_all(True)
+    ai.pack_start(error, False, False, 0)
+    ai.pack_start(wrap(translate("Sign in using Claude Code or Codex in a terminal. Each request asks before sending conflict content.")),
                   False, False, 0)
     dialog.show_all()
-    response = dialog.run()
+    while True:
+        response = dialog.run()
+        if response != Gtk.ResponseType.OK:
+            dialog.destroy()
+            return None
+        ids = {key: chooser.get_child().get_text().strip() for key, chooser in models.items()}
+        invalid = next((key for key, value in ids.items() if value and not model_id(value)), None)
+        if invalid is None:
+            break
+        notebook.set_current_page(ai_page)
+        error.set_text(translate("Enter a model ID such as claude-sonnet-4-6, or leave the field empty."))
+        error.show()
+        models[invalid].get_child().grab_focus()
     values = {"language": language.get_active_id(), "ai_enabled": enabled.get_active(),
-              "provider": provider.get_active_id(), "notifications": notifications.get_active()}
+              "provider": provider.get_active_id(), "notifications": notifications.get_active(), **ids}
     dialog.destroy()
-    return values if response == Gtk.ResponseType.OK else None
+    return values
 
 
 def text_view(text):

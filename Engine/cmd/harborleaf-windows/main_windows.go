@@ -120,8 +120,9 @@ func appHandler(app *controller, host, session string) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-		if r.URL.Path != prefix+"api" {
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+		mergeBody := r.URL.Path == prefix+"api/merge"
+		if r.URL.Path != prefix+"api" && !mergeBody {
 			if r.Method != http.MethodGet && r.Method != http.MethodHead {
 				w.WriteHeader(http.StatusMethodNotAllowed)
 				return
@@ -130,16 +131,44 @@ func appHandler(app *controller, host, session string) http.Handler {
 			return
 		}
 		kind, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		if r.Method != http.MethodPost || r.Header.Get("Origin") != origin || kind != "application/json" {
+		if r.Method != http.MethodPost || r.Header.Get("Origin") != origin ||
+			(mergeBody && kind != "text/plain") || (!mergeBody && kind != "application/json") {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
 		var query request
-		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&query); err != nil || decoder.Decode(new(any)) != io.EOF {
-			http.Error(w, "invalid request", http.StatusBadRequest)
-			return
+		if mergeBody {
+			query.Action = "merge"
+			query.ID = r.Header.Get("X-Harborleaf-Connection")
+			query.OperationID = r.Header.Get("X-Harborleaf-Operation")
+			query.Merge.ServerSHA256 = r.Header.Get("X-Harborleaf-Server-Hash")
+			query.Merge.LocalSHA256 = r.Header.Get("X-Harborleaf-Local-Hash")
+			if !profileID.MatchString(query.ID) || len(query.OperationID) < 12 ||
+				len(query.Merge.ServerSHA256) != 64 || len(query.Merge.LocalSHA256) != 64 {
+				http.Error(w, "invalid merge", http.StatusBadRequest)
+				return
+			}
+			// Keep the metadata request limit for every other action. The reviewed
+			// UTF-8 draft has its own same-origin endpoint and streams as plain text.
+			control := http.NewResponseController(w)
+			_ = control.SetReadDeadline(time.Time{})
+			_ = control.SetWriteDeadline(time.Time{})
+			query.Draft = r.Body
+		} else {
+			decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+			decoder.DisallowUnknownFields()
+			if err := decoder.Decode(&query); err != nil || decoder.Decode(new(any)) != io.EOF {
+				http.Error(w, "invalid request", http.StatusBadRequest)
+				return
+			}
+		}
+		if query.Action == "imageAdvice" {
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(4 * time.Minute))
+		}
+		if query.Action == "review" || query.Action == "reviewImages" || query.Action == "textAdvice" || query.Action == "textDraft" {
+			// Large comparisons can require multiple downloads or provider calls.
+			// Each individual call handles its own timeout and request cancellation.
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 		}
 		result, err := app.handle(r.Context(), query)
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")

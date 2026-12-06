@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 	"unsafe"
 
 	"github.com/Sigurd-git/harborleaf/engine/internal/remote"
@@ -42,6 +43,38 @@ type savedProfile struct {
 type preferences struct {
 	Profiles []savedProfile `json:"profiles"`
 	Language string         `json:"language"`
+	AI       aiSettings     `json:"ai"`
+}
+
+type aiSettings struct {
+	Provider    string `json:"provider"`
+	ClaudeModel string `json:"claudeModel"`
+	CodexModel  string `json:"codexModel"`
+}
+
+func (s aiSettings) normalized() (aiSettings, error) {
+	if s.Provider == "" {
+		s.Provider = "codex"
+	}
+	if s.Provider != "codex" && s.Provider != "claude" {
+		return s, uiError("invalid_ai_settings")
+	}
+	for _, model := range []*string{&s.ClaudeModel, &s.CodexModel} {
+		*model = strings.TrimSpace(*model)
+		if strings.HasPrefix(*model, "-") || strings.IndexFunc(*model, func(r rune) bool {
+			return unicode.IsSpace(r) || unicode.IsControl(r)
+		}) >= 0 {
+			return s, uiError("invalid_ai_settings")
+		}
+	}
+	return s, nil
+}
+
+func (s aiSettings) selectedModel() string {
+	if s.Provider == "claude" {
+		return s.ClaudeModel
+	}
+	return s.CodexModel
 }
 
 var profileID = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -56,7 +89,7 @@ func readPreferences(root string) (preferences, error) {
 	var result preferences
 	data, err := os.ReadFile(filepath.Join(root, "connections.json"))
 	if errors.Is(err, os.ErrNotExist) {
-		return preferences{Language: "system"}, nil
+		return preferences{Language: "system", AI: aiSettings{Provider: "codex"}}, nil
 	}
 	if err != nil {
 		return result, err
@@ -66,6 +99,9 @@ func readPreferences(root string) (preferences, error) {
 	}
 	if !validLanguage(result.Language) {
 		return result, errors.New("invalid saved language")
+	}
+	if result.AI, err = result.AI.normalized(); err != nil {
+		return result, err
 	}
 	ids := make(map[string]bool)
 	for index, saved := range result.Profiles {

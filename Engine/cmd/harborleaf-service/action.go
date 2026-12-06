@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"mime"
 	"net/http"
 	"os"
+	"strings"
 	"syscall"
 	"time"
 
@@ -16,11 +18,31 @@ import (
 func actionHandler(s *store.Store, cancel context.CancelFunc, write func(http.ResponseWriter, int, any)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var a action
-		d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-		d.DisallowUnknownFields()
-		if e := d.Decode(&a); e != nil {
-			write(w, 400, map[string]string{"error": "invalid action"})
-			return
+		streamMerge := r.URL.Query().Get("action") == "mergeText"
+		if streamMerge {
+			media, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+			if err != nil || media != "text/plain" || (params["charset"] != "" && !strings.EqualFold(params["charset"], "utf-8")) {
+				write(w, http.StatusUnsupportedMediaType, map[string]string{"error": "expected UTF-8 text/plain"})
+				return
+			}
+			// The raw draft can outlive the service's ordinary JSON read timeout.
+			// Authentication and the header deadline have already run in ServeHTTP.
+			if err := http.NewResponseController(w).SetReadDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
+				write(w, 500, map[string]string{"error": "could not receive merge draft"})
+				return
+			}
+			query := r.URL.Query()
+			a.Action = "mergeText"
+			a.OperationID = query.Get("operationID")
+			a.ServerSHA256 = query.Get("serverSHA256")
+			a.LocalSHA256 = query.Get("localSHA256")
+		} else {
+			d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+			d.DisallowUnknownFields()
+			if err := d.Decode(&a); err != nil {
+				write(w, 400, map[string]string{"error": "invalid action"})
+				return
+			}
 		}
 		var e error
 		var item *store.TrashItem
@@ -67,8 +89,19 @@ func actionHandler(s *store.Store, cancel context.CancelFunc, write func(http.Re
 			e = s.Import(a.Source, a.Path)
 		case "resolve":
 			e = s.Resolve(a.OperationID, a.Resolution)
+		case "reviewImages":
+			review, err := s.ReviewImages(r.Context(), a.OperationID)
+			if err == nil {
+				write(w, http.StatusOK, map[string]any{"ok": true, "review": review})
+				return
+			}
+			e = err
+		case "resolveImages":
+			e = s.ResolveImages(a.OperationID, a.Resolution, a.ServerSHA256, a.LocalSHA256)
 		case "mergeText":
-			if a.Merge == nil {
+			if streamMerge {
+				e = s.ApplyTextMergeReader(r.Context(), a.OperationID, a.ServerSHA256, a.LocalSHA256, r.Body)
+			} else if a.Merge == nil {
 				e = syscall.EINVAL
 			} else {
 				e = s.ApplyTextMerge(a.OperationID, *a.Merge)
@@ -89,6 +122,8 @@ func actionHandler(s *store.Store, cancel context.CancelFunc, write func(http.Re
 				code = e.Error()
 			case errors.Is(e, store.ErrIdentity), errors.Is(e, remote.ErrIdentityChanged):
 				code = "identity_changed"
+			case errors.Is(e, store.ErrImageUnavailable):
+				code = "image_unavailable"
 			case errors.Is(e, store.ErrConflictChanged):
 				code = "conflict_changed"
 			case errors.Is(e, store.ErrNeedsNetwork):
