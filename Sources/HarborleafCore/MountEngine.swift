@@ -403,7 +403,7 @@ public actor MountEngine {
             try FileManager.default.removeItem(at: paths.session(id))
             var value = runtime.value
             value.phase = .disconnected; value.online = false
-            value.message = value.hasPendingWrites ? L("已断开；待同步数据保存在离线存储，下次连接继续同步") : L("已断开；离线存储已保留")
+            value.message = ConnectionPresentation.disconnectedMessage(value)
             failures[id] = value
             offline.removeValue(forKey: id); detachedIDs.insert(id)
         } catch is CancellationError where LegacyMountEngine.mounted(runtime.record.mountPath, exportName: runtime.record.exportName) {

@@ -74,30 +74,17 @@ struct RecoveryPanel: View {
     }
 
     private var title: String {
-        guard let snapshot else { return profile.name }
-        if snapshot.identityBlocked { return L("“\(profile.name)”的同步暂停了") }
-        if snapshot.conflicts > 0 { return L("“\(profile.name)”有 \(snapshot.conflicts) 个文件等你选择") }
-        return L("“\(profile.name)”一切正常")
+        ConnectionPresentation.recoveryTitle(snapshot, name: profile.name, localize: L)
     }
 
-    private var titleSymbol: String {
-        guard let snapshot else { return "hourglass" }
-        if snapshot.identityBlocked { return "pause.fill" }
-        return snapshot.conflicts > 0 ? "arrow.triangle.branch" : "checkmark"
-    }
-
-    private var titleColor: Color {
-        guard let snapshot else { return .secondary }
-        return snapshot.identityBlocked || snapshot.conflicts > 0 ? .orange : Theme.accent
-    }
+    private var titleSymbol: String { ConnectionPresentation.recoverySymbol(snapshot) }
+    private var titleColor: Color { Theme.color(ConnectionPresentation.recoveryTone(snapshot)) }
 
     private var pausedExplanation: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(profile.usesOpenSSH
-                 ? L("Harborleaf 发现这次连到的服务器地址和上次不一样，比如换了一个计算节点。为了不把文件存到错误的地方，它先暂停了同步。")
-                 : L("Harborleaf 发现这个连接的服务器设置和上次不一样。为了不把文件存到错误的地方，它先暂停了同步。"))
-                .font(.callout).fixedSize(horizontal: false, vertical: true)
-            Notice(L("你的文件是安全的：已经下载的文件照常可以打开，只是新的修改暂时不会上传。"), symbol: "checkmark.shield.fill", color: Theme.accent)
+        let explanation = ConnectionPresentation.recoveryExplanation(usesOpenSSH: profile.usesOpenSSH, localize: L)
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(explanation.reason).font(.callout).fixedSize(horizontal: false, vertical: true)
+            Notice(explanation.availability, symbol: "checkmark.shield.fill", color: Theme.accent)
         }
     }
 

@@ -198,10 +198,7 @@ final class AppModel: ObservableObject {
     var mountedCount: Int { snapshots.values.filter { $0.phase == .mounted }.count }
     var pendingCount: Int { snapshots.values.reduce(0) { $0 + $1.queued + $1.uploading } }
     var attentionCount: Int {
-        snapshots.values.reduce(0) { total, snapshot in
-            total + snapshot.conflicts + snapshot.actionableTransfers +
-                (snapshot.identityBlocked || snapshot.outOfSpace || snapshot.phase == .failed || snapshot.lastSaveFailedAt != nil ? 1 : 0)
-        }
+        snapshots.values.reduce(0) { $0 + ConnectionPresentation.attentionCount($1) }
     }
     var hasWork: Bool { blocked || !busyIDs.isEmpty }
 
@@ -231,15 +228,13 @@ final class AppModel: ObservableObject {
 
     func canUpload(_ id: UUID) -> Bool {
         guard editor == nil, engineAvailable, !isBusy(id), let profile = profiles.first(where: { $0.id == id }),
-              !profile.readOnly, let snapshot = snapshots[id], snapshot.phase == .mounted, !snapshot.identityBlocked else { return false }
-        return snapshot.engineVersion >= 2 || (!snapshot.hasPendingWrites && snapshot.queue.isEmpty)
+              let snapshot = snapshots[id] else { return false }
+        return ConnectionPresentation.canUpload(snapshot, readOnly: profile.readOnly)
     }
 
     func canRetry(_ id: UUID) -> Bool {
-        guard !isBusy(id), let snapshot = snapshots[id], snapshot.phase == .mounted,
-              !snapshot.identityBlocked, !snapshot.paused,
-              snapshot.engineVersion < 2 || snapshot.online else { return false }
-        return snapshot.queued > 0 || snapshot.actionableTransfers > 0
+        guard !isBusy(id), let snapshot = snapshots[id] else { return false }
+        return ConnectionPresentation.canRetry(snapshot)
     }
 
     func testConnection(_ profile: ConnectionProfile, secret: ConnectionSecret) async throws {
@@ -855,13 +850,7 @@ final class AppModel: ObservableObject {
 
     private func reportBatch(previous: MountSnapshot?, current: MountSnapshot, id: UUID) {
         guard let profile = profiles.first(where: { $0.id == id }) else { return }
-        let issues = [
-            current.lastSaveFailedAt != nil ? L("最近一次保存没有完成。请打开 Harborleaf 查看。") : nil,
-            current.identityBlocked ? L("同步暂停了，需要你确认一下。已下载的文件仍可打开。打开 Harborleaf 查看怎么恢复。") : nil,
-            current.conflicts > 0 ? L("\(current.conflicts) 个文件两边都改过，等你选择留哪个。") : nil,
-            current.actionableTransfers > 0 ? L("\(current.actionableTransfers) 个文件没有传完，需要你看一下。") : nil,
-            current.outOfSpace ? L("这台 Mac 的空间不够了，新的下载已暂停。") : nil
-        ].compactMap { $0 }
+        let issues = ConnectionPresentation.notificationIssues(current)
         let key = "\(current.identityBlocked):\(current.conflicts > 0):\(current.actionableTransfers > 0):\(current.outOfSpace):\(current.lastSaveFailedAt ?? 0)"
         if issues.isEmpty { notificationKeys.removeValue(forKey: id) }
         if !issues.isEmpty, notificationKeys[id] != key,

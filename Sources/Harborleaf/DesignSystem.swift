@@ -11,25 +11,17 @@ enum Theme {
     /// Hairline around cards; visible in both light and dark appearances.
     static let hairline = Color.primary.opacity(0.08)
 
-    static func color(_ phase: MountPhase) -> Color {
-        switch phase {
-        case .mounted: return accent
-        case .failed: return .red
-        case .connecting, .recovering, .draining: return .orange
-        case .disconnected: return .secondary
+    static func color(_ tone: ConnectionPresentation.Tone) -> Color {
+        switch tone {
+        case .accent: return accent
+        case .secondary: return .secondary
+        case .orange: return .orange
+        case .red: return .red
         }
     }
-    static func color(_ snapshot: MountSnapshot?) -> Color {
-        guard let snapshot else { return .secondary }
-        if snapshot.lastSaveFailedAt != nil { return .red }
-        if snapshot.identityBlocked || snapshot.actionableTransfers > 0 || snapshot.conflicts > 0 || snapshot.outOfSpace {
-            return .orange
-        }
-        if snapshot.phase == .mounted && snapshot.engineVersion >= 2 && (!snapshot.online || snapshot.paused) {
-            return .secondary
-        }
-        return color(snapshot.phase)
-    }
+
+    static func color(_ phase: MountPhase) -> Color { color(ConnectionPresentation.tone(phase)) }
+    static func color(_ snapshot: MountSnapshot?) -> Color { color(ConnectionPresentation.tone(snapshot)) }
     static func icon(_ kind: RemoteProtocol) -> String {
         switch kind {
         case .webdav: return "globe"

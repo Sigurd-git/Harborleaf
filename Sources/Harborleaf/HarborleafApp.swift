@@ -199,14 +199,7 @@ private struct MenuBarRow: View {
 
     /// The state, then only the counts that are not zero.
     private var status: String {
-        if let label = model.busyLabels[profile.id] { return label }
-        guard let snapshot else { return L("等待读取状态") }
-        var parts = [snapshot.statusTitle]
-        if snapshot.queued > 0 { parts.append(L("等待上传 \(snapshot.queued)")) }
-        if snapshot.uploading > 0 { parts.append(L("正在上传 \(snapshot.uploading)")) }
-        let attention = snapshot.conflicts + snapshot.actionableTransfers
-        if attention > 0 { parts.append(L("需要你处理 \(attention)")) }
-        return parts.joined(separator: " · ")
+        ConnectionPresentation.menuSummary(snapshot, busyLabel: model.busyLabels[profile.id], localize: L)
     }
 
     var body: some View {
@@ -231,8 +224,8 @@ private struct MenuBarRow: View {
                 .buttonStyle(.plain).help(L("在主窗口查看这个连接"))
                 if model.busyIDs.contains(profile.id) { ProgressView().controlSize(.small) } else { buttons }
             }
-            if let snapshot, snapshot.identityBlocked || snapshot.conflicts > 0 {
-                Button(snapshot.identityBlocked ? L("查看怎么恢复") : L("去选择留哪个版本")) {
+            if let label = ConnectionPresentation.menuRecoveryLabel(snapshot, localize: L) {
+                Button(label) {
                     model.selection = profile.id
                     model.recoveryID = profile.id
                     showWindow()

@@ -73,15 +73,7 @@ struct FinderState: Codable {
 
     /// The connection's state in one line, for the Finder menu.
     static func summary(_ snapshot: MountSnapshot) -> String {
-        var parts = [snapshot.statusTitle]
-        let waiting = snapshot.queued + snapshot.uploading
-        if waiting > 0 { parts.append(L("\(waiting) 项等待上传")) }
-        if snapshot.conflicts > 0 { parts.append(L("\(snapshot.conflicts) 个冲突")) }
-        if !snapshot.hasPendingWrites && snapshot.actionableTransfers == 0 && snapshot.online && !snapshot.paused &&
-            snapshot.lastSaveFailedAt == nil && !snapshot.identityBlocked {
-            parts.append(L("全部已同步"))
-        }
-        return parts.joined(separator: " · ")
+        ConnectionPresentation.finderSummary(snapshot)
     }
 }
 

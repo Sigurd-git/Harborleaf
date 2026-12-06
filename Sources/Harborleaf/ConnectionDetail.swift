@@ -89,109 +89,36 @@ struct ConnectionDetail: View {
 
     // MARK: Status card
 
-    /// The one thing most worth doing now. Other actions stay reachable, but
-    /// only this one gets the prominent button.
-    private enum Step { case reading, working, failed, connect, paused, saveFailed, conflicts, space, stuck, syncPaused, offline, uploading, ready }
+    private typealias Step = ConnectionPresentation.Step
 
-    private struct StatusLook {
-        var symbol: String
-        var color: Color
-        var title: String
-        var detail: String
-        var button: (String, () -> Void)?
-    }
+    private var step: Step { ConnectionPresentation.step(snapshot, busy: model.isBusy(profile.id)) }
 
-    private var step: Step {
-        guard let snapshot else { return .reading }
-        if model.isBusy(profile.id) || [.connecting, .recovering, .draining].contains(snapshot.phase) { return .working }
-        if snapshot.phase == .failed { return .failed }
-        if snapshot.phase != .mounted { return .connect }
-        if snapshot.identityBlocked { return .paused }
-        if snapshot.lastSaveFailedAt != nil { return .saveFailed }
-        if snapshot.conflicts > 0 { return .conflicts }
-        if snapshot.outOfSpace { return .space }
-        if snapshot.actionableTransfers > 0 { return .stuck }
-        guard snapshot.engineVersion >= 2 else { return .ready }
-        if snapshot.paused { return .syncPaused }
-        if !snapshot.online { return .offline }
-        if snapshot.queued + snapshot.uploading + (snapshot.retrying ?? 0) + (snapshot.verifying ?? 0) > 0 { return .uploading }
-        return .ready
-    }
-
-    private func look(_ step: Step) -> StatusLook {
+    private func perform(_ action: ConnectionPresentation.Action) {
         let id = profile.id
-        let open: () -> Void = { model.openFinder(id) }
-        let connect: () -> Void = { Task { await model.perform(.connect, id: id) } }
-        let resume: () -> Void = { Task { await model.perform(.resume, id: id) } }
-        let recover: () -> Void = { model.recoveryID = id }
-        let help: () -> Void = { model.showTroubleshooting() }
-        let makeRoom: () -> Void = { model.chooseItemsToFreeSpace(id) }
-        let finder: (String, () -> Void)? = (L("在 Finder 中打开"), open)
-        switch step {
-        case .reading:
-            return StatusLook(symbol: "hourglass", color: .secondary, title: L("正在读取状态…"), detail: "", button: nil)
-        case .working:
-            return StatusLook(symbol: "hourglass", color: .orange, title: model.busyLabels[profile.id] ?? L("正在处理…"), detail: L("请稍等。"), button: nil)
-        case .failed:
-            let message = snapshot?.message ?? ""
-            return StatusLook(symbol: "exclamationmark.triangle.fill", color: .red, title: L("没有连上"),
-                              detail: message.isEmpty ? L("请点“重新连接”再试一次；还是不行的话，点下面的“查看帮助”。") : message,
-                              button: model.canConnect(id) ? (L("重新连接"), connect) : nil)
-        case .connect:
-            let again = model.isReconnection(profile.id)
-            return StatusLook(symbol: "link", color: .secondary, title: L("还没有连接"),
-                              detail: again ? L("点“重新连接”，继续使用已下载的文件，并上传还没传完的修改。") : L("点“连接”后，服务器上的文件会出现在 Finder 里。"),
-                              button: model.canConnect(id) ? (again ? L("重新连接") : L("连接"), connect) : nil)
-        case .paused:
-            return StatusLook(symbol: "pause.fill", color: .orange, title: L("同步暂停了"),
-                              detail: L("这次连到的服务器地址和上次不一样。已下载的文件仍可打开，新的修改暂时不会上传。"),
-                              button: (L("查看怎么恢复"), recover))
-        case .saveFailed:
-            let name = snapshot?.lastSaveFailurePath.map { "「\($0)」" } ?? L("有个文件")
-            let reason = snapshot?.lastSaveFailureCode == "local_space"
-                ? L("没有存上，因为这台 Mac 的空间不够。请先腾出空间，或在编辑它的应用里另存到别处。")
-                : L("没有存上。如果它还开着，请先在编辑它的应用里另存到这台 Mac 的普通文件夹。")
-            return StatusLook(symbol: "exclamationmark.octagon.fill", color: .red, title: L("最近一次保存没有完成"),
-                              detail: name + reason, button: (L("查看帮助"), help))
-        case .conflicts:
-            return StatusLook(symbol: "arrow.triangle.branch", color: .orange, title: L("\(snapshot?.conflicts ?? 0) 个文件等你选择"),
-                              detail: L("它们在服务器上和这台 Mac 上都被改过。两个版本都还在，选一下留哪个就行。"), button: (L("去选择"), recover))
-        case .space:
-            let shortfall = snapshot?.spaceShortfallBytes.flatMap { $0 > 0 ? L("请再腾出至少 \(DisplayFormat.bytes($0))。") : nil } ?? ""
-            return StatusLook(symbol: "internaldrive.fill", color: .orange, title: L("这台 Mac 的空间不够了"),
-                              detail: L("新的下载已暂停。") + shortfall, button: (L("腾出空间…"), makeRoom))
-        case .stuck:
-            return StatusLook(symbol: "exclamationmark.triangle.fill", color: .orange, title: L("\(snapshot?.actionableTransfers ?? 0) 个文件没有传完"),
-                              detail: L("原因写在下面“正在传输的文件”里。"), button: (L("查看帮助"), help))
-        case .syncPaused:
-            return StatusLook(symbol: "pause.fill", color: .secondary, title: L("同步已暂停"),
-                              detail: profile.readOnly ? L("这个连接是只读的。") : L("已下载的文件仍可打开和保存，修改会在继续同步后上传。"),
-                              button: (L("继续同步"), resume))
-        case .offline:
-            return StatusLook(symbol: "wifi.slash", color: .secondary, title: L("现在连不上服务器"),
-                              detail: L("已下载的文件照常可用，联网后会自动同步。"), button: finder)
-        case .uploading:
-            let waiting = (snapshot?.queued ?? 0) + (snapshot?.uploading ?? 0)
-            let detail = (snapshot?.verifying ?? 0) > 0 ? L("正在确认服务器是否已收到文件，稍等即可。")
-                : ((snapshot?.retrying ?? 0) > 0 ? L("有修改上次没传成功，稍后会自动再试。") : L("修改已保存在这台 Mac，会自动上传，不用等。"))
-            return StatusLook(symbol: "arrow.up", color: Theme.accent, title: waiting > 0 ? L("正在上传 \(waiting) 个文件") : L("正在同步"),
-                              detail: detail, button: finder)
-        case .ready:
-            return StatusLook(symbol: "checkmark", color: Theme.accent, title: L("已连接，一切正常"),
-                              detail: L("文件在 Finder 里的“\(profile.mountFolderName)”。你的修改会自动上传。"), button: finder)
+        switch action {
+        case .open: model.openFinder(id)
+        case .connect: Task { await model.perform(.connect, id: id) }
+        case .pause: Task { await model.perform(.pause, id: id) }
+        case .resume: Task { await model.perform(.resume, id: id) }
+        case .recover: model.recoveryID = id
+        case .help: model.showTroubleshooting()
+        case .makeRoom: model.chooseItemsToFreeSpace(id)
         }
     }
 
     private var statusCard: some View {
         let step = self.step
-        let look = self.look(step)
+        let look = ConnectionPresentation.card(step, snapshot: snapshot, readOnly: profile.readOnly,
+            mountFolderName: profile.mountFolderName, busyLabel: model.busyLabels[profile.id],
+            canConnect: model.canConnect(profile.id), reconnection: model.isReconnection(profile.id), localize: L, bytes: DisplayFormat.bytes)
+        let color = Theme.color(look.tone)
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         return HStack(alignment: .center, spacing: 16) {
             if step == .working {
-                Circle().fill(look.color.opacity(0.15)).frame(width: 46, height: 46)
+                Circle().fill(color.opacity(0.15)).frame(width: 46, height: 46)
                     .overlay { ProgressView().controlSize(.small) }
             } else {
-                SymbolDisc(symbol: look.symbol, size: 46, color: look.color)
+                SymbolDisc(symbol: look.symbol, size: 46, color: color)
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(look.title).font(.title3.weight(.semibold)).wrappingDescription()
@@ -200,13 +127,13 @@ struct ConnectionDetail: View {
                 }
             }
             if let button = look.button {
-                Button(button.0, action: button.1).buttonStyle(.borderedProminent).controlSize(.large)
+                Button(button.label) { perform(button.action) }.buttonStyle(.borderedProminent).controlSize(.large)
                     .disabled(model.isBusy(profile.id))
             }
         }
         .padding(18).frame(maxWidth: .infinity, alignment: .leading)
-        .background(look.color.opacity(0.09), in: shape)
-        .overlay(shape.strokeBorder(look.color.opacity(0.16)))
+        .background(color.opacity(0.09), in: shape)
+        .overlay(shape.strokeBorder(color.opacity(0.16)))
     }
 
     // MARK: Notices
@@ -219,8 +146,8 @@ struct ConnectionDetail: View {
                 Button(L("查看帮助")) { model.showTroubleshooting() }
             }
         }
-        if snapshot.identityBlocked, step != .paused {
-            Notice(L("同步暂停了：这次连到的服务器地址和上次不一样。已下载的文件仍可打开，新的修改暂时不会上传。"), symbol: "pause.circle.fill", color: .orange) {
+        if let identity = ConnectionPresentation.identityNotice(snapshot, step: step, localize: L) {
+            Notice(identity, symbol: "pause.circle.fill", color: .orange) {
                 Button(L("查看怎么恢复")) { model.recoveryID = profile.id }
             }
         }
@@ -257,19 +184,8 @@ struct ConnectionDetail: View {
     }
 
     @ViewBuilder private func connectivityMessage(_ snapshot: MountSnapshot, step: Step) -> some View {
-        if snapshot.identityBlocked {
-            // A sync paused by a changed server address is already explained above;
-            // "paused" and "offline" would only repeat it in other words.
-            EmptyView()
-        } else if snapshot.phase == .mounted, snapshot.engineVersion >= 2 {
-            if snapshot.paused, step != .syncPaused {
-                Notice(profile.readOnly ? L("同步已暂停。这个连接是只读的。") : L("同步已暂停。已下载的文件仍可打开和保存，修改会在继续同步后上传。"),
-                       symbol: "pause.circle.fill", color: .secondary)
-            } else if !snapshot.online, step != .offline {
-                Notice(L("现在连不上服务器。已下载的文件照常可用，联网后会自动同步。"), symbol: "wifi.slash", color: .secondary)
-            }
-        } else if snapshot.engineVersion < 2 && !snapshot.lastError.isEmpty {
-            Notice(snapshot.lastError, symbol: "exclamationmark.triangle.fill", color: .orange)
+        if let notice = ConnectionPresentation.connectivity(snapshot, step: step, readOnly: profile.readOnly, localize: L) {
+            Notice(notice.text, symbol: notice.symbol, color: Theme.color(notice.tone))
         }
     }
 
@@ -460,18 +376,7 @@ struct ConnectionDetail: View {
     }
 
     private func transferLabel(_ item: OfflineTransfer) -> String {
-        switch item.state {
-        case "conflict": return L("等你选择")
-        case "verify": return L("正在确认服务器是否已收到文件")
-        case "retry":
-            if let next = item.nextAttemptAt {
-                return L("等待自动重试 · ") + DisplayFormat.date(Date(timeIntervalSince1970: Double(next)))
-            }
-            return L("等待自动重试")
-        case "uploading": return item.total > 0 && item.bytes >= item.total ? L("正在确认服务器结果") : L("正在同步")
-        case "downloading": return L("正在下载")
-        default: return L("等待同步")
-        }
+        ConnectionPresentation.transferLabel(item, localize: L, date: { DisplayFormat.date($0) })
     }
 
     // MARK: Files kept for offline use
@@ -480,9 +385,9 @@ struct ConnectionDetail: View {
         let unavailable = snapshot.phase != .mounted || model.isBusy(profile.id)
         return VStack(alignment: .leading, spacing: 10) {
             SectionHeader(L("断网也能用的文件")) {
-                if !snapshot.identityBlocked {
-                    Button { Task { await model.perform(snapshot.paused ? .resume : .pause, id: profile.id) } } label: {
-                        Label(snapshot.paused ? L("继续同步") : L("暂停同步"), systemImage: snapshot.paused ? "play.fill" : "pause.fill")
+                if let toggle = ConnectionPresentation.pauseToggle(snapshot, localize: L) {
+                    Button { perform(toggle.action) } label: {
+                        Label(toggle.label, systemImage: toggle.action == .resume ? "play.fill" : "pause.fill")
                     }
                     .disabled(unavailable)
                 }
@@ -514,15 +419,11 @@ struct ConnectionDetail: View {
 
     @ViewBuilder private func pinProgress(_ snapshot: MountSnapshot) -> some View {
         let missing = max(0, snapshot.pinTotal - snapshot.pinReady)
-        let remaining = snapshot.identityBlocked ? L("要等同步恢复") :
-            (snapshot.outOfSpace ? L("要等腾出空间") :
-                (snapshot.paused ? L("要等继续同步") : (snapshot.online ? L("正在下载") : L("要等联网"))))
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: missing == 0 ? "checkmark.circle.fill" : "arrow.down.circle")
                     .foregroundStyle(missing == 0 ? Theme.accent : Color.secondary)
-                Text(missing == 0 ? L("\(snapshot.pinReady) 个文件和文件夹已下载，断网也能用") :
-                    L("已下载 \(snapshot.pinReady) / \(snapshot.pinTotal)，还有 \(missing) 项\(remaining)"))
+                Text(ConnectionPresentation.pinLabel(snapshot, missing: missing, localize: L))
                     .font(.callout.monospacedDigit())
             }
             if missing > 0 {
