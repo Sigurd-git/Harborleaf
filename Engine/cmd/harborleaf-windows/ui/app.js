@@ -1,0 +1,629 @@
+"use strict";
+
+const words = {
+  en: {
+    connections: "Connections", newConnection: "New connection", editConnection: "Edit connection",
+    loading: "Loading connections…", dismiss: "Dismiss", settings: "Settings", language: "Language",
+    systemLanguage: "Use system language", save: "Save", cancel: "Cancel", remove: "Remove",
+    emptyTitle: "Connect a server folder", emptyBody: "Open it in File Explorer and download the files you need before you go offline.",
+    editorIntro: "Enter the details for the folder you want to use.", name: "Name", protocol: "Protocol",
+    serviceURL: "Server URL", serverAddress: "Server address", port: "Port", serverFolder: "Folder on the server",
+    account: "Account", password: "Password", keyPassword: "Private key passphrase",
+    clearPassword: "Clear the saved password or passphrase", keepPassword: "Leave blank to keep the saved value",
+    targetNote: "Create a new connection to use a different server, folder or account.",
+    advanced: "Advanced options", driveLetter: "Drive letter", autoDrive: "Choose automatically",
+    readOnly: "Read only", keyFile: "SSH private key path", sshTrust: "SFTP verifies the host using your OpenSSH known_hosts file.",
+    testConnection: "Test connection", saveConnection: "Save connection", testing: "Testing…", testPassed: "Connection succeeded.",
+    disconnected: "Disconnected", mounting: "Connecting…", online: "Connected", offline: "Offline",
+    paused: "Sync paused", attention: "Needs attention", failed: "Connection failed",
+    connect: "Connect", disconnect: "Disconnect", openDrive: "Open in File Explorer", connecting: "Attaching your drive",
+    mountingBody: "Harborleaf is reading the server folder and preparing the drive.",
+    disconnectedTitle: "Ready to connect", disconnectedBody: "Connect to open this folder as a drive on this computer.",
+    onlineTitle: "Your drive is ready", onlineBody: "Open the drive in File Explorer to work with your files.",
+    offlineTitle: "The server is unreachable", offlineBody: "You can still open and save fully downloaded files. Changes wait here for the server.",
+    pausedTitle: "Uploads are paused", pausedBody: "Your edits stay on this computer until you resume syncing.",
+    blockedTitle: "Sync is paused for this server", blockedBody: "The server identity changed. Restore the original target before syncing.",
+    uploadTitle: "Uploading changes", uploadBody: "Harborleaf is sending saved changes to the server.",
+    conflictTitle: "Some files need your attention", conflictBody: "Review conflicts and check any stalled transfers below.",
+    spaceNotice: "This computer is low on space. Free some disk space before downloading more files.",
+    queued: "Waiting", retry: "Retry transfers", uploading: "Uploading", retrying: "Retrying", verify: "Verifying",
+    errors: "Needs attention", storage: "Downloaded", transferTitle: "File transfers", noTransfers: "No files are waiting to transfer.",
+    queuedTransfer: "Waiting to upload", download: "Download for offline use", unpin: "Stop keeping offline",
+    offlineFiles: "Files available offline", noPins: "Choose a file or folder to keep on this computer.",
+    pinsReady: (ready, total) => `${ready} of ${total} offline selections ready`,
+    pinHint: "Use a file or folder path relative to the drive. Leave blank for the entire drive.",
+    pinDescription: "Harborleaf downloads this selection and keeps it available offline.",
+    unpinDescription: "The selection can be freed when Harborleaf needs space.",
+    relativePath: "File or folder path", pauseSync: "Pause sync", resumeSync: "Resume sync",
+    details: "Connection details", installedDrive: "Drive", notAssigned: "Assigned when connected",
+    removeTitle: "Remove this connection?", removeBody: "The connection disappears from the sidebar. Previously downloaded data stays on this computer.",
+    keepBoth: "Keep both", useLocal: "Use this computer’s version", replaceTitle: "Replace the server version?",
+    replaceBody: "Harborleaf uploads the chosen content to the original path. The separate local conflict copy stays available.",
+    reviewMerge: "Review and merge text", saveMerge: "Use merged content", serverVersion: "Server version",
+    localVersion: "This computer’s version", mergedDraft: "Merged draft", mergeHint: "Edit the draft before saving. Harborleaf checks both original versions again.",
+    required: "Enter a connection name and server address.", drive_invalid: "Choose a drive letter from D to Z.",
+    drive_taken: "That drive letter is already in use. Choose another letter or use automatic selection.",
+    drive_unavailable: "No drive letter is available. Disconnect a drive and try again.",
+    winfsp: "Install WinFsp with its Core feature, then try connecting again.",
+    mount_failed: "Harborleaf could not attach the drive. Check the WinFsp installation and whether the drive letter is free.",
+    mount_pending: "Harborleaf is still preparing the drive.",
+    drive_busy: "Close the files open on this drive, then disconnect again.",
+    port_invalid: "Enter a port from 1 to 65535, or leave the port blank.",
+    path_invalid: "Enter a folder or file path using valid names.",
+    webdav_url: "Enter a full HTTP or HTTPS WebDAV URL without embedded credentials.",
+    host_invalid: "Enter a hostname or IP address. Use the separate port field.",
+    key_path: "Enter an absolute path to the private key.",
+    credential: "Harborleaf could not read or save the Windows-protected credential. Re-enter it and try again.",
+    host_trust: "Verify the SFTP server’s host key and add it to your OpenSSH known_hosts file.",
+    target_change: "Create a new connection to use a different server, folder or account.",
+    disconnect_first: "Disconnect the drive before editing or removing this connection.",
+    pending_remove: "This connection has pending changes or conflicts. Reconnect and finish syncing before removing it.",
+    authentication: "Authentication failed. Check the account and password or SSH key.",
+    permission_denied: "Access was denied. Check that your account can open the server folder.",
+    directory: "The server folder could not be opened. Check the folder path.",
+    network: "The server is unreachable. Check the address and connection.",
+    needs_network: "The requested content has not finished downloading. Reconnect and try again.",
+    not_connected: "Connect the drive and try again.", not_found: "The connection or file could not be found.",
+    merge_text_only: "Text review requires two UTF-8 files of at most 48 KB.",
+    conflict_changed: "One of the versions changed. Reopen the conflict and review it again.",
+    operation_failed: "Harborleaf could not finish the operation. Check the connection and try again."
+  },
+  zh: {
+    connections: "连接", newConnection: "新建连接", editConnection: "编辑连接", loading: "正在读取连接…",
+    dismiss: "关闭提示", settings: "设置", language: "语言", systemLanguage: "跟随系统", save: "保存", cancel: "取消", remove: "移除",
+    emptyTitle: "连接服务器文件夹", emptyBody: "在资源管理器中打开服务器文件夹，提前下载需要的文件，断网时也能继续使用。",
+    editorIntro: "填写你要使用的服务器文件夹信息。", name: "名称", protocol: "服务器类型",
+    serviceURL: "服务网址", serverAddress: "服务器地址", port: "端口", serverFolder: "服务器上的文件夹",
+    account: "账号", password: "密码", keyPassword: "私钥口令", clearPassword: "清除已保存的密码或口令",
+    keepPassword: "留空则沿用已保存的值", targetNote: "如果要换用其他服务器、目录或账号，请新建一个连接。",
+    advanced: "高级选项", driveLetter: "盘符", autoDrive: "自动选择", readOnly: "只读",
+    keyFile: "SSH 私钥路径", sshTrust: "SFTP 使用本机 OpenSSH 的 known_hosts 文件核对服务器身份。",
+    testConnection: "测试连接", saveConnection: "保存连接", testing: "正在测试…", testPassed: "连接测试成功。",
+    disconnected: "未连接", mounting: "正在连接…", online: "已连接", offline: "离线",
+    paused: "同步暂停", attention: "需要处理", failed: "连接失败",
+    connect: "连接", disconnect: "断开", openDrive: "在资源管理器中打开", connecting: "正在准备盘符",
+    mountingBody: "Harborleaf 正在读取服务器文件夹并准备盘符。",
+    disconnectedTitle: "还没有连接", disconnectedBody: "连接后，这个文件夹会作为盘符出现在资源管理器中。",
+    onlineTitle: "盘符已准备好", onlineBody: "可以在资源管理器中打开和使用文件。",
+    offlineTitle: "现在连不上服务器", offlineBody: "已下载的文件仍可打开和保存。修改会留在本机，等待上传。",
+    pausedTitle: "上传已暂停", pausedBody: "修改会保留在本机，直到你继续同步。",
+    blockedTitle: "此服务器的同步已暂停", blockedBody: "服务器身份已改变。恢复原服务器后再同步。",
+    uploadTitle: "正在上传修改", uploadBody: "Harborleaf 正在把本机保存的修改上传到服务器。",
+    conflictTitle: "有文件需要你处理", conflictBody: "请检查下方的文件冲突和未完成的传输。",
+    spaceNotice: "本机空间不足。请先腾出磁盘空间，再下载更多文件。",
+    queued: "等待上传", retry: "重试传输", uploading: "正在上传", retrying: "等待重试", verify: "正在核对",
+    errors: "需要处理", storage: "已下载的文件", transferTitle: "正在传输的文件", noTransfers: "没有等待传输的文件。",
+    queuedTransfer: "等待上传", download: "下载供离线使用", unpin: "不再保留离线副本",
+    offlineFiles: "断网也能用的文件", noPins: "选择需要保留在本机的文件或文件夹。",
+    pinsReady: (ready, total) => `${total} 项离线保留中，${ready} 项已下载完成`,
+    pinHint: "填写相对于盘符根目录的路径。留空时选择整个盘符。",
+    pinDescription: "Harborleaf 会下载所选内容，并保留在本机供断网使用。",
+    unpinDescription: "当本机空间不足时，Harborleaf 可以释放所选内容的已下载副本。",
+    relativePath: "文件或文件夹路径", pauseSync: "暂停同步", resumeSync: "继续同步",
+    details: "连接的详细信息", installedDrive: "盘符", notAssigned: "连接时分配",
+    removeTitle: "移除此连接？", removeBody: "侧栏将不再显示此连接。已下载的数据仍保存在本机。",
+    keepBoth: "保留两个版本", useLocal: "用本机版本", replaceTitle: "替换服务器上的版本？",
+    replaceBody: "Harborleaf 会把选定内容上传到原路径。本机的独立冲突副本仍可使用。",
+    reviewMerge: "核对并合并文本", saveMerge: "使用合并后的内容", serverVersion: "服务器上的版本",
+    localVersion: "这台电脑上的版本", mergedDraft: "合并稿", mergeHint: "保存前可以编辑合并稿。Harborleaf 会再次核对两个原版本。",
+    required: "请填写连接名称和服务器地址。", drive_invalid: "请选择 D 到 Z 的盘符。",
+    drive_taken: "此盘符已被占用。请选择其他盘符，或让 Harborleaf 自动选择。",
+    drive_unavailable: "目前没有可用盘符。请断开一个盘符后重试。",
+    winfsp: "请先安装 WinFsp 的 Core 组件，再连接服务器。",
+    mount_failed: "Harborleaf 无法挂载盘符。请检查 WinFsp 是否已安装、盘符是否空闲。",
+    mount_pending: "Harborleaf 仍在准备盘符。",
+    drive_busy: "请先关闭此盘符上打开的文件，再断开连接。",
+    port_invalid: "端口应为 1 到 65535，或留空使用默认值。",
+    path_invalid: "请填写有效的文件或文件夹路径。",
+    webdav_url: "请输入完整的 HTTP 或 HTTPS WebDAV 网址，账号和密码请另行填写。",
+    host_invalid: "请输入主机名或 IP 地址，并在端口栏填写端口。",
+    key_path: "请输入私钥文件的绝对路径。",
+    credential: "Harborleaf 无法读取或保存由 Windows 保护的凭据。请重新输入后重试。",
+    host_trust: "请核实 SFTP 服务器的主机密钥，并添加到 OpenSSH 的 known_hosts 文件。",
+    target_change: "如果要换用其他服务器、目录或账号，请新建一个连接。",
+    disconnect_first: "请先断开盘符，再编辑或移除此连接。",
+    pending_remove: "此连接还有待上传的修改或冲突。请重新连接并完成同步后再移除。",
+    authentication: "身份验证失败。请检查账号、密码或 SSH 密钥。",
+    permission_denied: "访问被拒绝。请检查账号是否有权打开此文件夹。",
+    directory: "无法打开服务器文件夹。请检查文件夹路径。",
+    network: "无法访问服务器。请检查地址和网络连接。",
+    needs_network: "所需内容尚未完整下载。请联网后重试。",
+    not_connected: "请先连接盘符。", not_found: "找不到连接或文件。",
+    merge_text_only: "文本合并需要两份不超过 48 KB 的 UTF-8 文本。",
+    conflict_changed: "其中一个版本已经改变。请重新打开并核对这两份文件。",
+    operation_failed: "Harborleaf 无法完成此操作，请检查连接后重试。"
+  }
+};
+
+const paths = {
+  plus: "M12 5v14M5 12h14", close: "m6 6 12 12M18 6 6 18",
+  server: "M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm-2 7h18m-14-4h.01M7 16h.01m4-8h6m-6 8h6",
+  folder: "M3 7a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z",
+  settings: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm0-5v2m0 14v2m9-9h-2M5 12H3m15.4-6.4L17 7m-10 10-1.4 1.4m0-12.8L7 7m10 10 1.4 1.4",
+  check: "m5 12 4 4L19 6", pause: "M9 5v14m6-14v14",
+  offline: "m4 4 16 16M2 9a15.5 15.5 0 0 1 4.4-2.7m3.7-1A15 15 0 0 1 22 9M6 13a9.4 9.4 0 0 1 4.7-2.3m5.8 1.2L18 13m-9 3a5 5 0 0 1 6 0m-3 4h.01",
+  upload: "M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4",
+  download: "M12 4v12m-5-5 5 5 5-5M4 17v3h16v-3",
+  files: "M8 3h7l4 4v12a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm6 0v5h5M9 12h6m-6 4h7",
+  alert: "M10.3 4a2 2 0 0 1 3.4 0l7.6 13a2 2 0 0 1-1.7 3H4.4a2 2 0 0 1-1.7-3Zm1.7 5v4m0 3h.01"
+};
+const $ = id => document.getElementById(id);
+let language = navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en";
+let state = { connections: [], language: "system", version: "" };
+let selected = "", busy = false, editing = null, pinAction = "pin", mergeReview = null;
+let detailKey = "", sidebarKey = "", requests = 0, ready = false;
+
+const t = (key, ...args) => {
+  const value = words[language][key] ?? words.en[key] ?? words[language].operation_failed;
+  return typeof value === "function" ? value(...args) : value;
+};
+
+function element(tag, classes = "", text = "") {
+  const node = document.createElement(tag);
+  if (classes) node.className = classes;
+  if (text) node.textContent = text;
+  return node;
+}
+
+function icon(name) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.7");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", paths[name]);
+  svg.append(path);
+  return svg;
+}
+
+function tile(name, tone) {
+  const box = element("div", `tile ${tone}`);
+  box.append(icon(name));
+  return box;
+}
+
+function button(label, className, handler, symbol, key = label) {
+  const node = element("button", className);
+  node.type = "button";
+  node.dataset.key = key;
+  if (symbol) node.append(icon(symbol));
+  node.append(t(label));
+  node.addEventListener("click", handler);
+  return node;
+}
+
+function translate() {
+  document.documentElement.lang = language === "zh" ? "zh-CN" : "en";
+  for (const node of document.querySelectorAll("[data-copy]")) node.textContent = t(node.dataset.copy);
+  for (const node of document.querySelectorAll("[data-label]")) {
+    node.setAttribute("aria-label", t(node.dataset.label));
+    if (node instanceof HTMLButtonElement) node.title = t(node.dataset.label);
+  }
+  $("settings").replaceChildren(icon("settings"), t("settings"));
+}
+
+async function api(action, data = {}) {
+  const response = await fetch("api", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({action, ...data}), mode: "same-origin", credentials: "omit", redirect: "error"
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "operation_failed");
+  return result;
+}
+
+function announce(key, error = false) {
+  $("message").hidden = !key;
+  $("message").classList.toggle("error", error);
+  $("message-text").textContent = key ? t(key) : "";
+}
+
+async function refresh() {
+  const sequence = ++requests;
+  const next = await api("state");
+  if (sequence !== requests) return;
+  state = next;
+  const preferred = state.language === "system" ? (navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en") : state.language;
+  if (!ready || language !== preferred) {
+    language = preferred;
+    translate();
+  }
+  ready = true;
+  if (!state.connections.some(c => c.id === selected)) selected = state.connections[0]?.id || "";
+  render();
+}
+
+async function run(action, data, success, report = error => announce(error.message, true), refreshAfter = true) {
+  if (busy) return;
+  busy = true;
+  ++requests;
+  $("detail").setAttribute("aria-busy", "true");
+  try {
+    const response = await api(action, data);
+    if (success) success(response);
+  } catch (error) {
+    report(error);
+  } finally {
+    if (refreshAfter) {
+      try { await refresh(); } catch { announce("operation_failed", true); }
+    }
+    busy = false;
+    $("detail").setAttribute("aria-busy", "false");
+  }
+}
+
+async function poll() {
+  if (!busy) {
+    try { await refresh(); } catch {
+      if (!ready) announce("operation_failed", true);
+    } finally {
+      $("detail").setAttribute("aria-busy", "false");
+    }
+  }
+  setTimeout(poll, 2000);
+}
+
+function select(id) {
+  selected = id;
+  $("message").hidden = true;
+  document.querySelector(".main").scrollTop = 0;
+  render();
+}
+
+function appearance(connection) {
+  const s = connection.status;
+  if (connection.failure) return ["failed", "red", "alert"];
+  if (connection.mounting) return ["mounting", "neutral", "server"];
+  if (!connection.drivePath) return ["disconnected", "neutral", "server"];
+  if (s?.identityBlocked || s?.conflicts || s?.errors) return ["attention", "amber", "alert"];
+  if (s?.paused) return ["paused", "amber", "pause"];
+  if (s && !s.online) return ["offline", "neutral", "offline"];
+  return ["online", "teal", s?.uploading ? "upload" : "check"];
+}
+
+function render() {
+  const side = state.connections.map(c => [c.id, c.name, appearance(c)[0]]);
+  const newSidebarKey = JSON.stringify([language, selected, side]);
+  if (newSidebarKey !== sidebarKey) {
+    sidebarKey = newSidebarKey;
+    const focused = document.activeElement.dataset.connection;
+    const scroll = $("connections").scrollTop;
+    $("connections").replaceChildren(...state.connections.map(c => {
+      const [label, tone] = appearance(c);
+      const row = element("button", "connection");
+      row.type = "button";
+      row.dataset.connection = c.id;
+      row.title = c.name;
+      row.setAttribute("aria-current", c.id === selected ? "true" : "false");
+      const copy = element("span", "connection-copy");
+      copy.append(element("strong", "", c.name), element("small", "", t(label)));
+      row.append(tile("server", tone), copy);
+      row.addEventListener("click", () => select(c.id));
+      return row;
+    }));
+    $("connections").scrollTop = scroll;
+    if (focused) Array.from($("connections").children).find(row => row.dataset.connection === focused)?.focus();
+  }
+  const connection = state.connections.find(c => c.id === selected);
+  const nextDetailKey = JSON.stringify([language, connection]);
+  if (nextDetailKey === detailKey) return;
+  detailKey = nextDetailKey;
+  const activeKey = $("detail").contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  const expanded = $("connection-info")?.open;
+  $("detail").replaceChildren();
+  if (!connection) {
+    const empty = element("section", "empty");
+    const image = element("img"); image.src = "icon.png"; image.alt = "";
+    empty.append(image, element("h1", "", t("emptyTitle")), element("p", "", t("emptyBody")),
+                 button("newConnection", "primary", () => openEditor(null), "plus"));
+    $("detail").append(empty);
+  } else {
+    const [label, tone, symbol] = appearance(connection);
+    const title = element("header", "title");
+    const copy = element("div", "title-copy");
+    const protocol = connection.protocol === "webdav" ? "WebDAV" : connection.protocol.toUpperCase();
+    const address = connection.address + (connection.port ? ` · ${connection.port}` : "");
+    copy.append(element("h1", "", connection.name), element("p", "", `${protocol} · ${address}`));
+    const chip = element("span", `pill ${tone}`, connection.drivePath ? `${t(label)} · ${connection.drivePath}` : t(label));
+    title.append(tile("server", tone), copy, chip);
+    $("detail").append(title, statusCard(connection, label, tone, symbol));
+    if (connection.status) {
+      if (connection.status.outOfSpace) $("detail").append(element("div", "notice", t("spaceNotice")));
+      $("detail").append(metrics(connection.status), transfers(connection), offlineFiles(connection));
+    }
+    $("detail").append(connectionInfo(connection, expanded));
+  }
+  if (activeKey) Array.from($("detail").querySelectorAll("[data-key]")).find(node => node.dataset.key === activeKey)?.focus({preventScroll: true});
+}
+
+function statusCard(connection, label, tone, symbol) {
+  const id = connection.id, status = connection.status;
+  let heading = "onlineTitle", body = "onlineBody";
+  if (label === "mounting") [heading, body] = ["connecting", "mountingBody"];
+  else if (label === "failed") [heading, body] = ["failed", connection.failure];
+  else if (label === "disconnected") [heading, body] = ["disconnectedTitle", "disconnectedBody"];
+  else if (status?.identityBlocked) [heading, body] = ["blockedTitle", "blockedBody"];
+  else if (label === "attention") [heading, body] = ["conflictTitle", "conflictBody"];
+  else if (label === "paused") [heading, body] = ["pausedTitle", "pausedBody"];
+  else if (label === "offline") [heading, body] = ["offlineTitle", "offlineBody"];
+  else if (status?.uploading) [heading, body] = ["uploadTitle", "uploadBody"];
+  const card = element("section", `status-card ${tone}`);
+  const copy = element("div", "status-copy"), content = element("div");
+  content.append(element("h2", "", t(heading)), element("p", "", t(body)));
+  copy.append(tile(symbol, tone), content);
+  const actions = element("div", "button-group");
+  if (connection.drivePath) {
+    actions.append(button("disconnect", "secondary", () => act("disconnect", id)),
+                   button("openDrive", "primary", () => act("open", id), "folder"));
+  } else if (!connection.mounting) {
+    actions.append(button("connect", "primary", () => act("connect", id), "folder"));
+  }
+  card.append(copy, actions);
+  return card;
+}
+
+function bytes(value) {
+  if (!value) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  const unit = Math.min(units.length - 1, Math.floor(Math.log(value) / Math.log(1024)));
+  return `${new Intl.NumberFormat(language, {maximumFractionDigits: 1}).format(value / 1024 ** unit)} ${units[unit]}`;
+}
+
+function metrics(s) {
+  const list = element("dl", "surface metrics");
+  for (const [key, value] of [["queued", s.queued + s.retrying + s.verifying], ["uploading", s.uploading],
+                             ["errors", s.errors + s.conflicts], ["storage", bytes(s.bytesUsed)]]) {
+    const item = element("div");
+    item.append(element("dt", "", t(key)), element("dd", "", String(value)));
+    list.append(item);
+  }
+  return list;
+}
+
+function section(label, action) {
+  const result = element("section");
+  const header = element("div", "section-bar");
+  header.append(element("h2", "section-title", t(label)));
+  if (action) header.append(action);
+  result.append(header);
+  return result;
+}
+
+function transfers(connection) {
+  const s = connection.status;
+  const canRetry = s.retrying || s.errors;
+  const result = section("transferTitle", canRetry && button("retry", "quiet", () => act("retry", connection.id)));
+  if (!s.transfers?.length) {
+    result.append(element("p", "surface empty-list", t("noTransfers")));
+    return result;
+  }
+  const list = element("ul", "surface list");
+  for (const op of s.transfers) {
+    const row = element("li", "transfer"), copy = element("div", "transfer-content");
+    const name = op.path || op.dest;
+    copy.append(element("p", "", name));
+    if (op.state === "uploading" && op.total > 0) {
+      const progress = element("progress");
+      progress.max = op.total;
+      progress.value = op.bytes;
+      progress.setAttribute("aria-label", `${t("uploading")} ${name}`);
+      copy.append(progress, element("small", "", `${bytes(progress.value)} / ${bytes(op.total)}`));
+    }
+    if (op.state === "conflict") {
+      const actions = element("div", "button-group conflict-actions");
+      const resolve = resolution => act("resolve", connection.id, {operationID: op.id, resolution});
+      actions.append(button("keepBoth", "secondary", () => resolve("keepBoth"), null, `both-${op.id}`),
+                     button("useLocal", "quiet", async () => {
+                       if (await confirm("replaceTitle", "replaceBody", "useLocal")) resolve("keepLocal");
+                     }, null, `local-${op.id}`));
+      if (op.conflictCopy && op.conflictOriginal && !op.conflictOriginal.isDirectory) {
+        actions.append(button("reviewMerge", "quiet", () => openMerge(connection, op), null, `merge-${op.id}`));
+      }
+      copy.append(actions);
+    }
+    const info = {queued: ["queuedTransfer", "neutral"], uploading: ["uploading", "teal"], retry: ["retrying", "neutral"],
+                  verify: ["verify", "neutral"], conflict: ["attention", "amber"], error: ["errors", "red"]};
+    const [label, tone] = info[op.state] ?? ["queuedTransfer", "neutral"];
+    row.append(icon(op.isDirectory ? "folder" : "files"), copy, element("span", `pill ${tone}`, t(label)));
+    list.append(row);
+  }
+  result.append(list);
+  return result;
+}
+
+function offlineFiles(connection) {
+  const s = connection.status;
+  const result = section("offlineFiles", button(s.paused ? "resumeSync" : "pauseSync", "quiet",
+      () => act(s.paused ? "resume" : "pause", connection.id), s.paused ? null : "pause"));
+  const card = element("div", "surface offline-card");
+  const copy = element("div", "offline-copy"), words = element("div");
+  words.append(element("p", "", s.pinTotal ? t("pinsReady", s.pinReady, s.pinTotal) : t("noPins")));
+  copy.append(icon("download"), words);
+  const options = element("div", "button-group");
+  options.append(button("download", "secondary", () => openPin("pin", connection.id)));
+  if (s.pinTotal) options.append(button("unpin", "quiet", () => openPin("unpin", connection.id)));
+  card.append(copy, options);
+  result.append(card);
+  return result;
+}
+
+function connectionInfo(connection, expanded) {
+  const info = element("details", "surface connection-info");
+  info.id = "connection-info";
+  info.open = Boolean(expanded);
+  info.append(element("summary", "", t("details")));
+  const properties = element("dl");
+  for (const [key, value] of [["serverFolder", connection.folder || "/"], ["account", connection.user || "—"],
+    ["installedDrive", connection.drivePath || (connection.drive ? connection.drive + ":" : t("notAssigned"))]]) {
+    properties.append(element("dt", "", t(key)), element("dd", "", value));
+  }
+  if (connection.readOnly) properties.append(element("dt", "", t("readOnly")), element("dd", "", "✓"));
+  info.append(properties);
+  if (!connection.drivePath && !connection.mounting) {
+    const actions = element("div", "button-group");
+    actions.append(button("editConnection", "secondary", () => openEditor(connection)),
+      button("remove", "quiet danger", async () => {
+        if (await confirm("removeTitle", "removeBody", "remove")) act("remove", connection.id);
+      }));
+    info.append(actions);
+  }
+  return info;
+}
+
+function act(action, id, extra = {}) {
+  if (busy) return;
+  announce(action === "connect" ? "mounting" : "");
+  return run(action, {id, ...extra}, () => announce(""));
+}
+
+const editor = $("editor-form").elements;
+function updateEditor() {
+  const protocol = editor.protocol.value;
+  const webdav = protocol === "webdav", sftp = protocol === "sftp";
+  $("port-field").hidden = webdav;
+  $("sftp-key").hidden = $("ssh-trust").hidden = !sftp;
+  $("address-label").textContent = t(webdav ? "serviceURL" : "serverAddress");
+  $("password-label").textContent = t(sftp && editor.keyFile.value.trim() ? "keyPassword" : "password");
+  editor.address.placeholder = webdav ? "https://example.com/dav/" : "server.example.com";
+  editor.port.placeholder = sftp ? "22" : "21";
+}
+
+function openEditor(c) {
+  if (busy) return;
+  editing = c;
+  $("editor-form").reset();
+  $("editor-title").textContent = t(c ? "editConnection" : "newConnection");
+  $("drives").replaceChildren(new Option(t("autoDrive"), ""));
+  for (let code = 68; code <= 90; code++) {
+    const drive = String.fromCharCode(code);
+    $("drives").append(new Option(drive + ":", drive));
+  }
+  editor.protocol.value = c?.protocol || "webdav";
+  for (const radios of editor.protocol) radios.disabled = Boolean(c);
+  for (const name of ["name", "address", "folder", "user", "keyFile", "drive", "port"]) editor[name].value = c?.[name] || "";
+  for (const name of ["address", "folder", "user", "port"]) editor[name].readOnly = Boolean(c);
+  editor.readOnly.checked = Boolean(c?.readOnly);
+  editor.password.placeholder = c?.hasPassword ? t("keepPassword") : "";
+  $("clear-password").hidden = !c?.hasPassword;
+  $("target-note").hidden = !c;
+  $("advanced").open = Boolean(c?.drive || c?.readOnly || c?.keyFile || c?.protocol === "sftp");
+  $("editor-feedback").hidden = true;
+  updateEditor();
+  $("editor").showModal();
+  editor.name.focus();
+}
+
+function editorPayload() {
+  return {
+    id: editing?.id || "", password: editor.password.value, clearPassword: editor.clearPassword.checked,
+    profile: {name: editor.name.value, protocol: editor.protocol.value, address: editor.address.value,
+              port: Number(editor.port.value) || 0, folder: editor.folder.value, user: editor.user.value,
+              keyFile: editor.keyFile.value, drive: editor.drive.value, readOnly: editor.readOnly.checked}
+  };
+}
+
+function editorFeedback(label, error = false) {
+  $("editor-feedback").hidden = false;
+  $("editor-feedback").textContent = t(label);
+  $("editor-feedback").classList.toggle("error", error);
+}
+
+function confirm(title, body, actionName) {
+  const modal = $("confirm");
+  $("confirm-title").textContent = t(title);
+  $("confirm-body").textContent = t(body);
+  $("confirm-action").textContent = t(actionName);
+  modal.returnValue = "cancel";
+  modal.showModal();
+  return new Promise(resolve => modal.addEventListener("close", () => resolve(modal.returnValue === "accept"), {once: true}));
+}
+
+function openPin(action, id) {
+  if (busy) return;
+  pinAction = action;
+  $("pin-form").dataset.connection = id;
+  const label = action === "pin" ? "download" : "unpin";
+  $("pin-title").textContent = $("pin-submit").textContent = t(label);
+  $("pin-description").textContent = t(action === "pin" ? "pinDescription" : "unpinDescription");
+  $("pin-path").value = "";
+  $("pin-dialog").showModal();
+  $("pin-path").focus();
+}
+
+function openMerge(c, op) {
+  run("review", {id: c.id, operationID: op.id}, result => {
+    mergeReview = {id: c.id, operationID: op.id, serverSHA256: result.server.hash, localSHA256: result.local.hash};
+    $("merge-file").textContent = op.path;
+    $("server-text").value = result.server.text;
+    $("local-text").value = result.local.text;
+    $("merge-text").value = result.server.text;
+    $("merge-dialog").showModal();
+  });
+}
+
+$("new-connection").append(icon("plus"));
+$("dismiss-message").append(icon("close"));
+for (const node of document.querySelectorAll("[data-icon]")) node.append(icon(node.dataset.icon));
+for (const node of document.querySelectorAll("[data-close]")) node.addEventListener("click", () => $(node.dataset.close).close());
+$("new-connection").addEventListener("click", () => openEditor(null));
+$("dismiss-message").addEventListener("click", () => announce(""));
+$("settings").addEventListener("click", () => {
+  if (busy) return;
+  $("app-version").textContent = state.version ? `Harborleaf ${state.version} · Windows x86` : "Harborleaf · Windows x86";
+  $("settings-form").elements.language.value = state.language;
+  $("settings-dialog").showModal();
+});
+$("editor").addEventListener("close", () => { editor.password.value = ""; });
+$("protocol-field").addEventListener("change", () => {
+  if (editor.protocol.value === "sftp") $("advanced").open = true;
+  updateEditor();
+});
+editor.keyFile.addEventListener("input", updateEditor);
+$("test-connection").addEventListener("click", async () => {
+  if (busy || !$("editor-form").reportValidity()) return;
+  const data = editorPayload();
+  $("test-connection").disabled = true;
+  $("test-connection").textContent = t("testing");
+  await run("test", data, () => editorFeedback("testPassed"), error => editorFeedback(error.message, true), false);
+  $("test-connection").disabled = false;
+  $("test-connection").textContent = t("testConnection");
+});
+$("editor-form").addEventListener("submit", event => {
+  event.preventDefault();
+  run("save", editorPayload(), result => {
+    selected = result.id;
+    $("editor").close();
+    announce("");
+  }, error => editorFeedback(error.message, true));
+});
+$("pin-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const id = $("pin-form").dataset.connection, path = $("pin-path").value;
+  $("pin-dialog").close();
+  act(pinAction, id, {path});
+});
+$("settings-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const language = $("settings-form").elements.language.value;
+  run("language", {language}, () => $("settings-dialog").close());
+});
+$("merge-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (!mergeReview || busy || !await confirm("replaceTitle", "replaceBody", "saveMerge")) return;
+  const {id, operationID, serverSHA256, localSHA256} = mergeReview;
+  const text = $("merge-text").value;
+  $("merge-dialog").close();
+  act("merge", id, {operationID, merge: {serverSHA256, localSHA256, text}});
+});
+$("merge-dialog").addEventListener("close", () => {
+  mergeReview = null;
+  for (const id of ["server-text", "local-text", "merge-text"]) $(id).value = "";
+});
+translate();
+poll();

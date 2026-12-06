@@ -67,7 +67,8 @@ func (s *Store) ExportRecovery(ctx context.Context, destination string) (ExportR
 	if err != nil {
 		return result, err
 	}
-	if parent == private || strings.HasPrefix(parent, private+string(os.PathSeparator)) {
+	relative, relativeErr := filepath.Rel(private, parent)
+	if relativeErr == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(os.PathSeparator)) {
 		return result, syscall.EINVAL
 	}
 	root, err := os.OpenRoot(parent)

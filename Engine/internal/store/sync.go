@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -574,7 +575,7 @@ func (s *Store) prepareSnapshot(o *Operation) error {
 	if e = f.Sync(); e != nil {
 		return e
 	}
-	if e = syncDirectory(path.Dir(s.snapshotFile(o.ID))); e != nil {
+	if e = syncDirectory(filepath.Dir(s.snapshotFile(o.ID))); e != nil {
 		return e
 	}
 	hash, e := hashFile(s.snapshotFile(o.ID))
@@ -597,7 +598,7 @@ func (s *Store) finishUpload(o *Operation, v remote.Version) error {
 	lock.Lock()
 	defer lock.Unlock()
 	// The uploaded immutable file replaces the base; newer journal records survive.
-	if e := os.Rename(s.snapshotFile(o.ID), s.content(o.Node)); e != nil {
+	if e := replaceFile(s.snapshotFile(o.ID), s.content(o.Node)); e != nil {
 		if !errors.Is(e, os.ErrNotExist) {
 			return e
 		}
@@ -606,7 +607,7 @@ func (s *Store) finishUpload(o *Operation, v remote.Version) error {
 			return e
 		}
 	}
-	if e := syncDirectory(path.Dir(s.content(o.Node))); e != nil {
+	if e := syncDirectory(filepath.Dir(s.content(o.Node))); e != nil {
 		return e
 	}
 	s.hit("after-base-rename")

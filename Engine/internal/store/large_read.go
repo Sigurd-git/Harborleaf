@@ -7,7 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
-	"path"
+	"path/filepath"
 	"time"
 
 	"github.com/Sigurd-git/harborleaf/engine/internal/remote"
@@ -221,7 +221,7 @@ func (s *Store) commitLargeRead(ctx context.Context, backend remote.Backend, rea
 	if err = file.Sync(); err != nil {
 		return err
 	}
-	if err = syncDirectory(path.Dir(s.content(n.ID))); err != nil {
+	if err = syncDirectory(filepath.Dir(s.content(n.ID))); err != nil {
 		return err
 	}
 	s.hit("after-download-fsync")

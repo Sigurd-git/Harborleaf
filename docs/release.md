@@ -2,20 +2,20 @@
 
 `release.json` 是 App 和 Finder 扩展的版本来源。普通构建和打包使用 `dist/`。指定绝对路径的 `HARBORLEAF_OUTPUT_DIR` 可在独立目录交付 App、构建清单、DMG、ZIP 和校验文件。选项目的忽略目录或项目外的路径。构建使用 Swift 6、Xcode 和 `release.json` 中固定的 Go 工具链。用 `uv sync --locked` 准备 Python 脚本。
 
-## 双平台 GitHub Release
+## 三平台 GitHub Release
 
-每个 Release 同时交付 macOS arm64 和 Linux x86_64。推送与 `release.json` 一致的 `v<版本>` 标签后，等待该标签的两项 GitHub Actions 检查通过。macOS 作业校验 DMG 和 ZIP，并演练上传故障恢复。Linux 作业在 Ubuntu 24.04 上构建命令行工具并测试 GTK 桌面应用。打包后重新解压，验证桌面安装和语言设置，并用测试服务实际挂载、离线编辑、合并冲突、同步和卸载。
+每个 Release 同时交付 macOS arm64、Linux x86_64 和 Windows x86（32 位）。推送与 `release.json` 一致的 `v<版本>` 标签后，等待该标签的 GitHub Actions 检查通过。macOS 作业校验 DMG 和 ZIP，并演练上传故障恢复。Linux 作业验证实际挂载、离线编辑、GTK 界面和卸载。Windows 作业校验 x86 ZIP，在 Windows 上安装 WinFsp，并验证回环 WebDAV 盘符的离线读写与上传。
 
-从同一次标签运行下载 `harborleaf-candidate-arm64` 和 `harborleaf-linux-x86_64`。先用 macOS 产物中的 `SHA256SUMS.txt` 校验两份候选包，再把 DMG、ZIP 和 Linux tar.gz 放在同一目录，在其中运行以下命令生成统一校验文件：
+从同一次标签运行下载 `harborleaf-candidate-arm64`、`harborleaf-linux-x86_64` 和 `harborleaf-windows-x86`。先使用 macOS 和 Windows 产物中的 `SHA256SUMS.txt` 分别校验，再把安装包放在同一目录，运行以下命令生成统一校验文件。
 
 ```sh
 shasum -a 256 Harborleaf-*.dmg Harborleaf-*.zip Harborleaf-*-linux-x86_64.tar.gz > SHA256SUMS.txt
 shasum -a 256 -c SHA256SUMS.txt
 ```
 
-把三份安装包及统一校验文件上传到同一 Release 草稿，再下载到空目录重新校验。发布说明列出架构、系统要求、签名状态、安装及旧数据迁移入口。使用 CI 的 ad hoc 包时选择 GitHub 的 **Pre-release**。制作正式版时，使用下文经过 Developer ID 签名并公证的 macOS 包与同标签的 Linux 包，重新生成统一校验文件。
+把四份安装包及统一校验文件上传到同一 Release 草稿，再下载到空目录重新校验。发布说明列出架构、系统要求、签名状态、安装及旧数据迁移入口。Windows ZIP 需要 WinFsp 和 WebView2 Runtime，当前 Windows 候选包未做 Authenticode 签名。使用 macOS ad hoc 包时选择 GitHub 的 **Pre-release**。制作正式版时，使用下文经过 Developer ID 签名并公证的 macOS 包与同标签的 Linux 和 Windows 包，重新生成统一校验文件。
 
-也可以让 GitHub 直接把标签构建的附件放入预发布草稿。先创建与标签同名的预发布草稿，再从默认分支运行 Actions 中的 **Attach tested packages to a prerelease draft**，输入双平台标签运行的 ID。该操作会校验标签和构建清单，并上传三个安装包、构建清单和统一校验文件。维护者下载复核后，在草稿中点击发布。
+也可以让 GitHub 直接把标签构建的附件放入预发布草稿。先创建与标签同名的预发布草稿，再从默认分支运行 Actions 中的 **Attach tested packages to a prerelease draft**，输入三平台标签运行的 ID。该操作会校验标签和构建清单，并上传四个安装包、构建清单和统一校验文件。维护者下载复核后，在草稿中点击发布。
 
 ## 本地候选包
 

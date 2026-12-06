@@ -8,7 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
-	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -505,7 +505,7 @@ func (s *Store) ensureContinuousProgress(id int64, pin bool, progressCommitted f
 			if syncErr := file.Sync(); syncErr != nil {
 				return syncErr
 			}
-			if syncErr := syncDirectory(path.Dir(s.content(id))); syncErr != nil {
+			if syncErr := syncDirectory(filepath.Dir(s.content(id))); syncErr != nil {
 				return syncErr
 			}
 			s.hit("after-download-fsync")
@@ -676,7 +676,7 @@ func (s *Store) downloadSegment(id, offset, length int64) error {
 	if e = file.Sync(); e != nil {
 		return e
 	}
-	if e = syncDirectory(path.Dir(s.content(id))); e != nil {
+	if e = syncDirectory(filepath.Dir(s.content(id))); e != nil {
 		return e
 	}
 	s.hit("after-download-fsync")
@@ -756,14 +756,6 @@ func (s *Store) commitDownload(n *Node, start, finish int64, allowComplete bool,
 	s.hit("after-range-commit")
 	s.space.Store(false)
 	return nil
-}
-func syncDirectory(p string) error {
-	f, e := os.Open(p)
-	if e != nil {
-		return e
-	}
-	defer f.Close()
-	return f.Sync()
 }
 func hashFile(p string) (string, error) {
 	f, e := os.Open(p)

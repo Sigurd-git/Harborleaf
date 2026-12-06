@@ -453,11 +453,7 @@ func (s *Store) bytesUsed() (int64, error) {
 			if e != nil {
 				return 0, e
 			}
-			if st, ok := info.Sys().(*syscall.Stat_t); ok {
-				total += st.Blocks * 512
-			} else {
-				total += info.Size()
-			}
+			total += allocatedBytes(info, info.Size())
 		}
 	}
 	for _, name := range []string{"state.sqlite", "state.sqlite-wal"} {

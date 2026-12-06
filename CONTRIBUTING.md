@@ -6,6 +6,7 @@
 
 - `Sources/Harborleaf`、`Sources/HarborleafCore` 和 `Sources/HarborleafFinder` 分别实现 macOS 界面、连接生命周期和 Finder 集成。
 - `Engine/cmd/harborleaf-service` 接受 macOS 的私有配置管道，也提供 Linux 配置及控制命令。
+- `Engine/cmd/harborleaf-windows` 提供 Windows x86 桌面界面和 WinFsp 盘符入口，使用相同的离线引擎。
 - `Engine/internal/remote` 实现各协议，`store` 管理 SQLite 缓存和待同步操作，`nfsserver` 提供回环 NFSv3。
 - `Engine/third_party/rclone` 是锁定的上游源码及本项目使用的补丁。依赖版本或补丁变化应同时核对许可清单和分发产物。
 - `scripts/protocol-fixture.py` 为测试创建独立的本地协议服务器。输出文件请放在已忽略的 `.test-work/`。
@@ -20,6 +21,8 @@ uv run --locked python scripts/test-latency-proxy.py
 ```
 
 临时 SSH agent 随测试命令退出，无需加载个人密钥。在 Linux 上，运行 `bash scripts/build-linux.sh`。在装有 NFS 客户端且有挂载权限的 Linux 主机上，运行 `bash scripts/test-linux-mount.sh` 验证读写和卸载。
+
+在 Linux 上也可以运行 `HARBORLEAF_WINDOWS_TESTS=1 bash scripts/build-windows.sh` 交叉构建 Windows x86 ZIP 和测试程序。在安装了 WinFsp 2.1 的 Windows 主机上，设置 `$env:HARBORLEAF_TEST_WINFSP = '1'`，再运行 `Harborleaf-windows-x86.test.exe -test.v`。用例会挂载临时 WebDAV 服务器，验证离线重启、读取、保存、恢复同步和断开。[Windows 构建依赖](docs/windows.md#设置与构建)
 
 在 Mac 上另行运行：
 
@@ -37,11 +40,7 @@ CI 定义在 [.github/workflows/harborleaf.yml](.github/workflows/harborleaf.yml
 
 安装 uv、FFmpeg、Chrome 或 Chromium，以及 Noto Sans CJK SC 和 Noto Serif CJK SC 字体后，在仓库根目录运行 `bash scripts/make-demo.sh`。脚本从乐谱合成配乐，再按相同的分镜生成两套 42 秒影片、单语字幕与 README 图像。分镜与文案位于 `scripts/demo/timeline.js`，视觉样式位于 `scripts/demo/stage.css`。[配乐来源与 CC0 授权](scripts/demo/MUSIC.md)
 
-`scripts/demo/gtk/{en,zh}/` 保存了 Linux 桌面程序使用示例数据的实际界面。需要更新截图时，在装有 GTK 3、PyGObject、PyCairo、Xvfb 和 xauth 的 Linux 环境运行以下命令。Finder 镜头使用 `scripts/demo/native/finder-selected.png` 的文件夹选区和与当前语言对应的菜单节选。
-
-```sh
-xvfb-run -a -s '-screen 0 3200x2020x24' env GDK_SCALE=2 GTK_THEME=Adwaita /usr/bin/python3 scripts/demo/capture-gtk.py
-```
+两套影片和 README 配图都使用 `scripts/demo/native/` 中的 macOS 和 Finder 真实画面。更换应用画面时，在 Mac 上运行 `bash scripts/render-ui-previews.sh "$PWD/.test-work/ui/native"`，再选用该目录 `out` 中的对应截图。Finder 菜单使用独立测试连接，在 Finder 中打开示例文件夹后截取。现有原生画面采用简体中文，英文版的标题、说明和字幕使用英语。
 
 要单独检查英文镜头，可运行以下命令。将 `--language en` 改为 `--language zh` 可查看同一时刻的中文画面。
 
@@ -52,9 +51,9 @@ uv run --no-project --with playwright --with Pillow python scripts/demo/capture.
 
 ## 发布新版本
 
-每个新版本（含预发布）都必须在同一个 GitHub Release 中提供 **macOS 和 Linux** 的可下载安装包。两端都从同一 `v<版本>` 标签构建。更新 `release.json`、更新日志和 README 的版本下载链接，等两端 CI 通过后，将 macOS Apple Silicon 的 DMG 和 ZIP、Linux x86_64 的 tar.gz 及覆盖三个文件的 `SHA256SUMS.txt` 附到草稿。重新下载并核对校验和后再发布。
+每个新版本（含预发布）从同一 `v<版本>` 标签构建 macOS arm64、Linux x86_64 和 Windows x86 安装包。更新 `release.json` 和更新日志，等三端 CI 通过后，将 macOS 的 DMG 和 ZIP、Linux 的 tar.gz、Windows 的 ZIP 和统一的 `SHA256SUMS.txt` 附到同一草稿。重新下载并核对校验和后再发布。公开下载链接采用已发布的版本。
 
-发布说明须标明架构、验证过的系统以及 macOS 的签名和公证状态。ad hoc 构建须标为预发布。详见[发布操作](docs/release.md)。
+发布说明须标明架构、验证过的系统，以及各安装包的签名和公证状态。ad hoc macOS 包作为预发布版交付。[发布操作](docs/release.md)
 
 ## 提交改动
 

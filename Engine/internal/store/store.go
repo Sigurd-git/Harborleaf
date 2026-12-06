@@ -242,7 +242,7 @@ func Open(opts Options) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err = lockStore(lock); err != nil {
 		lock.Close()
 		return nil, fmt.Errorf("离线文件层已被另一服务使用: %w", err)
 	}
@@ -518,13 +518,7 @@ func (s *Store) PathForID(id uint64) (string, error) {
 	return s.pathOf(int64(id))
 }
 func (s *Store) Usage() (total, free uint64, err error) {
-	var st syscall.Statfs_t
-	err = syscall.Statfs(s.opts.Path, &st)
-	if err == nil {
-		total = st.Blocks * uint64(st.Bsize)
-		free = st.Bavail * uint64(st.Bsize)
-	}
-	return
+	return diskUsage(s.opts.Path)
 }
 func (s *Store) content(id int64) string {
 	return filepath.Join(s.opts.Path, "content", fmt.Sprintf("%d.bin", id))

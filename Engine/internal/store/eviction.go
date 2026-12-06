@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"errors"
 	"os"
-	"syscall"
 )
 
 type evictionBlock string
@@ -118,9 +117,7 @@ func (s *Store) EvictWithResult(p string) (result EvictionResult, err error) {
 		}
 		if info != nil {
 			result.Released++
-			if st, ok := info.Sys().(*syscall.Stat_t); ok {
-				result.ReleasedBytes += st.Blocks * 512
-			}
+			result.ReleasedBytes += allocatedBytes(info, 0)
 		}
 	}
 	if result.Released > 0 {

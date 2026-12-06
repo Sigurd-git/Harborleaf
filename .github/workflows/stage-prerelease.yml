@@ -36,19 +36,22 @@ jobs:
 
           gh run download "$RUN_ID" -n harborleaf-candidate-arm64 -D mac
           gh run download "$RUN_ID" -n harborleaf-linux-x86_64 -D linux
+          gh run download "$RUN_ID" -n harborleaf-windows-x86 -D windows
           version=${tag#v}
           mac="Harborleaf-$version-arm64-local"
           linux="Harborleaf-$version-linux-x86_64.tar.gz"
+          windows="Harborleaf-$version-windows-x86.zip"
+          (cd windows && sha256sum --check SHA256SUMS.txt)
           mkdir packages
-          cp "mac/$mac.dmg" "mac/$mac.zip" mac/build-manifest.json "linux/$linux" packages/
+          cp "mac/$mac.dmg" "mac/$mac.zip" mac/build-manifest.json "linux/$linux" "windows/$windows" packages/
           cd packages
           jq -e --arg sha "$sha" --arg version "$version" '.version == $version and .git.commit == $sha and .git.clean and .signature.kind == "adhoc"' build-manifest.json
           sha256sum "$mac.dmg" "$mac.zip" > SHA256SUMS.txt
           cmp ../mac/SHA256SUMS.txt SHA256SUMS.txt
-          sha256sum "$linux" build-manifest.json >> SHA256SUMS.txt
+          sha256sum "$linux" "$windows" build-manifest.json >> SHA256SUMS.txt
 
           gh api "repos/$GH_REPO/releases/$release_id/assets" > ../assets.json
-          for file in "$mac.dmg" "$mac.zip" "$linux" build-manifest.json SHA256SUMS.txt; do
+          for file in "$mac.dmg" "$mac.zip" "$linux" "$windows" build-manifest.json SHA256SUMS.txt; do
             if jq -e --arg file "$file" 'any(.[]; .name == $file)' ../assets.json > /dev/null; then
               digest=$(sha256sum "$file" | cut -d ' ' -f1)
               jq -e --arg file "$file" --arg digest "sha256:$digest" 'any(.[]; .name == $file and .digest == $digest)' ../assets.json

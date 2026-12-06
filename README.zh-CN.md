@@ -4,52 +4,52 @@
 
 <a href="README.md"><img src="https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/language.png" alt="English" width="102"></a>
 
-Harborleaf 让 WebDAV、FTP、FTPS 和 SFTP 上的远端文件夹出现在 macOS 的 Finder 或 Linux 的文件管理器里。把需要的文件下载到本机，出门断网也能打开、编辑和保存。重新连上服务器后，修改会自动上传。
+Harborleaf 让 WebDAV、FTP、FTPS 和 SFTP 上的远端文件夹出现在 macOS 的 Finder、Linux 的文件管理器或 Windows x86 候选版的资源管理器里。把需要的文件下载到本机，出门断网也能打开、编辑和保存。重新连上服务器后，修改会自动上传。
 
 离线前请等文件完整下载。如果服务器地址与上次不同，Harborleaf 会暂停同步。你仍可打开已下载的文件，确认服务器并恢复同步后才能保存到原位置。
 
 ![暮色中的灯塔与海岸。Harborleaf 让远端文件在 Finder 靠岸。](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/hero.png)
 
-macOS 提供 Swift 桌面应用与 Finder 扩展，Linux 提供 GTK 桌面应用与命令行客户端。两端共用 Go 离线引擎和 NFSv3。按你的系统阅读[macOS 指南](docs/guide.md)、[Linux 桌面指南](docs/linux-gui.md)或[Linux 命令行指南](docs/linux.md)。
+macOS 提供 Swift 桌面应用与 Finder 扩展，Linux 提供 GTK 桌面应用与命令行客户端。Windows 桌面版使用 WinFsp 挂载盘符。三端共用 Go 离线引擎。按你的系统阅读 [macOS 指南](docs/guide.md)、[Linux 桌面指南](docs/linux-gui.md)、[Linux 命令行指南](docs/linux.md)或 [Windows x86 指南](docs/windows.md)。
 
-## 演示
+## macOS 版演示
 
 [![播放中文演示。画面依次展示连接设置、Finder、离线编辑、上传和合并预览。](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/harborleaf-demo.gif)](https://harborleaf.foamy-spice-3305.chatgpt.site/zh/?film=zh)
 
-[**播放中文影片（42 秒，4K，有声）**](https://harborleaf.foamy-spice-3305.chatgpt.site/zh/?film=zh) · [下载 MP4](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/harborleaf-demo.mp4) · [下载中文字幕](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/harborleaf-demo.vtt)
+[**播放 macOS 中文影片（42 秒，4K，有声）**](https://harborleaf.foamy-spice-3305.chatgpt.site/zh/?film=zh) · [下载 MP4](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/harborleaf-demo.mp4) · [下载中文字幕](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/harborleaf-demo.vtt)
 
-影片用 Linux 桌面版的实际界面和 macOS Finder 菜单节选，演示一份研究笔记从离线修改到同步、再到合并的过程。原创配乐《潮汐卡农》由毛毡钢琴音色领奏，木管音色晚一小节以低八度追奏。作曲和录音均采用 CC0 授权。[试听卡农](https://harborleaf.foamy-spice-3305.chatgpt.site/assets/tide-canon.m4a) · [双声部乐谱（PDF）](https://harborleaf.foamy-spice-3305.chatgpt.site/assets/tide-canon.pdf) · [配乐源码与授权](https://github.com/Sigurd-git/Harborleaf/blob/main/scripts/demo/MUSIC.md)
+影片使用 macOS 应用和 Finder 的真实画面，展示连接、离线编辑、上传和核对合并稿。原创配乐《潮汐卡农》由毛毡钢琴音色领奏，木管音色晚一小节以低八度追奏。作曲和录音均采用 CC0 授权。[试听卡农](https://harborleaf.foamy-spice-3305.chatgpt.site/assets/tide-canon.m4a) · [双声部乐谱（PDF）](https://harborleaf.foamy-spice-3305.chatgpt.site/assets/tide-canon.pdf) · [配乐源码与授权](https://github.com/Sigurd-git/Harborleaf/blob/main/scripts/demo/MUSIC.md)
 
 ### 复用本机的 SSH 配置
 
 新建 SFTP 连接，选择使用本机已有的 SSH 设置，填入终端里已经能连通的别名，例如 `lab-server`。Harborleaf 沿用账号、密钥、跳板机和已有的 SSH 主连接。
 
-![Linux 桌面版连接设置。SFTP 连接使用本机的 SSH 别名 lab-server。](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/connection.png)
+![macOS 连接设置使用本机的 SSH 别名 lab-server 建立 SFTP 连接。](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/connection.png)
 
 ### 把文件夹留在 Finder
 
 右键点文件或文件夹，选择「下载到这台 Mac，断网也能用」。文件旁的图标显示下载与上传状态。等下载完成，再带电脑出门。
 
-![Finder 菜单节选，高亮「下载到这台 Mac，断网也能用」。](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/finder.png)
+![macOS Finder 右键菜单高亮「下载到这台 Mac，断网也能用」。](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/finder.png)
 
 ### 断网后继续编辑
 
 已下载的文件可以照常打开、编辑和保存。修改先留在本机，传输队列会显示哪些文件正等待上传。恢复连接后，Harborleaf 自动上传。
 
-![Linux 桌面版传输队列。断网期间修改的 methods.md 正在等待上传。](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/offline.png)
+![macOS 连接详情显示服务器暂时不可达，修改正在本机等待上传。](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/offline.png)
 
 ### 核对两边的修改，再决定是否合并
 
 Harborleaf 会保留服务器版和本机版。如果需要协助，可以开启「AI 冲突建议」（默认关闭），用已登录的 Claude 或 ChatGPT 起草文本合并稿。预览稿保留了本机版的采样率和服务器版新增的统计方法。确认保存后，本机原版仍作为单独的副本保留。
 
-![Linux 桌面版合并预览。可查看合并稿、服务器版和本机版，核对采样率与统计方法。](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/conflict.png)
+![macOS 的合并预览显示合并稿中的采样率和统计方法。](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/conflict.png)
 
 ## 当前版本
 
 | 项目 | 状态 |
 | --- | --- |
 | 版本 | [0.2.22（build 28）预发布](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.22) |
-| 架构 | macOS 的发布目标为 Apple Silicon（arm64）。Linux 桌面版和命令行在 x86_64 上构建和测试 |
+| 架构 | macOS 的发布目标为 Apple Silicon（arm64）。Linux 桌面版和命令行在 x86_64 上构建和测试。Windows x86（32 位）已提供源码候选版 |
 | 系统 | 二进制的部署目标为 macOS 14.0。GitHub Actions 在 Apple Silicon 的 macOS 15 上验证候选安装包 |
 | 获取方式 | [全部发行版本](https://github.com/Sigurd-git/Harborleaf/releases)提供 macOS 安装包、Linux 桌面版和命令行压缩包及 SHA-256 校验文件 |
 | 签名 | 本机构建和试用包使用 ad hoc 签名，未经 Apple 公证 |
@@ -63,11 +63,10 @@ Harborleaf 会保留服务器版和本机版。如果需要协助，可以开启
 | 你的情况 | 入口 |
 | --- | --- |
 | 想下载安装包 | [下载当前版本（macOS / Linux）](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.22) |
-| 已经下载，需要安装步骤 | [macOS 安装指南](docs/guide.md#install-package) · [Linux 安装指南](docs/linux-gui.md#安装) |
-| 有源码，想自己构建 | [从源码构建并安装](docs/guide.md#install-source) |
+| 已经下载，需要安装步骤 | [macOS 安装指南](docs/guide.md#install-package) · [Linux 安装指南](docs/linux-gui.md#安装) · [Windows 安装指南](docs/windows.md#安装) |
+| 有源码，想自己构建 | [构建 macOS](docs/guide.md#install-source) · [构建 Windows](docs/windows.md#设置与构建) |
 | 已经在用旧版 | [从旧版更新](docs/guide.md#update) |
-| 屏幕上出现了需要处理的提示 | [Linux 桌面指南](docs/linux-gui.md) · [命令行指南](docs/linux.md) | 安装、挂载、复用 SSH 设置、离线操作与文本合并 |
-| [按提示排错](docs/troubleshooting.md) |
+| 屏幕上出现了需要处理的提示 | [按提示排错](docs/troubleshooting.md) |
 
 ## 主要功能
 
@@ -98,6 +97,7 @@ macOS 安装包的 `Documentation` 文件夹提供中英文使用指南、排错
 | --- | --- |
 | [使用指南](docs/guide.md) | 安装、连接、断网使用、更新、数据位置和备份 |
 | [Linux 桌面指南](docs/linux-gui.md) · [命令行指南](docs/linux.md) | 安装、挂载、复用 SSH 设置、离线操作与文本合并 |
+| [Windows x86 指南](docs/windows.md) | 安装、盘符、离线使用和冲突处理 |
 | [按提示排错](docs/troubleshooting.md) | 按屏幕上的话查找原因、文件在哪里、下一步点什么 |
 | [更新日志](CHANGELOG.md) | 各版本的变化、验收环境和已知限制 |
 | 本文件 | 版本状态和入口 |
@@ -106,4 +106,4 @@ macOS 安装包的 `Documentation` 文件夹提供中英文使用指南、排错
 
 ## 参与开发与许可证
 
-[开发与贡献指南](https://github.com/Sigurd-git/Harborleaf/blob/main/CONTRIBUTING.md)包含目录结构和双平台测试命令。[安全报告说明](https://github.com/Sigurd-git/Harborleaf/blob/main/SECURITY.md)提供私下报告方式。Harborleaf 自有代码采用 [MIT 许可证](LICENSE)。第三方代码遵循各自附带的许可证。
+[开发与贡献指南](https://github.com/Sigurd-git/Harborleaf/blob/main/CONTRIBUTING.md)包含目录结构和各平台的测试命令。[安全报告说明](https://github.com/Sigurd-git/Harborleaf/blob/main/SECURITY.md)提供私下报告方式。Harborleaf 自有代码采用 [MIT 许可证](LICENSE)。第三方代码遵循各自附带的许可证。

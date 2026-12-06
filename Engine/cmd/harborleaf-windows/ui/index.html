@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Harborleaf</title>
+  <link rel="icon" href="icon.png">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <div class="workspace">
+    <aside class="sidebar" aria-labelledby="connections-title">
+      <header class="brand"><img src="icon.png" alt="" width="34" height="34"><strong>Harborleaf</strong></header>
+      <div class="sidebar-heading">
+        <h2 id="connections-title" data-copy="connections">Connections</h2>
+        <button class="icon-button" id="new-connection" type="button" data-label="newConnection"></button>
+      </div>
+      <nav id="connections" class="connections" data-label="connections"></nav>
+      <footer class="sidebar-footer">
+        <button id="settings" class="quiet settings" type="button"></button>
+      </footer>
+    </aside>
+    <main class="main">
+      <div class="message" id="message" hidden>
+        <span id="message-text" role="status"></span>
+        <button id="dismiss-message" class="icon-button" type="button" data-label="dismiss"></button>
+      </div>
+      <div id="detail" class="detail" aria-busy="true"><p class="muted" data-copy="loading">Loading connections…</p></div>
+    </main>
+  </div>
+
+  <dialog id="editor" aria-labelledby="editor-title">
+    <form id="editor-form">
+      <header class="dialog-heading"><div class="tile teal" data-icon="server"></div><div><h2 id="editor-title"></h2><p data-copy="editorIntro"></p></div></header>
+      <div class="dialog-body">
+        <label class="field"><span data-copy="name"></span><input name="name" required maxlength="100"></label>
+        <fieldset id="protocol-field"><legend data-copy="protocol"></legend>
+          <div class="segments">
+            <label><input type="radio" name="protocol" value="webdav" checked><span>WebDAV</span></label>
+            <label><input type="radio" name="protocol" value="ftp"><span>FTP</span></label>
+            <label><input type="radio" name="protocol" value="ftps"><span>FTPS</span></label>
+            <label><input type="radio" name="protocol" value="sftp"><span>SFTP</span></label>
+          </div>
+        </fieldset>
+        <p class="field-note" id="target-note" data-copy="targetNote" hidden></p>
+        <div class="form-grid address-grid">
+          <label class="field"><span id="address-label"></span><input name="address" required maxlength="2048" spellcheck="false"></label>
+          <label class="field port" id="port-field"><span data-copy="port"></span><input name="port" type="number" min="1" max="65535" inputmode="numeric"></label>
+        </div>
+        <label class="field"><span data-copy="serverFolder"></span><input name="folder" placeholder="/projects" spellcheck="false" maxlength="2048"></label>
+        <div class="form-grid">
+          <label class="field"><span data-copy="account"></span><input name="user" maxlength="160" autocomplete="off" spellcheck="false"></label>
+          <label class="field"><span id="password-label"></span><input name="password" type="password" maxlength="4096" autocomplete="new-password"></label>
+        </div>
+        <label class="check" id="clear-password" hidden><input type="checkbox" name="clearPassword"> <span data-copy="clearPassword"></span></label>
+        <details class="configuration" id="advanced">
+          <summary data-copy="advanced"></summary>
+          <div class="configuration-fields">
+            <label class="field" id="sftp-key" hidden><span data-copy="keyFile"></span><input name="keyFile" placeholder="C:\Users\…\.ssh\id_ed25519" maxlength="2048" spellcheck="false"></label>
+            <div class="form-grid">
+              <label class="field"><span data-copy="driveLetter"></span><select name="drive" id="drives"></select></label>
+              <label class="check read-only"><input type="checkbox" name="readOnly"> <span data-copy="readOnly"></span></label>
+            </div>
+            <p class="field-note" id="ssh-trust" data-copy="sshTrust" hidden></p>
+          </div>
+        </details>
+        <p class="dialog-feedback" id="editor-feedback" role="status" hidden></p>
+      </div>
+      <footer class="dialog-actions">
+        <button class="secondary" id="test-connection" type="button" data-copy="testConnection"></button>
+        <div class="button-group"><button class="quiet" type="button" data-close="editor" data-copy="cancel"></button><button class="primary" type="submit" data-copy="saveConnection"></button></div>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="pin-dialog" aria-labelledby="pin-title">
+    <form id="pin-form">
+      <header class="dialog-heading"><div class="tile teal" data-icon="download"></div><div><h2 id="pin-title"></h2><p id="pin-description"></p></div></header>
+      <div class="dialog-body">
+        <label class="field"><span data-copy="relativePath"></span><input id="pin-path" name="path" placeholder="notes\methods.md" maxlength="2048" spellcheck="false"></label>
+        <p class="field-note" data-copy="pinHint"></p>
+      </div>
+      <footer class="dialog-actions end"><button class="quiet" type="button" data-close="pin-dialog" data-copy="cancel"></button><button id="pin-submit" class="primary" type="submit"></button></footer>
+    </form>
+  </dialog>
+
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <form id="settings-form">
+      <header class="dialog-heading"><div class="tile neutral" data-icon="settings"></div><div><h2 id="settings-title" data-copy="settings"></h2><p id="app-version"></p></div></header>
+      <div class="dialog-body">
+        <label class="field"><span data-copy="language"></span>
+          <select name="language"><option value="system" data-copy="systemLanguage"></option><option lang="en" value="en">English</option><option lang="zh-CN" value="zh">简体中文</option></select>
+        </label>
+      </div>
+      <footer class="dialog-actions end"><button class="quiet" type="button" data-close="settings-dialog" data-copy="cancel"></button><button class="primary" type="submit" data-copy="save"></button></footer>
+    </form>
+  </dialog>
+
+  <dialog id="confirm" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <header class="dialog-heading"><div class="tile amber" data-icon="alert"></div><div><h2 id="confirm-title"></h2><p id="confirm-body"></p></div></header>
+      <footer class="dialog-actions end"><button class="quiet" value="cancel" data-copy="cancel" autofocus></button><button id="confirm-action" class="primary" value="accept"></button></footer>
+    </form>
+  </dialog>
+
+  <dialog id="merge-dialog" class="merge-dialog" aria-labelledby="merge-title">
+    <form id="merge-form">
+      <header class="dialog-heading"><div class="tile teal" data-icon="files"></div><div><h2 id="merge-title" data-copy="reviewMerge"></h2><p id="merge-file"></p></div></header>
+      <div class="dialog-body">
+        <div class="versions">
+          <label class="field"><span data-copy="serverVersion"></span><textarea id="server-text" readonly rows="7"></textarea></label>
+          <label class="field"><span data-copy="localVersion"></span><textarea id="local-text" readonly rows="7"></textarea></label>
+        </div>
+        <label class="field"><span data-copy="mergedDraft"></span><textarea id="merge-text" required rows="7" maxlength="100000"></textarea></label>
+        <p class="field-note" data-copy="mergeHint"></p>
+      </div>
+      <footer class="dialog-actions end"><button class="quiet" type="button" data-close="merge-dialog" data-copy="cancel"></button><button class="primary" type="submit" data-copy="saveMerge"></button></footer>
+    </form>
+  </dialog>
+</body>
+</html>

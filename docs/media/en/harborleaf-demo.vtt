@@ -10,7 +10,7 @@ Test the connection, save it, then open the server folder.
 Wait until every file you want to edit has finished downloading.
 
 00:00:16.600 --> 00:00:22.400
-The change to methods.md is waiting to upload.
+The transfer queue keeps your changes until the server is reachable.
 
 00:00:22.400 --> 00:00:27.300
 Watch the file move from pending to uploading.

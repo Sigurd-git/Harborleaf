@@ -37,13 +37,8 @@ func (f fileInfo) Mode() os.FileMode {
 	}
 	return 0600
 }
-func (f fileInfo) ModTime() time.Time { return time.Unix(0, f.node.Mtime) }
-func (f fileInfo) IsDir() bool        { return f.node.Dir }
-func (f fileInfo) Sys() any {
-	v := &syscall.Stat_t{Ino: uint64(f.node.ID), Uid: uint32(os.Getuid()), Gid: uint32(os.Getgid()), Nlink: 1, Size: f.Size()}
-	setFileAttributes(v, f)
-	return v
-}
+func (f fileInfo) ModTime() time.Time       { return time.Unix(0, f.node.Mtime) }
+func (f fileInfo) IsDir() bool              { return f.node.Dir }
 func (s *Store) Root() string               { return "/" }
 func (s *Store) Join(elem ...string) string { return path.Join(elem...) }
 func (s *Store) Chroot(p string) (billy.Filesystem, error) {
