@@ -1,6 +1,20 @@
 // English text for Harborleaf messages. Placeholders use the order of the original substitutions.
 enum EnglishStrings {
     static let values: [String: String] = [
+        "无法确定 AI 工具路径。": "The AI tool path could not be determined.",
+        "无法从 AI 工具读取模型列表。": "Could not read the model list from the AI tool.",
+        "CLI 推荐模型：%1$@": "CLI recommended model: %1$@",
+        "CLI 未返回可选模型，可手动输入模型 ID。": "The CLI returned no selectable models. You can enter a model ID.",
+        "模型列表": "Model list",
+        "使用 Harborleaf 默认值": "Use Harborleaf default",
+        "（CLI 推荐默认）": " (CLI default)",
+        "正在读取 CLI 模型列表…": "Reading the CLI model list…",
+        "模型列表来自当前 CLI。": "Models are provided by the current CLI.",
+        "无法读取模型列表；请检查 CLI 或手动输入模型 ID。": "Could not read the model list; check the CLI or enter a model ID.",
+        "尚未读取模型列表。": "The model list has not been loaded.",
+        "刷新模型列表": "Refresh model list",
+        "使用的 CLI：": "CLI in use: ",
+        "复制路径": "Copy path",
         "留空使用 Sonnet": "Leave blank to use Sonnet",
         "留空使用 Codex 默认模型": "Leave blank for the Codex default model",
         "主动询问大文本时，会完整读取两个版本，向 AI 分段发送差异及附近的文字。": "For large text, Harborleaf reads both versions in full and sends the differences and nearby text to the AI in sections.",
@@ -10,7 +24,6 @@ enum EnglishStrings {
         "无法完整读取两个文字版本，请检查连接和文件后重试。": "Could not read both text versions in full. Check the connection and files, then retry.",
         "全文比较未完成，请重试。": "Full-text comparison did not finish. Please retry.",
         "模型 ID": "Model ID",
-        "模型预设": "Model presets",
         "AI 设置已更改，请重新确认服务和模型。": "The AI settings changed. Confirm the provider and model again.",
         "留空使用工具默认模型": "Leave blank to use the tool default",
         "默认": "Default",

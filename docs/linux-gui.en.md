@@ -34,6 +34,6 @@ In **Conflicts**, choose **Compare Images…** for static PNG and JPEG files. Zo
 
 ## Review a conflict with AI
 
-In **Settings**, enable **AI Conflict Suggestions** and select Claude or ChatGPT / Codex. Pick a preset or enter a model ID for each provider. Install and sign in to the corresponding CLI in a terminal. In **Conflicts**, select **Ask AI** for a recommendation or **Draft a Merge** for a proposed file. Harborleaf asks before sending text for review. It processes the differences in long inputs in sections and offers a draft after all sections succeed. Review the draft and compare both originals before confirming. Harborleaf checks that both versions still match the reviewed content and preserves the previous local version as a separate file.
+In **Settings**, enable **AI Conflict Suggestions** and select Claude or ChatGPT / Codex. Install and sign in to the corresponding CLI in a terminal. Settings shows its executable path. Choose a model reported by the CLI, refresh the list, or enter an ID manually. In **Conflicts**, select **Ask AI** for a recommendation or **Draft a Merge** for a proposed file. Harborleaf asks before sending text for review. It processes the differences in long inputs in sections and offers a draft after all sections succeed. Review the draft and compare both originals before confirming. Harborleaf checks that both versions still match the reviewed content and preserves the previous local version as a separate file.
 
 **Settings → Language** offers System Language, English, and Simplified Chinese.

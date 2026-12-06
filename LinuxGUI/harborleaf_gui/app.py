@@ -983,7 +983,7 @@ class MainWindow(Gtk.ApplicationWindow):
             self.error(error)
 
     def settings(self):
-        updated = preferences(self, self.t, self.pref)
+        updated = preferences(self, self.t, self.pref, binary=self.service.binary, executor=self.executor)
         if updated:
             try:
                 save_json(self.store.settings, updated)

@@ -98,14 +98,18 @@
         <label class="field"><span data-copy="aiProvider"></span>
           <select name="aiProvider"><option value="codex">ChatGPT / Codex</option><option value="claude">Claude</option></select>
         </label>
+        <div class="catalog-controls">
+          <label class="field"><span data-copy="availableModels"></span><select id="model-options"></select></label>
+          <button type="button" class="secondary" id="refresh-models" data-copy="refreshModels"></button>
+        </div>
         <label class="field"><span data-copy="claudeModel"></span>
-          <input name="claudeModel" list="claude-models" spellcheck="false" autocomplete="off" data-model-input>
+          <input name="claudeModel" spellcheck="false" autocomplete="off" data-model-input>
         </label>
-        <datalist id="claude-models"><option value="sonnet"></option><option value="opus"></option><option value="haiku"></option></datalist>
         <label class="field"><span data-copy="codexModel"></span>
-          <input name="codexModel" list="codex-models" spellcheck="false" autocomplete="off" data-model-input>
+          <input name="codexModel" spellcheck="false" autocomplete="off" data-model-input>
         </label>
-        <datalist id="codex-models"><option value="gpt-5.4"></option><option value="gpt-5.3-codex"></option></datalist>
+        <div><p id="models-status" class="field-note" role="status"></p>
+          <p id="model-tool-path" class="field-note" hidden><span data-copy="cliEntry"></span> <code></code></p></div>
         <p class="field-note" data-copy="modelHint"></p>
         <p id="settings-feedback" class="dialog-feedback error" role="status"></p>
       </div>

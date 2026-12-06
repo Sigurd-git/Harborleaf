@@ -11,6 +11,23 @@ import (
 	"github.com/Sigurd-git/harborleaf/engine/internal/imagecompare"
 )
 
+func modelCatalogCommand(ctx context.Context, args []string, output io.Writer) error {
+	flags := flag.NewFlagSet("model-catalog", flag.ContinueOnError)
+	provider := flags.String("provider", "", "claude or codex")
+	tool := flags.String("tool", "", "absolute path to the provider CLI")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return errors.New("unexpected model-catalog arguments")
+	}
+	result, err := imageadvice.Catalog(ctx, *provider, *tool)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(output).Encode(result)
+}
+
 func imageAdviceCommand(ctx context.Context, args []string, input io.Reader, output io.Writer) error {
 	flags := flag.NewFlagSet("image-advice", flag.ContinueOnError)
 	provider := flags.String("provider", "", "claude or codex")

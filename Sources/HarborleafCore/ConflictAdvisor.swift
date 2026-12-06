@@ -958,11 +958,13 @@ public enum AIToolLocator {
         return nil
     }
 
-    /// Only what the tools need to find their own sign-in. Nothing from this
-    /// process, so developer overrides of this app's launcher cannot leak in.
+    /// Reuse the CLI's own account directory and network settings.
     static func environment(searchPath: String) -> [String: String] {
         var result = ["HOME": NSHomeDirectory(), "USER": NSUserName(), "LOGNAME": NSUserName(), "PATH": searchPath,
                       "TMPDIR": NSTemporaryDirectory(), "LANG": "en_US.UTF-8", "NO_COLOR": "1"]
+        for key in ["CODEX_HOME", "CLAUDE_CONFIG_DIR"] {
+            if let value = ProcessInfo.processInfo.environment[key], value.hasPrefix("/") { result[key] = value }
+        }
         // A corporate proxy is part of reaching the service, not a tool setting.
         for key in ["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"] {
             if let value = ProcessInfo.processInfo.environment[key] { result[key] = value }

@@ -170,10 +170,11 @@ func validExplanation(summary string, reasons []string) bool {
 type cappedBuffer struct {
 	data   bytes.Buffer
 	cancel context.CancelFunc
+	limit  int
 }
 
 func (b *cappedBuffer) Write(p []byte) (int, error) {
-	if b.data.Len()+len(p) > 1<<20 {
+	if b.data.Len()+len(p) > b.limit {
 		b.cancel()
 		return 0, errReply
 	}
@@ -181,6 +182,10 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 }
 
 func run(ctx context.Context, tool, directory string, args []string, input []byte) ([]byte, error) {
+	return runWithLimit(ctx, tool, directory, args, input, 1<<20)
+}
+
+func runWithLimit(ctx context.Context, tool, directory string, args []string, input []byte, limit int) ([]byte, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd, err := providerCommand(ctx, tool, args)
@@ -190,15 +195,10 @@ func run(ctx context.Context, tool, directory string, args []string, input []byt
 	cmd.Dir = directory
 	cmd.WaitDelay = 2 * time.Second
 	cmd.Stdin = bytes.NewReader(input)
-	output := &cappedBuffer{cancel: cancel}
+	output := &cappedBuffer{cancel: cancel, limit: limit}
 	cmd.Stdout = output
 	cmd.Stderr = io.Discard
-	cmd.Env = []string{"NO_COLOR=1"}
-	for _, key := range []string{"HOME", "USER", "LOGNAME", "PATH", "TMPDIR", "TMP", "TEMP", "USERPROFILE", "SYSTEMROOT", "LOCALAPPDATA", "APPDATA", "PATHEXT", "LANG", "LC_ALL", "XDG_CONFIG_HOME", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"} {
-		if value, ok := os.LookupEnv(key); ok {
-			cmd.Env = append(cmd.Env, key+"="+value)
-		}
-	}
+	cmd.Env = providerEnvironment()
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -206,4 +206,19 @@ func run(ctx context.Context, tool, directory string, args []string, input []byt
 		return nil, errReply
 	}
 	return output.data.Bytes(), nil
+}
+
+func providerEnvironment() []string {
+	env := []string{"NO_COLOR=1"}
+	for _, key := range []string{"CODEX_HOME", "CLAUDE_CONFIG_DIR"} {
+		if value := os.Getenv(key); filepath.IsAbs(value) {
+			env = append(env, key+"="+value)
+		}
+	}
+	for _, key := range []string{"HOME", "USER", "LOGNAME", "PATH", "TMPDIR", "TMP", "TEMP", "USERPROFILE", "SYSTEMROOT", "LOCALAPPDATA", "APPDATA", "PATHEXT", "LANG", "LC_ALL", "XDG_CONFIG_HOME", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"} {
+		if value, ok := os.LookupEnv(key); ok {
+			env = append(env, key+"="+value)
+		}
+	}
+	return env
 }

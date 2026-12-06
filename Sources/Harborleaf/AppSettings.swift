@@ -24,9 +24,15 @@ final class AppSettings: ObservableObject {
     /// it is the person's choice, not a default.
     @Published private(set) var autoCleanIdentical = UserDefaults.standard.object(forKey: "autoCleanIdenticalCopies") as? Bool ?? false
     @Published private(set) var aiToolStates: [AIProvider: AIToolState] = [:]
-    @Published private(set) var aiChecking = false
-    private var aiTools: [AIProvider: AITool] = [:]
-    private var aiSearchPath: String?
+    enum ModelCatalogState {
+        case loading
+        case ready(AIModelCatalog)
+        case failed
+    }
+    @Published private(set) var modelCatalogs: [AIProvider: ModelCatalogState] = [:]
+    @Published private(set) var aiTools: [AIProvider: AITool] = [:]
+    private var catalogRequests: [AIProvider: UUID] = [:]
+    private var toolDiscovery: Task<Void, Never>?
     private var activationObserver: AnyCancellable?
 
     init() {
@@ -64,7 +70,6 @@ final class AppSettings: ObservableObject {
     func setAIAdvice(_ enabled: Bool) {
         aiAdvice = enabled
         UserDefaults.standard.set(enabled, forKey: "aiAdviceEnabled")
-        if enabled { Task { await refreshAITools() } }
     }
 
     func setAIProvider(_ provider: AIProvider) {
@@ -92,24 +97,56 @@ final class AppSettings: ObservableObject {
         UserDefaults.standard.set(enabled, forKey: "aiAdviceAutomatic")
     }
 
-    /// Looks for both command-line tools and asks each whether an account is signed in.
-    func refreshAITools() async {
-        guard !aiChecking else { return }
-        aiChecking = true
-        defer { aiChecking = false }
-        let path = await AIToolLocator.searchPath()
-        aiSearchPath = path
-        for provider in AIProvider.allCases {
-            let tool = AIToolLocator.find(provider, searchPath: path)
-            aiTools[provider] = tool
-            aiToolStates[provider] = await AIToolLocator.state(provider, tool: tool)
+    private func locateAITools() async {
+        if let pending = toolDiscovery { await pending.value; return }
+        let task = Task { @MainActor in
+            let path = await AIToolLocator.searchPath()
+            for provider in AIProvider.allCases {
+                let tool = AIToolLocator.find(provider, searchPath: path)
+                if aiTools[provider] != tool {
+                    aiToolStates[provider] = nil
+                    aiTools[provider] = tool
+                }
+            }
+            toolDiscovery = nil
         }
+        toolDiscovery = task
+        await task.value
     }
 
-    /// The tool for the chosen service, looked up on first use.
     func aiTool() async -> AITool? {
-        if aiSearchPath == nil { await refreshAITools() }
-        return aiTools[aiProvider]
+        let provider = aiProvider
+        if aiTools[provider] == nil || toolDiscovery != nil { await locateAITools() }
+        return aiTools[provider]
+    }
+
+    func refreshModelCatalog(for provider: AIProvider) async {
+        let token = UUID()
+        catalogRequests[provider] = token
+        modelCatalogs[provider] = .loading
+        aiToolStates[provider] = nil
+        await locateAITools()
+        func current() -> Bool {
+            !Task.isCancelled && aiAdvice && aiProvider == provider && catalogRequests[provider] == token
+        }
+        guard current() else { return }
+        guard let tool = aiTools[provider] else {
+            aiToolStates[provider] = .missing
+            modelCatalogs[provider] = .failed
+            return
+        }
+        async let login = AIToolLocator.state(provider, tool: tool)
+        do {
+            let service = try AppResources.offlineServiceURL()
+            let result = try await AIModelCatalogService.load(service: service, provider: provider, tool: tool)
+            guard current(), aiTools[provider] == tool else { return }
+            modelCatalogs[provider] = .ready(result)
+        } catch {
+            guard current(), aiTools[provider] == tool else { return }
+            modelCatalogs[provider] = .failed
+        }
+        let state = await login
+        if current(), aiTools[provider] == tool { aiToolStates[provider] = state }
     }
 
     func setLogin(_ enabled: Bool) async {
@@ -167,6 +204,7 @@ struct SettingsView: View {
 
     @ObservedObject var settings: AppSettings
     private let updater: AppUpdater?
+    @State private var refreshID = UUID()
     @State private var pane: Pane
 
     init(settings: AppSettings, pane: Pane = .general, updater: AppUpdater? = nil) {
@@ -183,7 +221,9 @@ struct SettingsView: View {
         .frame(width: 580, height: 540)
         .tint(Theme.accent)
         .task { await settings.refresh() }
-        .task { if settings.aiAdvice { await settings.refreshAITools() } }
+        .task(id: [String(pane == .conflicts), settings.aiProvider.rawValue, String(settings.aiAdvice), refreshID.uuidString]) {
+            if pane == .conflicts && settings.aiAdvice { await settings.refreshModelCatalog(for: settings.aiProvider) }
+        }
     }
 
     private func note(_ text: String) -> some View {
@@ -252,14 +292,23 @@ struct SettingsView: View {
                     HStack {
                         Text(L("模型 ID"))
                         TextField(settings.aiProvider == .claude ? L("留空使用 Sonnet") : L("留空使用 Codex 默认模型"), text: Binding(get: { settings.aiProvider == .claude ? settings.claudeModel : settings.codexModel }, set: { settings.setAIModel($0, provider: settings.aiProvider) }))
-                        Menu(L("模型预设")) {
-                            Button(L("默认")) { settings.setAIModel("", provider: settings.aiProvider) }
-                            Divider()
-                            ForEach(settings.aiProvider == .claude ? ["sonnet", "opus", "haiku"] : ["gpt-5.4", "gpt-5.4-mini", "gpt-5.3-codex"], id: \.self) { preset in
-                                Button(preset) { settings.setAIModel(preset, provider: settings.aiProvider) }
+                            .frame(minWidth: 120)
+                        Menu(L("模型列表")) {
+                            Button(L("使用 Harborleaf 默认值")) { settings.setAIModel("", provider: settings.aiProvider) }
+                            if case .ready(let catalog) = settings.modelCatalogs[settings.aiProvider] {
+                                if !catalog.models.isEmpty { Divider() }
+                                ForEach(catalog.models) { model in
+                                    Button {
+                                        settings.setAIModel(model.id, provider: settings.aiProvider)
+                                    } label: {
+                                        Text((model.name == model.id ? model.id : model.name + " — " + model.id)
+                                             + (model.isDefault == true ? L("（CLI 推荐默认）") : ""))
+                                    }.help(model.description ?? model.id)
+                                }
                             }
-                        }
+                        }.fixedSize()
                     }
+                    catalogStatus(settings.aiProvider)
                     aiStatus(settings.aiProvider)
                     Toggle(L("打开冲突页面时自动给出建议"), isOn: Binding(get: { settings.aiAutomatic }, set: { settings.setAIAutomatic($0) }))
                 }
@@ -280,6 +329,38 @@ struct SettingsView: View {
         .formStyle(.grouped)
     }
 
+    @ViewBuilder private func catalogStatus(_ provider: AIProvider) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                switch settings.modelCatalogs[provider] {
+                case .loading: Text(L("正在读取 CLI 模型列表…"))
+                case .ready(let catalog):
+                    if let recommended = catalog.models.first(where: { $0.isDefault == true }) {
+                        Text(L("CLI 推荐模型：\(recommended.id)")).textSelection(.enabled)
+                    } else if catalog.models.isEmpty {
+                        Text(L("CLI 未返回可选模型，可手动输入模型 ID。"))
+                    } else {
+                        Text(L("模型列表来自当前 CLI。"))
+                    }
+                case .failed: Text(L("无法读取模型列表；请检查 CLI 或手动输入模型 ID。"))
+                case nil: Text(L("尚未读取模型列表。"))
+                }
+                Spacer()
+                Button(L("刷新模型列表")) { refreshID = UUID() }
+                    .controlSize(.small)
+            }
+            if let path = settings.aiTools[provider]?.executable.path {
+                HStack {
+                    Text(L("使用的 CLI：")) + Text(verbatim: path)
+                    Button(L("复制路径")) {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(path, forType: .string)
+                    }.controlSize(.small)
+                }.textSelection(.enabled)
+            }
+        }.font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+
     @ViewBuilder private func aiStatus(_ provider: AIProvider) -> some View {
         HStack(alignment: .firstTextBaseline) {
             switch settings.aiToolStates[provider] {
@@ -292,11 +373,8 @@ struct SettingsView: View {
             case .missing:
                 Label(L("这台 Mac 上没有找到 \(provider.toolName)。\(provider.setupHint)"), systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             case nil:
-                Label(settings.aiChecking ? L("正在检查…") : L("尚未检查"), systemImage: "hourglass").foregroundStyle(.secondary)
+                Label(L("正在检查…"), systemImage: "hourglass").foregroundStyle(.secondary)
             }
-            Spacer()
-            Button(settings.aiChecking ? L("正在检查") : L("重新检查")) { Task { await settings.refreshAITools() } }.disabled(settings.aiChecking)
-                .controlSize(.small)
         }.font(.callout).fixedSize(horizontal: false, vertical: true)
     }
 }

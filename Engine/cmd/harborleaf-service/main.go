@@ -104,9 +104,12 @@ func main() {
 	}
 }
 func run() error {
-	if len(os.Args) > 1 && (os.Args[1] == "image-advice" || os.Args[1] == "text-advice") {
+	if len(os.Args) > 1 && (os.Args[1] == "image-advice" || os.Args[1] == "text-advice" || os.Args[1] == "model-catalog") {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
+		if os.Args[1] == "model-catalog" {
+			return modelCatalogCommand(ctx, os.Args[2:], os.Stdout)
+		}
 		if os.Args[1] == "text-advice" {
 			return textAdviceCommand(ctx, os.Args[2:], os.Stdin, os.Stdout)
 		}

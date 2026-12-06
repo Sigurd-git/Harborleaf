@@ -1,9 +1,10 @@
 """Connection, preferences, and review dialogs."""
 from pathlib import Path
 
-from gi.repository import Gtk
+from gi.repository import GLib, Gtk, Pango
 
-from .backend import MODEL_IDS, model_id
+from . import model_catalog
+from .backend import model_id
 
 
 def wrap(text, **properties):
@@ -112,7 +113,144 @@ class ConnectionDialog(Gtk.Dialog):
         return result
 
 
-def preferences(window, translate, current):
+class ModelSettings(Gtk.Box):
+    captions = {"claude": "Claude model", "codex": "Codex model"}
+
+    def __init__(self, translate, current, binary, executor):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.t, self.binary, self.executor = translate, binary, executor
+        self.catalogs, self.pending, self.models = {}, {}, {}
+        self.closed = False
+        self.connect("destroy", self._close)
+
+        self.provider = Gtk.ComboBoxText()
+        self.provider.append("claude", "Claude")
+        self.provider.append("codex", "ChatGPT / Codex")
+        self.provider.set_active_id(current["provider"])
+        self.stack = Gtk.Stack()
+        for provider, caption in self.captions.items():
+            chooser = Gtk.ComboBoxText.new_with_entry()
+            entry = chooser.get_child()
+            entry.get_accessible().set_name(translate(caption))
+            chooser.get_accessible().set_name(translate(caption))
+            entry.set_placeholder_text(translate("Default: Sonnet" if provider == "claude" else "Use the Codex default"))
+            entry.set_text(current.get(f"{provider}_model", ""))
+            chooser.connect_after("changed", self._select_model)
+            entry.connect("changed", self._describe_model, provider)
+            self.models[provider] = chooser
+            self.stack.add_named(chooser, provider)
+
+        fields = Gtk.Grid(column_spacing=15, row_spacing=8)
+        self.cli_path = wrap("")
+        self.cli_path.set_selectable(True)
+        self.cli_path.set_line_wrap_mode(Pango.WrapMode.CHAR)
+        path_attributes = Pango.AttrList()
+        path_attributes.insert(Pango.attr_insert_hyphens_new(False))
+        self.cli_path.set_attributes(path_attributes)
+        self.cli_path.set_max_width_chars(45)
+        pairs = list(add_fields(fields, [("AI provider", self.provider), ("Model ID", self.stack),
+                                         ("CLI executable", self.cli_path)], translate))
+        self.model_caption = pairs[1][0]
+        self.pack_start(fields, False, False, 0)
+
+        controls = Gtk.Box(spacing=8)
+        self.refresh = Gtk.Button(label=translate("Refresh Models"))
+        self.refresh.connect("clicked", lambda _: self._load(self.provider.get_active_id()))
+        controls.pack_start(self.refresh, False, False, 0)
+        self.status = wrap("")
+        self.status.get_style_context().add_class("muted")
+        controls.pack_start(self.status, True, True, 0)
+        self.pack_start(controls, False, False, 0)
+        self.provider.connect("changed", lambda _: self.activate())
+
+    def _close(self, *_):
+        self.closed = True
+        for future in self.pending.values():
+            future.cancel()
+
+    def activate(self):
+        provider = self.provider.get_active_id()
+        self.stack.set_visible_child_name(provider)
+        self.model_caption.set_text(self.t(self.captions[provider]))
+        self.model_caption.set_mnemonic_widget(self.models[provider].get_child())
+        if provider not in self.catalogs and provider not in self.pending:
+            self._load(provider)
+        else:
+            self._show_catalog(provider)
+
+    def values(self):
+        return {f"{provider}_model": chooser.get_child().get_text().strip()
+                for provider, chooser in self.models.items()}
+
+    def focus_model(self, key):
+        provider = key.removesuffix("_model")
+        self.provider.set_active_id(provider)
+        self.models[provider].get_child().grab_focus()
+
+    def _load(self, provider):
+        if provider in self.pending:
+            return
+        future = self.executor.submit(model_catalog.fetch, self.binary, provider)
+        self.pending[provider] = future
+        self._show_catalog(provider)
+
+        def finish():
+            if self.closed:
+                return GLib.SOURCE_REMOVE
+            del self.pending[provider]
+            self.catalogs[provider] = future.result()
+            self._populate(provider)
+            if self.provider.get_active_id() == provider:
+                self._show_catalog(provider)
+            return GLib.SOURCE_REMOVE
+
+        future.add_done_callback(lambda _: GLib.idle_add(finish))
+
+    def _show_catalog(self, provider):
+        catalog = self.catalogs.get(provider)
+        pending = provider in self.pending
+        path = catalog.executable if catalog else None
+        self.cli_path.set_text(path or self.t("Checking…" if pending else "CLI not found"))
+        self.cli_path.set_tooltip_text(path)
+        if pending:
+            status = "Loading models…"
+        elif not path:
+            status = "Install the CLI to load its models, or enter a model ID."
+        elif catalog.models is None:
+            status = "Could not load models. You can still enter a model ID."
+        elif not catalog.models:
+            status = "The CLI reported no models. You can still enter a model ID."
+        else:
+            status = "Models reported by the CLI."
+        self.status.set_text(self.t(status))
+        self.refresh.set_sensitive(not pending)
+
+    def _populate(self, provider):
+        chooser = self.models[provider]
+        entry = chooser.get_child()
+        current = entry.get_text()
+        chooser.remove_all()
+        for model in self.catalogs[provider].models or ():
+            label = model.id if model.name == model.id else f"{model.name} ({model.id})"
+            if model.is_default:
+                label = self.t("{model} · CLI default", model=label)
+            chooser.append(model.id, label)
+        entry.set_text(current)
+        self._describe_model(entry, provider)
+
+    @staticmethod
+    def _select_model(chooser):
+        if identity := chooser.get_active_id():
+            chooser.get_child().set_text(identity)
+
+    def _describe_model(self, entry, provider):
+        catalog = self.catalogs.get(provider)
+        models = catalog.models if catalog and catalog.models else ()
+        description = next((model.description for model in models if model.id == entry.get_text()), "")
+        entry.set_tooltip_text(description or None)
+
+
+def preferences(window, translate, current, *, binary, executor):
     dialog = Gtk.Dialog(title=translate("Settings"), transient_for=window, modal=True)
     dialog.add_button(translate("Cancel"), Gtk.ResponseType.CANCEL)
     dialog.add_button(translate("Save"), Gtk.ResponseType.OK).get_style_context().add_class("suggested-action")
@@ -142,26 +280,9 @@ def preferences(window, translate, current):
     ai_page = notebook.get_n_pages() - 1
     enabled = Gtk.CheckButton(label=translate("Enable AI for text and image conflicts"), active=current["ai_enabled"])
     ai.pack_start(enabled, False, False, 0)
-    provider = Gtk.ComboBoxText()
-    provider.append("claude", "Claude")
-    provider.append("codex", "ChatGPT / Codex")
-    provider.set_active_id(current["provider"])
-    grid = Gtk.Grid(column_spacing=15, row_spacing=8)
-    models = {}
-    for key, presets in zip(MODEL_IDS, (("sonnet", "opus", "haiku"), ("gpt-5.4", "gpt-5.4-mini"))):
-        chooser = Gtk.ComboBoxText.new_with_entry()
-        for preset in presets:
-            chooser.append_text(preset)
-        entry = chooser.get_child()
-        caption = translate("Claude model" if key == "claude_model" else "Codex model")
-        entry.get_accessible().set_name(caption)
-        chooser.get_accessible().set_name(caption)
-        entry.set_placeholder_text(translate("Default: Sonnet" if key == "claude_model" else "Use the Codex default"))
-        entry.set_text(current.get(key, ""))
-        models[key] = chooser
-    fields = [("AI provider", provider), ("Claude model", models["claude_model"]), ("Codex model", models["codex_model"])]
-    list(add_fields(grid, fields, translate))
-    ai.pack_start(grid, False, False, 0)
+    model_settings = ModelSettings(translate, current, binary, executor)
+    ai.pack_start(model_settings, False, False, 0)
+    notebook.connect("switch-page", lambda _, _page, index: model_settings.activate() if index == ai_page else None)
     error = wrap("")
     error.set_no_show_all(True)
     ai.pack_start(error, False, False, 0)
@@ -173,16 +294,16 @@ def preferences(window, translate, current):
         if response != Gtk.ResponseType.OK:
             dialog.destroy()
             return None
-        ids = {key: chooser.get_child().get_text().strip() for key, chooser in models.items()}
+        ids = model_settings.values()
         invalid = next((key for key, value in ids.items() if value and not model_id(value)), None)
         if invalid is None:
             break
         notebook.set_current_page(ai_page)
         error.set_text(translate("Enter a model ID such as claude-sonnet-4-6, or leave the field empty."))
         error.show()
-        models[invalid].get_child().grab_focus()
+        model_settings.focus_model(invalid)
     values = {"language": language.get_active_id(), "ai_enabled": enabled.get_active(),
-              "provider": provider.get_active_id(), "notifications": notifications.get_active(), **ids}
+              "provider": model_settings.provider.get_active_id(), "notifications": notifications.get_active(), **ids}
     dialog.destroy()
     return values
 

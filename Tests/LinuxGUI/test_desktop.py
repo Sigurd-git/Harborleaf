@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 from unittest.mock import patch
 
-from harborleaf_gui import app, conflicts, image_review
+from harborleaf_gui import app, conflicts, dialogs, image_review
 from harborleaf_gui.backend import Connection, ProfileStore, Service, ServiceError, mount_entry, private_json
 from gi.repository import GdkPixbuf, Gio, GLib, Gtk
 
@@ -169,6 +169,90 @@ class IsolatedDesktop(unittest.TestCase):
         self.assertEqual(self.store.preferences()["claude_model"], "claude-sonnet-4-6")
         self.assertEqual(self.store.preferences()["codex_model"], "gpt-5.4-mini")
         self.assertEqual(self.store.settings.stat().st_mode & 0o777, 0o600)
+
+    def test_model_catalog_refresh_and_provider_switch_preserve_model_ids(self):
+        tools = self.root / "provider tools"
+        tools.mkdir()
+        for provider in ("claude", "codex"):
+            executable = tools / provider
+            executable.write_text("#!/bin/sh\nexit 0\n")
+            executable.chmod(0o700)
+        allow_claude = self.root / "allow-claude"
+        fail_codex = self.root / "fail-codex"
+        helper = self.root / "model-catalog-helper"
+        helper.write_text(
+            "#!/usr/bin/python3\n"
+            "import json, pathlib, sys, time\n"
+            "assert sys.argv[1:3] == ['model-catalog', '--provider']\n"
+            "provider = sys.argv[3]\n"
+            "assert sys.argv[4] == '--tool'\n"
+            f"assert pathlib.Path(sys.argv[5]) == pathlib.Path({str(tools)!r}) / provider\n"
+            "if provider == 'claude':\n"
+            f"    signal = pathlib.Path({str(allow_claude)!r})\n"
+            "    for _ in range(100):\n"
+            "        if signal.exists(): break\n"
+            "        time.sleep(.05)\n"
+            f"elif pathlib.Path({str(fail_codex)!r}).exists():\n"
+            "    raise SystemExit(1)\n"
+            "model = {'id': 'vendor/' + provider + '-specific', 'name': provider + ' model display',\n"
+            "         'description': 'Provider description', 'isDefault': True}\n"
+            "print(json.dumps({'source': 'cli', 'models': [model]}))\n"
+        )
+        helper.chmod(0o700)
+
+        window = self.window()
+        problems = []
+
+        def interact():
+            dialog = next(dialog for dialog in Gtk.Window.list_toplevels()
+                          if isinstance(dialog, Gtk.Dialog) and dialog.get_transient_for() == window)
+            try:
+                notebook = next(widget for widget in dialog.get_content_area().get_children()
+                                if isinstance(widget, Gtk.Notebook))
+                notebook.set_current_page(1)
+                models = next(widget for widget in notebook.get_nth_page(1).get_children()
+                              if isinstance(widget, dialogs.ModelSettings))
+                claude_entry = models.models["claude"].get_child()
+                claude_entry.set_text("custom-claude")
+                self.assertFalse(models.refresh.get_sensitive())
+                models.provider.set_active_id("codex")
+                wait_for(lambda: models.status.get_text() == "Models reported by the CLI.",
+                         "load Codex while Claude is still waiting", tick=events)
+                self.assertEqual(models.cli_path.get_text(), str(tools / "codex"))
+                codex = models.models["codex"]
+                self.assertTrue(codex.set_active_id("vendor/codex-specific"))
+                self.assertEqual(codex.get_child().get_text(), "vendor/codex-specific")
+
+                fail_codex.touch()
+                models.refresh.clicked()
+                wait_for(lambda: models.status.get_text() == "Could not load models. You can still enter a model ID.",
+                         "show explicit catalog failure", tick=events)
+                self.assertEqual(models.cli_path.get_text(), str(tools / "codex"))
+                self.assertEqual(codex.get_child().get_text(), "vendor/codex-specific")
+
+                allow_claude.touch()
+                wait_for(lambda: "claude" in models.catalogs, "receive late Claude catalog", tick=events)
+                self.assertEqual(models.cli_path.get_text(), str(tools / "codex"))
+                models.provider.set_active_id("claude")
+                self.assertEqual(models.cli_path.get_text(), str(tools / "claude"))
+                self.assertEqual(claude_entry.get_text(), "custom-claude")
+                models.provider.set_active_id("codex")
+                dialog.response(Gtk.ResponseType.OK)
+            except Exception as error:
+                problems.append(error)
+                dialog.response(Gtk.ResponseType.CANCEL)
+            return GLib.SOURCE_REMOVE
+
+        search = str(tools) + os.pathsep + os.environ.get("PATH", "")
+        with patch.dict(os.environ, {"PATH": search}), patch.object(self.service, "binary", str(helper)):
+            GLib.idle_add(interact)
+            window.settings()
+            if problems:
+                raise problems[0]
+        prefs = self.store.preferences()
+        self.assertEqual(prefs["provider"], "codex")
+        self.assertEqual(prefs["claude_model"], "custom-claude")
+        self.assertEqual(prefs["codex_model"], "vendor/codex-specific")
 
     def test_mount_ownership_and_private_profiles(self):
         connection = self.new_connection({"type": "webdav", "endpoint": "http://127.0.0.1:24681/"})

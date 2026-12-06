@@ -43,7 +43,11 @@ const words = {
     zoom: "Zoom both images", fitImage: "Fit to view", aiProvider: "AI provider", imageAsk: "Ask for a recommendation…",
     previousPage: "Previous page", nextPage: "Next page", pageNumber: "Page number",
     claudeModel: "Claude model", codexModel: "Codex model", cliDefault: "CLI default", claudeDefault: "Sonnet (default)",
-    modelHint: "Select a suggestion or enter a model ID supported by your CLI. An empty Claude field uses Sonnet. An empty Codex field uses the CLI default.",
+    availableModels: "Available models", refreshModels: "Refresh list", customModel: "Enter a model ID…", cliEntry: "CLI entry point",
+    catalogLoading: "Reading the model list from the CLI…", catalogCount: count => `${count} models reported by the CLI.`, catalogEmpty: "The CLI returned an empty model list.",
+    catalog_cli_missing: "Could not locate the CLI entry point. Install the CLI or check PATH.",
+    catalog_unavailable: "Could not read this CLI’s model list. Check its sign-in and version, or enter a model ID.",
+    modelHint: "An empty ID uses Sonnet for Claude or the CLI default for Codex.",
     invalid_ai_settings: "Choose Claude or Codex and enter a model ID without spaces or a leading dash.",
     ai_settings_changed: "The AI settings changed. Reopen the review to confirm the provider and model.",
     askTextDraft: "Draft with AI…", proposedDraft: "AI proposal", copyDraft: "Use proposal in editor",
@@ -133,7 +137,11 @@ const words = {
     zoom: "同步缩放", fitImage: "适应窗口", aiProvider: "AI 服务", imageAsk: "请 AI 给出建议…",
     previousPage: "上一页", nextPage: "下一页", pageNumber: "页码",
     claudeModel: "Claude 模型", codexModel: "Codex 模型", cliDefault: "命令行默认模型", claudeDefault: "Sonnet（默认）",
-    modelHint: "从建议列表选择，或输入命令行工具支持的模型 ID。Claude 留空使用 Sonnet，Codex 留空沿用命令行默认模型。",
+    availableModels: "可用模型", refreshModels: "刷新列表", customModel: "手动输入模型 ID…", cliEntry: "CLI 入口路径",
+    catalogLoading: "正在读取 CLI 的模型列表…", catalogCount: count => `CLI 返回了 ${count} 个模型。`, catalogEmpty: "CLI 返回的模型列表为空。",
+    catalog_cli_missing: "找不到 CLI 入口。请安装该命令行工具或检查 PATH。",
+    catalog_unavailable: "未能读取该 CLI 的模型列表。请检查登录状态和版本，也可以手动输入模型 ID。",
+    modelHint: "模型 ID 留空时，Claude 使用 Sonnet，Codex 使用命令行默认模型。",
     invalid_ai_settings: "请选择 Claude 或 Codex，并填写不含空格、不以短横线开头的模型 ID。",
     ai_settings_changed: "AI 设置已变更，请重新打开对照窗口并确认服务与模型。",
     askTextDraft: "让 AI 起草合并…", proposedDraft: "AI 合并草稿", copyDraft: "将草稿放入编辑区",
@@ -683,6 +691,64 @@ for (const node of document.querySelectorAll("[data-icon]")) node.append(icon(no
 for (const node of document.querySelectorAll("[data-close]")) node.addEventListener("click", () => $(node.dataset.close).close());
 $("new-connection").addEventListener("click", () => openEditor(null));
 $("dismiss-message").addEventListener("click", () => announce(""));
+const settingsFields = $("settings-form").elements;
+const currentModelInput = () => settingsFields[settingsFields.aiProvider.value + "Model"];
+let modelList = [], modelRequest;
+
+function showModelChoices() {
+  const value = currentModelInput().value.trim();
+  const choices = $("model-options");
+  const defaultName = t(settingsFields.aiProvider.value === "claude" ? "claudeDefault" : "cliDefault");
+  choices.replaceChildren(new Option(defaultName, "default"));
+  for (const [index, model] of modelList.entries()) {
+    const label = model.name && model.name !== model.id ? model.name + " · " + model.id : model.id;
+    choices.add(new Option(label + (model.isDefault ? " · " + t("cliDefault") : ""), String(index)));
+  }
+  choices.add(new Option(t("customModel"), "custom"));
+  const index = modelList.findIndex(model => model.id === value);
+  choices.value = index >= 0 ? String(index) : value ? "custom" : "default";
+}
+
+async function loadModelChoices() {
+  modelRequest?.abort();
+  const {signal} = modelRequest = new AbortController();
+  const provider = settingsFields.aiProvider.value;
+  for (const input of document.querySelectorAll("[data-model-input]")) input.closest("label").hidden = input !== currentModelInput();
+  modelList = [];
+  showModelChoices();
+  $("model-tool-path").hidden = true;
+  $("models-status").textContent = t("catalogLoading");
+  $("refresh-models").disabled = true;
+  try {
+    const result = await api("modelCatalog", {provider}, signal);
+    if (signal.aborted) return;
+    $("model-tool-path").querySelector("code").textContent = result.path || "";
+    $("model-tool-path").hidden = !result.path;
+    if (result.error || result.catalog?.source !== "cli") throw new Error("catalog_unavailable");
+    modelList = result.catalog.models || [];
+    showModelChoices();
+    $("models-status").textContent = modelList.length ? t("catalogCount", modelList.length) : t("catalogEmpty");
+  } catch (error) {
+    if (!signal.aborted) $("models-status").textContent = t(error.message === "catalog_cli_missing" ? error.message : "catalog_unavailable");
+  } finally {
+    if (!signal.aborted) $("refresh-models").disabled = false;
+  }
+}
+
+$("refresh-models").addEventListener("click", loadModelChoices);
+settingsFields.aiProvider.addEventListener("change", loadModelChoices);
+$("settings-dialog").addEventListener("close", () => modelRequest?.abort());
+$("model-options").addEventListener("change", event => {
+  const input = currentModelInput(), choice = event.target.value;
+  if (choice === "custom") {
+    input.focus();
+    input.select();
+  } else {
+    input.value = choice === "default" ? "" : modelList[Number(choice)].id;
+  }
+});
+for (const input of document.querySelectorAll("[data-model-input]")) input.addEventListener("input", showModelChoices);
+
 $("settings").addEventListener("click", () => {
   if (busy) return;
   $("app-version").textContent = state.version ? `Harborleaf ${state.version} · Windows x64` : "Harborleaf · Windows x64";
@@ -693,6 +759,7 @@ $("settings").addEventListener("click", () => {
   fields.codexModel.value = state.ai?.codexModel || "";
   $("settings-feedback").textContent = "";
   $("settings-dialog").showModal();
+  loadModelChoices();
 });
 $("editor").addEventListener("close", () => { editor.password.value = ""; });
 $("protocol-field").addEventListener("change", () => {

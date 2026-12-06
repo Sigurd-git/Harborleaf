@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -153,6 +152,20 @@ func (c *controller) draft(r request, previous savedProfile) (savedProfile, erro
 }
 
 func (c *controller) handle(ctx context.Context, r request) (any, error) {
+	if r.Action == "modelCatalog" {
+		if r.Provider != "claude" && r.Provider != "codex" {
+			return nil, uiError("invalid_ai_settings")
+		}
+		tool, err := imageadvice.WindowsCLIEntry(r.Provider)
+		if err != nil {
+			return nil, uiError("catalog_cli_missing")
+		}
+		catalog, err := imageadvice.Catalog(ctx, r.Provider, tool)
+		if err != nil {
+			return map[string]any{"path": tool, "error": "catalog_unavailable"}, nil
+		}
+		return map[string]any{"path": tool, "catalog": catalog}, nil
+	}
 	// Read the reviewed sources under the mount lock. Release the lock before
 	// starting the selected model so the user can still make local decisions.
 	if r.Action == "imageAdvice" || r.Action == "textAdvice" || r.Action == "textDraft" {
@@ -165,7 +178,7 @@ func (c *controller) handle(ctx context.Context, r request) (any, error) {
 		if r.Language != "zh" && r.Language != "en" {
 			return nil, uiError("invalid")
 		}
-		tool, err := exec.LookPath(r.Provider)
+		tool, err := imageadvice.WindowsCLIEntry(r.Provider)
 		if err != nil {
 			return nil, uiError("image_ai_missing")
 		}

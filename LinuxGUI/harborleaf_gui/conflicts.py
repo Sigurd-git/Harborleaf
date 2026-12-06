@@ -48,6 +48,10 @@ def tool_environment():
     paths = [entry for entry in os.get_exec_path() if Path(entry).is_absolute()]
     paths.extend(str(home / relative) for relative in (".local/bin", ".npm-global/bin", ".bun/bin", ".volta/bin"))
     env = {"HOME": str(home), "PATH": os.pathsep.join(dict.fromkeys(paths)), "NO_COLOR": "1"}
+    for key in ("CODEX_HOME", "CLAUDE_CONFIG_DIR"):
+        value = os.environ.get(key)
+        if value and os.path.isabs(value):
+            env[key] = value
     for key in ("USER", "LOGNAME", "LANG", "LC_ALL", "XDG_CONFIG_HOME", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY",
                 "https_proxy", "http_proxy", "no_proxy", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"):
         if key in os.environ:

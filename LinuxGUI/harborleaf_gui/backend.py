@@ -32,7 +32,7 @@ def model_id(value):
     if not isinstance(value, str):
         return ""
     value = value.strip()
-    return value if re.fullmatch(r"[A-Za-z0-9][^\s\x00-\x1f\x7f]*", value) else ""
+    return value if re.fullmatch(r"(?!-)[^\s\x00-\x1f\x7f-\x9f]+", value) else ""
 
 
 def utf8_body(text):
