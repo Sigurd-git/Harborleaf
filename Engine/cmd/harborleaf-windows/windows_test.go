@@ -103,6 +103,11 @@ func TestWinFspOfflineRoundTrip(t *testing.T) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
+		if r.Method == "REPORT" {
+			// The fixture doesn't implement RFC 6578 sync collections.
+			w.WriteHeader(http.StatusNotImplemented)
+			return
+		}
 		if r.Method == http.MethodPut {
 			// WebDAV's local handler supplies ETags but doesn't enforce PUT
 			// preconditions. The fixture sends 412 for a conflicting version.
