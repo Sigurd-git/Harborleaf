@@ -75,7 +75,7 @@ func (c *controller) reap() {
 	for id, m := range c.drives {
 		select {
 		case <-m.done:
-			if err := m.fs.store.Close(); err != nil || m.failed {
+			if err := m.closeStore(); err != nil || m.failed {
 				c.failures[id] = "mount_failed"
 			}
 			delete(c.drives, id)

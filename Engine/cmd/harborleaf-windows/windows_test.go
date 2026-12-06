@@ -220,6 +220,9 @@ func TestWinFspOfflineRoundTrip(t *testing.T) {
 	if err := m.disconnect(); err != nil {
 		t.Fatalf("safe disconnect: %v", err)
 	}
+	if err := m.disconnect(); err != nil {
+		t.Fatalf("repeat disconnect: %v", err)
+	}
 }
 
 func waitFor(t *testing.T, phase string, done func() bool) {

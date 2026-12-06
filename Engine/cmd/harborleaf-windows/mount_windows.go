@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/Sigurd-git/harborleaf/engine/internal/remote"
@@ -15,11 +16,13 @@ import (
 )
 
 type mount struct {
-	drive  string
-	fs     *driveFS
-	host   *fuse.FileSystemHost
-	done   chan struct{}
-	failed bool
+	drive     string
+	fs        *driveFS
+	host      *fuse.FileSystemHost
+	done      chan struct{}
+	failed    bool
+	closeOnce sync.Once
+	closeErr  error
 }
 
 func checkWinFsp() error {
@@ -149,7 +152,10 @@ func (m *mount) visible() bool {
 func (m *mount) disconnect() error {
 	select {
 	case <-m.done:
-		return m.fs.store.Close()
+		return m.closeStore()
+	default:
+	}
+	select {
 	case <-m.fs.ready:
 	default:
 		return uiError("mount_pending")
@@ -165,11 +171,11 @@ func (m *mount) disconnect() error {
 	if err == nil {
 		if m.host.Unmount() {
 			<-m.done
-			return m.fs.store.Close()
+			return m.closeStore()
 		}
 		select {
 		case <-m.done:
-			return m.fs.store.Close()
+			return m.closeStore()
 		default:
 			err = uiError("drive_busy")
 		}
@@ -178,6 +184,11 @@ func (m *mount) disconnect() error {
 	m.fs.stopping = false
 	m.fs.mu.Unlock()
 	return err
+}
+
+func (m *mount) closeStore() error {
+	m.closeOnce.Do(func() { m.closeErr = m.fs.store.Close() })
+	return m.closeErr
 }
 
 func mountError(err error) string {
