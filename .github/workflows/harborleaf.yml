@@ -112,21 +112,21 @@ jobs:
           go-version-file: Engine/go.mod
           cache-dependency-path: Engine/go.sum
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
-      - name: Build the Windows x86 package and native tests
+      - name: Build the Windows x64 package and native tests
         run: |
           version=$(jq -er '.version' release.json)
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then [[ "$GITHUB_REF_NAME" == "v$version" ]]; fi
           uv pip install --target "$RUNNER_TEMP/zig" ziglang==0.15.2
-          HARBORLEAF_WINDOWS_CC="$RUNNER_TEMP/zig/ziglang/zig cc -target x86-windows-gnu -static" \
+          HARBORLEAF_WINDOWS_CC="$RUNNER_TEMP/zig/ziglang/zig cc -target x86_64-windows-gnu -static" \
             HARBORLEAF_WINDOWS_TESTS=1 bash scripts/build-windows.sh
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: harborleaf-windows-x86-test-input
+          name: harborleaf-windows-x86_64-test-input
           if-no-files-found: error
           compression-level: 0
           path: |
-            dist/windows/Harborleaf-*-windows-x86.zip
-            dist/windows/Harborleaf-windows-x86.test.exe
+            dist/windows/Harborleaf-*-windows-x86_64.zip
+            dist/windows/Harborleaf-windows-x86_64.test.exe
             dist/windows/SHA256SUMS.txt
 
   windows:
@@ -136,9 +136,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: harborleaf-windows-x86-test-input
+          name: harborleaf-windows-x86_64-test-input
           path: candidate
-      - name: Install WinFsp and exercise a real x86 drive
+      - name: Install WinFsp and exercise a real x64 drive
         shell: pwsh
         env:
           HARBORLEAF_TEST_WINFSP: '1'
@@ -150,12 +150,12 @@ jobs:
           }
           $install = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /quiet /norestart" -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw "WinFsp install failed: $($install.ExitCode)" }
-          $zip = Get-ChildItem 'candidate/Harborleaf-*-windows-x86.zip'
+          $zip = Get-ChildItem 'candidate/Harborleaf-*-windows-x86_64.zip'
           $expected = ((Get-Content 'candidate/SHA256SUMS.txt') -split ' ')[0]
           if ((Get-FileHash $zip.FullName -Algorithm SHA256).Hash -ne $expected) { throw 'Candidate checksum mismatch' }
           Expand-Archive $zip.FullName -DestinationPath packaged
           $app = Get-ChildItem packaged -Recurse -Filter Harborleaf.exe
-          $test = Resolve-Path 'candidate/Harborleaf-windows-x86.test.exe'
+          $test = Resolve-Path 'candidate/Harborleaf-windows-x86_64.test.exe'
           Push-Location $app.DirectoryName
           try {
             & $test.Path '-test.v' '-test.timeout=5m'
@@ -164,9 +164,9 @@ jobs:
       - name: Attach the tested Windows archive
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: harborleaf-windows-x86
+          name: harborleaf-windows-x86_64
           if-no-files-found: error
           compression-level: 0
           path: |
-            candidate/Harborleaf-*-windows-x86.zip
+            candidate/Harborleaf-*-windows-x86_64.zip
             candidate/SHA256SUMS.txt

@@ -35,7 +35,7 @@ func checkWinFsp() error {
 	if err != nil || root == "" {
 		return uiError("winfsp")
 	}
-	if _, err = os.Stat(filepath.Join(root, "bin", "winfsp-x86.dll")); err != nil {
+	if _, err = os.Stat(filepath.Join(root, "bin", "winfsp-x64.dll")); err != nil {
 		return uiError("winfsp")
 	}
 	return nil

@@ -4,9 +4,9 @@
 
 ## 三平台 GitHub Release
 
-每个 Release 同时交付 macOS arm64、Linux x86_64 和 Windows x86（32 位）。推送与 `release.json` 一致的 `v<版本>` 标签后，等待该标签的 GitHub Actions 检查通过。macOS 作业校验 DMG 和 ZIP，并演练上传故障恢复。Linux 作业验证实际挂载、离线编辑、GTK 界面和卸载。Windows 作业校验 x86 ZIP，在 Windows 上安装 WinFsp，并验证回环 WebDAV 盘符的离线读写与上传。
+每个 Release 同时交付 macOS arm64、Linux x86_64 和 Windows x64（x86-64）。推送与 `release.json` 一致的 `v<版本>` 标签后，等待该标签的 GitHub Actions 检查通过。macOS 作业校验 DMG 和 ZIP，并演练上传故障恢复。Linux 作业验证实际挂载、离线编辑、GTK 界面和卸载。Windows 作业校验 x64 ZIP，在 Windows 上安装 WinFsp，并验证回环 WebDAV 盘符的离线读写与上传。
 
-从同一次标签运行下载 `harborleaf-candidate-arm64`、`harborleaf-linux-x86_64` 和 `harborleaf-windows-x86`。先使用 macOS 和 Windows 产物中的 `SHA256SUMS.txt` 分别校验，再把安装包放在同一目录，运行以下命令生成统一校验文件。
+从同一次标签运行下载 `harborleaf-candidate-arm64`、`harborleaf-linux-x86_64` 和 `harborleaf-windows-x86_64`。先使用 macOS 和 Windows 产物中的 `SHA256SUMS.txt` 分别校验，再把安装包放在同一目录，运行以下命令生成统一校验文件。
 
 ```sh
 shasum -a 256 Harborleaf-*.dmg Harborleaf-*.zip Harborleaf-*-linux-x86_64.tar.gz > SHA256SUMS.txt

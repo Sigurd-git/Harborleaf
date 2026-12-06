@@ -1,16 +1,16 @@
 # Harborleaf
 
-[**Official website ↗**](https://harborleaf.foamy-spice-3305.chatgpt.site/en/) · [Download 0.2.23](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.23) · [User guide](docs/guide.en.md)
+[**Official website ↗**](https://harborleaf.foamy-spice-3305.chatgpt.site/en/) · [Download 0.2.24](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.24) · [User guide](docs/guide.en.md)
 
 <a href="README.zh-CN.md"><img src="https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/language.png" alt="简体中文" width="102"></a>
 
-Harborleaf opens remote WebDAV, FTP, FTPS, and SFTP folders in Finder on macOS and in your file manager on Linux. The Windows x86 candidate opens them as drives in File Explorer. Download the files you need before you leave, then open, edit, and save them offline. Harborleaf uploads your changes when the server is reachable again.
+Harborleaf opens remote WebDAV, FTP, FTPS, and SFTP folders in Finder on macOS and in your file manager on Linux. The Windows x64 app opens them as drives in File Explorer. Download the files you need before you leave, then open, edit, and save them offline. Harborleaf uploads your changes when the server is reachable again.
 
 Wait for files to finish downloading before going offline. If the server address differs from the one used last time, Harborleaf pauses sync. You can still open downloaded files. To save back to their original location, verify the server and resume syncing.
 
 ![A lighthouse on a rocky coast at dusk. Remote folders, at home in Finder.](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/hero.png)
 
-The macOS app includes a Swift desktop interface and a Finder extension. Linux has a GTK desktop app and a command-line client. The Windows desktop app uses WinFsp. All three use the same Go offline engine. Choose the guide for your setup. [macOS](docs/guide.en.md) · [Linux desktop](docs/linux-gui.en.md) · [Linux command line](docs/linux.en.md) · [Windows x86](docs/windows.en.md)
+The macOS app includes a Swift desktop interface and a Finder extension. Linux has a GTK desktop app and a command-line client. The Windows desktop app uses WinFsp. All three use the same Go offline engine. Choose the guide for your setup. [macOS](docs/guide.en.md) · [Linux desktop](docs/linux-gui.en.md) · [Linux command line](docs/linux.en.md) · [Windows x64](docs/windows.en.md)
 
 ## macOS product demo
 
@@ -48,8 +48,8 @@ Harborleaf keeps both the server and local versions. If you want help, enable **
 
 | Item | Status |
 | --- | --- |
-| Version | [0.2.23 prerelease, build 29](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.23) |
-| Architecture | The macOS release targets Apple Silicon (arm64). The Linux desktop and command-line clients are built and tested on x86_64. The Windows desktop app targets x86 (32-bit). |
+| Version | [0.2.24 prerelease, build 30](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.24) |
+| Architecture | The macOS release targets Apple Silicon (arm64). The Linux desktop and command-line clients are built and tested on x86_64. The Windows desktop app targets x86-64 (AMD64). |
 | Operating system | The macOS binary targets macOS 14.0. GitHub Actions verifies candidate packages on Apple Silicon running macOS 15. |
 | Downloads | macOS packages, the Linux desktop and CLI archive, the Windows portable ZIP, and SHA-256 checksums are available from [GitHub Releases](https://github.com/Sigurd-git/Harborleaf/releases). |
 | Signing | Local macOS builds and preview packages use ad hoc signing and ship without Apple notarization. |
@@ -62,7 +62,7 @@ Choose English, Simplified Chinese, or the system language in **Settings → Gen
 
 | What you want to do | Where to go |
 | --- | --- |
-| Download a package | [Current release for macOS, Linux and Windows](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.23) |
+| Download a package | [Current release for macOS, Linux and Windows](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.24) |
 | Install a downloaded package | [macOS installation](docs/guide.en.md#install) · [Linux installation](docs/linux-gui.en.md#install) · [Windows installation](docs/windows.en.md#install) |
 | Build and install from source | [Build macOS](docs/guide.en.md#build-from-source) · [Build Windows](docs/windows.en.md#settings-and-source-builds) |
 | Update an existing installation | [Update and back up](docs/guide.en.md#update-and-back-up) |
@@ -97,7 +97,7 @@ The `Documentation` folder in the macOS package includes the English and Chinese
 | --- | --- |
 | [macOS user guide](docs/guide.en.md) | Installation, connections, offline use, updates, data locations, and backups |
 | [Linux desktop guide](docs/linux-gui.en.md) · [CLI guide](docs/linux.en.md) | Installation, mounting, SSH settings, offline work, and text merges |
-| [Windows x86 guide](docs/windows.en.md) | Installation, drive letters, offline work, and conflict review |
+| [Windows x64 guide](docs/windows.en.md) | Installation, drive letters, offline work, and conflict review |
 | [Troubleshooting](docs/troubleshooting.en.md) | Match the message on screen to its cause, locate your files, and find the next action |
 | [Changelog](CHANGELOG.md) | Release changes, tested environments, and known limitations |
 | This README | Release status and starting points |

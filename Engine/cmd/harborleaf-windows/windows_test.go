@@ -84,8 +84,8 @@ func TestWinFspOfflineRoundTrip(t *testing.T) {
 	if os.Getenv("HARBORLEAF_TEST_WINFSP") != "1" {
 		t.Skip("enable on a Windows host with the WinFsp Core driver")
 	}
-	if runtime.GOARCH != "386" {
-		t.Fatalf("expected Windows x86, got %s", runtime.GOARCH)
+	if runtime.GOARCH != "amd64" {
+		t.Fatalf("expected Windows x86-64, got %s", runtime.GOARCH)
 	}
 	if err := checkWinFsp(); err != nil {
 		t.Fatal(err)

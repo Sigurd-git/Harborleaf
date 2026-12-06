@@ -6,7 +6,7 @@
 
 - `Sources/Harborleaf`、`Sources/HarborleafCore` 和 `Sources/HarborleafFinder` 分别实现 macOS 界面、连接生命周期和 Finder 集成。
 - `Engine/cmd/harborleaf-service` 接受 macOS 的私有配置管道，也提供 Linux 配置及控制命令。
-- `Engine/cmd/harborleaf-windows` 提供 Windows x86 桌面界面和 WinFsp 盘符入口，使用相同的离线引擎。
+- `Engine/cmd/harborleaf-windows` 提供 Windows x64 桌面界面和 WinFsp 盘符入口，使用相同的离线引擎。
 - `Engine/internal/remote` 实现各协议，`store` 管理 SQLite 缓存和待同步操作，`nfsserver` 提供回环 NFSv3。
 - `Engine/third_party/rclone` 是锁定的上游源码及本项目使用的补丁。依赖版本或补丁变化应同时核对许可清单和分发产物。
 - `scripts/protocol-fixture.py` 为测试创建独立的本地协议服务器。输出文件请放在已忽略的 `.test-work/`。
@@ -22,7 +22,7 @@ uv run --locked python scripts/test-latency-proxy.py
 
 临时 SSH agent 随测试命令退出，无需加载个人密钥。在 Linux 上，运行 `bash scripts/build-linux.sh`。在装有 NFS 客户端且有挂载权限的 Linux 主机上，运行 `bash scripts/test-linux-mount.sh` 验证读写和卸载。
 
-在 Linux 上也可以运行 `HARBORLEAF_WINDOWS_TESTS=1 bash scripts/build-windows.sh` 交叉构建 Windows x86 ZIP 和测试程序。在安装了 WinFsp 2.1 的 Windows 主机上，设置 `$env:HARBORLEAF_TEST_WINFSP = '1'`，再运行 `Harborleaf-windows-x86.test.exe -test.v`。用例会挂载临时 WebDAV 服务器，验证离线重启、读取、保存、恢复同步和断开。[Windows 构建依赖](docs/windows.md#设置与构建)
+在 Linux 上也可以运行 `HARBORLEAF_WINDOWS_TESTS=1 bash scripts/build-windows.sh` 交叉构建 Windows x64 ZIP 和测试程序。在安装了 WinFsp 2.1 的 Windows 主机上，设置 `$env:HARBORLEAF_TEST_WINFSP = '1'`，再运行 `Harborleaf-windows-x86_64.test.exe -test.v`。用例会挂载临时 WebDAV 服务器，验证离线重启、读取、保存、恢复同步和断开。[Windows 构建依赖](docs/windows.md#设置与构建)
 
 在 Mac 上另行运行：
 
@@ -51,7 +51,7 @@ uv run --no-project --with playwright --with Pillow python scripts/demo/capture.
 
 ## 发布新版本
 
-每个新版本（含预发布）从同一 `v<版本>` 标签构建 macOS arm64、Linux x86_64 和 Windows x86 安装包。更新 `release.json` 和更新日志，等三端 CI 通过后，将 macOS 的 DMG 和 ZIP、Linux 的 tar.gz、Windows 的 ZIP 和统一的 `SHA256SUMS.txt` 附到同一草稿。重新下载并核对校验和后再发布。公开下载链接采用已发布的版本。
+每个新版本（含预发布）从同一 `v<版本>` 标签构建 macOS arm64、Linux x86_64 和 Windows x64 安装包。更新 `release.json` 和更新日志，等三端 CI 通过后，将 macOS 的 DMG 和 ZIP、Linux 的 tar.gz、Windows 的 ZIP 和统一的 `SHA256SUMS.txt` 附到同一草稿。重新下载并核对校验和后再发布。公开下载链接采用已发布的版本。
 
 发布说明须标明架构、验证过的系统，以及各安装包的签名和公证状态。ad hoc macOS 包作为预发布版交付。[发布操作](docs/release.md)
 

@@ -1,12 +1,12 @@
-# Harborleaf for Windows x86
+# Harborleaf for Windows x64
 
-The Windows candidate is a 32-bit x86 desktop app. It mounts a server folder as a drive in File Explorer using WinFsp and the same offline engine as the macOS and Linux apps.
+The desktop app targets 64-bit Windows on Intel and AMD processors (x86-64). It mounts a server folder as a drive in File Explorer using WinFsp and the same offline engine as the macOS and Linux apps.
 
 ## Install
 
 1. Install the **WinFsp 2.1** Core feature. The driver must match your Windows system architecture. Use an administrator account to install the driver, then run Harborleaf under your regular account. [WinFsp download](https://github.com/winfsp/winfsp/releases/tag/v2.1)
-2. Check that **Microsoft Edge WebView2 Runtime** is installed. Choose the x86 installer for 32-bit Windows. [WebView2 download](https://developer.microsoft.com/microsoft-edge/webview2/#download)
-3. Extract `Harborleaf-<version>-windows-x86.zip` and open `Harborleaf.exe` from the extracted folder. Keep the supplied `WebView2Loader.dll` beside it. The candidate is a portable ZIP with an unsigned Windows executable. [GitHub Releases](https://github.com/Sigurd-git/Harborleaf/releases)
+2. Check that **Microsoft Edge WebView2 Runtime** is installed. Choose the x64 installer. [WebView2 download](https://developer.microsoft.com/microsoft-edge/webview2/#download)
+3. Extract `Harborleaf-<version>-windows-x86_64.zip` and open `Harborleaf.exe` from the extracted folder. Keep the supplied `WebView2Loader.dll` beside it. The candidate is a portable ZIP with an unsigned Windows executable. [GitHub Releases](https://github.com/Sigurd-git/Harborleaf/releases)
 
 ## Connect to a server
 
@@ -28,4 +28,4 @@ File Explorer displays names that Windows can represent. Deletions sync to the s
 
 Choose English, Simplified Chinese or the system language in **Settings**. Light and dark appearances follow Windows.
 
-On Linux, install Python 3.11 or newer, `i686-w64-mingw32-gcc` and the Go toolchain in `release.json`. Run `bash scripts/build-windows.sh` to produce the ZIP in `dist/windows`. Set `HARBORLEAF_OUTPUT_DIR` to select another directory or `HARBORLEAF_WINDOWS_CC` to use another compatible Windows x86 C compiler.
+On Linux, install Python 3.11 or newer, `x86_64-w64-mingw32-gcc` and the Go toolchain in `release.json`. Run `bash scripts/build-windows.sh` to produce the ZIP in `dist/windows`. Set `HARBORLEAF_OUTPUT_DIR` to select another directory or `HARBORLEAF_WINDOWS_CC` to use another compatible Windows x64 C compiler.

@@ -1,12 +1,12 @@
-# Harborleaf Windows x86 使用指南
+# Harborleaf Windows x64 使用指南
 
-Windows x86 候选版是 32 位应用。Harborleaf 通过 WinFsp 将服务器文件夹挂为资源管理器中的盘符，使用与 macOS 和 Linux 共用的离线引擎。
+Windows 版面向 Intel／AMD 的 64 位 Windows（x86-64）。Harborleaf 通过 WinFsp 将服务器文件夹挂为资源管理器中的盘符，使用与 macOS 和 Linux 共用的离线引擎。
 
 ## 安装
 
 1. 安装 **WinFsp 2.1** 的 Core 组件。驱动须与 Windows 系统架构匹配。安装驱动需要管理员权限，之后用普通账户打开 Harborleaf。[WinFsp 下载](https://github.com/winfsp/winfsp/releases/tag/v2.1)
-2. 确认已安装 **Microsoft Edge WebView2 Runtime**。32 位 Windows 请选 x86 安装程序。[WebView2 下载](https://developer.microsoft.com/microsoft-edge/webview2/#download)
-3. 解压 `Harborleaf-<版本>-windows-x86.zip`，从解压后的文件夹打开 `Harborleaf.exe`。请把随包的 `WebView2Loader.dll` 留在同一文件夹。候选包使用便携式 ZIP，Windows 可执行文件目前未做 Authenticode 签名。[GitHub Releases](https://github.com/Sigurd-git/Harborleaf/releases)
+2. 确认已安装 **Microsoft Edge WebView2 Runtime**。请选 x64 安装程序。[WebView2 下载](https://developer.microsoft.com/microsoft-edge/webview2/#download)
+3. 解压 `Harborleaf-<版本>-windows-x86_64.zip`，从解压后的文件夹打开 `Harborleaf.exe`。请把随包的 `WebView2Loader.dll` 留在同一文件夹。候选包使用便携式 ZIP，Windows 可执行文件目前未做 Authenticode 签名。[GitHub Releases](https://github.com/Sigurd-git/Harborleaf/releases)
 
 ## 连接服务器
 
@@ -28,4 +28,4 @@ SFTP 可用密码或 SSH 私钥。使用私钥时，在「高级选项」填写�
 
 在侧栏的「设置」里选择简体中文、English 或跟随系统。浅色和深色外观跟随 Windows 设置。
 
-在 Linux 上安装 Python 3.11 或更新版、`i686-w64-mingw32-gcc` 和 `release.json` 指定的 Go，然后运行 `bash scripts/build-windows.sh`。产物写入 `dist/windows`。可设置 `HARBORLEAF_OUTPUT_DIR` 指定其他目录，或用 `HARBORLEAF_WINDOWS_CC` 指定兼容的 x86 Windows C 编译器。
+在 Linux 上安装 Python 3.11 或更新版、`x86_64-w64-mingw32-gcc` 和 `release.json` 指定的 Go，然后运行 `bash scripts/build-windows.sh`。产物写入 `dist/windows`。可设置 `HARBORLEAF_OUTPUT_DIR` 指定其他目录，或用 `HARBORLEAF_WINDOWS_CC` 指定兼容的 Windows x64 C 编译器。

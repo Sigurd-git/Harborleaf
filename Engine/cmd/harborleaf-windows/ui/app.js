@@ -575,7 +575,7 @@ $("new-connection").addEventListener("click", () => openEditor(null));
 $("dismiss-message").addEventListener("click", () => announce(""));
 $("settings").addEventListener("click", () => {
   if (busy) return;
-  $("app-version").textContent = state.version ? `Harborleaf ${state.version} · Windows x86` : "Harborleaf · Windows x86";
+  $("app-version").textContent = state.version ? `Harborleaf ${state.version} · Windows x64` : "Harborleaf · Windows x64";
   $("settings-form").elements.language.value = state.language;
   $("settings-dialog").showModal();
 });

@@ -1,16 +1,16 @@
 # Harborleaf
 
-[**访问官网 ↗**](https://harborleaf.foamy-spice-3305.chatgpt.site/zh/) · [下载 0.2.23](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.23) · [使用指南](docs/guide.md)
+[**访问官网 ↗**](https://harborleaf.foamy-spice-3305.chatgpt.site/zh/) · [下载 0.2.24](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.24) · [使用指南](docs/guide.md)
 
 <a href="README.md"><img src="https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/language.png" alt="English" width="102"></a>
 
-Harborleaf 让 WebDAV、FTP、FTPS 和 SFTP 上的远端文件夹出现在 macOS 的 Finder、Linux 的文件管理器或 Windows x86 候选版的资源管理器里。把需要的文件下载到本机，出门断网也能打开、编辑和保存。重新连上服务器后，修改会自动上传。
+Harborleaf 让 WebDAV、FTP、FTPS 和 SFTP 上的远端文件夹出现在 macOS 的 Finder、Linux 的文件管理器或 Windows x64 的资源管理器里。把需要的文件下载到本机，出门断网也能打开、编辑和保存。重新连上服务器后，修改会自动上传。
 
 离线前请等文件完整下载。如果服务器地址与上次不同，Harborleaf 会暂停同步。你仍可打开已下载的文件，确认服务器并恢复同步后才能保存到原位置。
 
 ![暮色中的灯塔与海岸。Harborleaf 让远端文件在 Finder 靠岸。](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/hero.png)
 
-macOS 提供 Swift 桌面应用与 Finder 扩展，Linux 提供 GTK 桌面应用与命令行客户端。Windows 桌面版使用 WinFsp 挂载盘符。三端共用 Go 离线引擎。按你的系统阅读 [macOS 指南](docs/guide.md)、[Linux 桌面指南](docs/linux-gui.md)、[Linux 命令行指南](docs/linux.md)或 [Windows x86 指南](docs/windows.md)。
+macOS 提供 Swift 桌面应用与 Finder 扩展，Linux 提供 GTK 桌面应用与命令行客户端。Windows 桌面版使用 WinFsp 挂载盘符。三端共用 Go 离线引擎。按你的系统阅读 [macOS 指南](docs/guide.md)、[Linux 桌面指南](docs/linux-gui.md)、[Linux 命令行指南](docs/linux.md)或 [Windows x64 指南](docs/windows.md)。
 
 ## macOS 版演示
 
@@ -48,8 +48,8 @@ Harborleaf 会保留服务器版和本机版。如果需要协助，可以开启
 
 | 项目 | 状态 |
 | --- | --- |
-| 版本 | [0.2.23（build 29）预发布](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.23) |
-| 架构 | macOS 的发布目标为 Apple Silicon（arm64）。Linux 桌面版和命令行在 x86_64 上构建和测试。Windows 桌面版的发布目标为 x86（32 位） |
+| 版本 | [0.2.24（build 30）预发布](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.24) |
+| 架构 | macOS 的发布目标为 Apple Silicon（arm64）。Linux 桌面版和命令行在 x86_64 上构建和测试。Windows 桌面版的发布目标为 x64（x86-64） |
 | 系统 | 二进制的部署目标为 macOS 14.0。GitHub Actions 在 Apple Silicon 的 macOS 15 上验证候选安装包 |
 | 获取方式 | [全部发行版本](https://github.com/Sigurd-git/Harborleaf/releases)提供 macOS 安装包、Linux 桌面版和命令行压缩包、Windows 便携 ZIP 及 SHA-256 校验文件 |
 | 签名 | 本机构建和试用包使用 ad hoc 签名，未经 Apple 公证 |
@@ -62,7 +62,7 @@ Harborleaf 会保留服务器版和本机版。如果需要协助，可以开启
 
 | 你的情况 | 入口 |
 | --- | --- |
-| 想下载安装包 | [下载当前版本（macOS / Linux / Windows）](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.23) |
+| 想下载安装包 | [下载当前版本（macOS / Linux / Windows）](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.24) |
 | 已经下载，需要安装步骤 | [macOS 安装指南](docs/guide.md#install-package) · [Linux 安装指南](docs/linux-gui.md#安装) · [Windows 安装指南](docs/windows.md#安装) |
 | 有源码，想自己构建 | [构建 macOS](docs/guide.md#install-source) · [构建 Windows](docs/windows.md#设置与构建) |
 | 已经在用旧版 | [从旧版更新](docs/guide.md#update) |
@@ -97,7 +97,7 @@ macOS 安装包的 `Documentation` 文件夹提供中英文使用指南、排错
 | --- | --- |
 | [使用指南](docs/guide.md) | 安装、连接、断网使用、更新、数据位置和备份 |
 | [Linux 桌面指南](docs/linux-gui.md) · [命令行指南](docs/linux.md) | 安装、挂载、复用 SSH 设置、离线操作与文本合并 |
-| [Windows x86 指南](docs/windows.md) | 安装、盘符、离线使用和冲突处理 |
+| [Windows x64 指南](docs/windows.md) | 安装、盘符、离线使用和冲突处理 |
 | [按提示排错](docs/troubleshooting.md) | 按屏幕上的话查找原因、文件在哪里、下一步点什么 |
 | [更新日志](CHANGELOG.md) | 各版本的变化、验收环境和已知限制 |
 | 本文件 | 版本状态和入口 |

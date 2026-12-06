@@ -11,7 +11,7 @@ trap 'rm -rf "$work" "$build"' EXIT
 go_binary=${HARBORLEAF_GO:-go}
 read -r version toolchain < <(python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(r["version"],r["go_toolchain"])' "$repo/release.json")
 export GOTOOLCHAIN="$toolchain"
-cc=${HARBORLEAF_WINDOWS_CC:-i686-w64-mingw32-gcc}
+cc=${HARBORLEAF_WINDOWS_CC:-x86_64-w64-mingw32-gcc}
 
 winfsp_include=${WINFSP_INCLUDE:-}
 winfsp_license=${WINFSP_LICENSE:-}
@@ -37,7 +37,7 @@ fi
     exit 1
 }
 
-package="Harborleaf-$version-windows-x86"
+package="Harborleaf-$version-windows-x86_64"
 app="$work/$package"
 mkdir -p "$app/ThirdPartyLicenses"
 cd "$repo/Engine"
@@ -54,23 +54,23 @@ assert struct.unpack_from(">II", png, 16) == (256, 256)
 directory = struct.pack("<HHHBBBBHHII", 0, 1, 1, 0, 0, 0, 0, 1, 32, len(png), 22)
 (work / "harborleaf.ico").write_bytes(directory + png)
 PY
-"$go_binary" tool rsrc -arch 386 -manifest "$src/harborleaf.manifest" \
-    -ico "$work/harborleaf.ico" -o "$build/resources_windows_386.syso"
+"$go_binary" tool rsrc -arch amd64 -manifest "$src/harborleaf.manifest" \
+    -ico "$work/harborleaf.ico" -o "$build/resources_windows_amd64.syso"
 
-export GOOS=windows GOARCH=386 CGO_ENABLED=1 CC="$cc"
+export GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC="$cc"
 export CPATH="$winfsp_include${CPATH:+:$CPATH}"
 "$go_binary" build -mod=readonly -trimpath -buildvcs=false \
     -ldflags="-H windowsgui -extldflags=-Wl,--subsystem,windows -X main.version=$version" \
     -o "$app/Harborleaf.exe" "./bin/$(basename "$build")"
 if [[ "${HARBORLEAF_WINDOWS_TESTS:-0}" == 1 ]]; then
-    "$go_binary" test -c -mod=readonly -trimpath -o "$out/Harborleaf-windows-x86.test.exe" ./cmd/harborleaf-windows
+    "$go_binary" test -c -mod=readonly -trimpath -o "$out/Harborleaf-windows-x86_64.test.exe" ./cmd/harborleaf-windows
 fi
 
 "$go_binary" mod download github.com/jchv/go-webview2 github.com/jchv/go-winloader github.com/winfsp/cgofuse
 webview=$("$go_binary" list -mod=readonly -m -f '{{.Dir}}' github.com/jchv/go-webview2)
 winloader=$("$go_binary" list -mod=readonly -m -f '{{.Dir}}' github.com/jchv/go-winloader)
 cgofuse=$("$go_binary" list -mod=readonly -m -f '{{.Dir}}' github.com/winfsp/cgofuse)
-cp "$webview/webviewloader/sdk/x86/WebView2Loader.dll" "$app/"
+cp "$webview/webviewloader/sdk/x64/WebView2Loader.dll" "$app/"
 cp "$repo"/{LICENSE,CHANGELOG.md} "$repo"/docs/{windows.md,windows.en.md} "$app/"
 cp -R "$repo/Vendor/licenses/." "$app/ThirdPartyLicenses/"
 cp "$repo/Vendor/rclone/LICENSE" "$app/ThirdPartyLicenses/rclone-LICENSE"
@@ -92,8 +92,8 @@ for name, gui in (("Harborleaf.exe", True), ("WebView2Loader.dll", False)):
     data = (app / name).read_bytes()
     pe = struct.unpack_from("<I", data, 0x3c)[0]
     if (data[pe:pe+4], struct.unpack_from("<H", data, pe + 4)[0],
-        struct.unpack_from("<H", data, pe + 24)[0]) != (b"PE\0\0", 0x14c, 0x10b):
-        raise SystemExit(f"{name} is not a 32-bit x86 Windows binary")
+        struct.unpack_from("<H", data, pe + 24)[0]) != (b"PE\0\0", 0x8664, 0x20b):
+        raise SystemExit(f"{name} must be a 64-bit x86-64 Windows binary")
     if gui and struct.unpack_from("<H", data, pe + 24 + 68)[0] != 2:
         raise SystemExit(f"{name} does not use the Windows GUI subsystem")
 archive = out / (app.name + ".zip")
