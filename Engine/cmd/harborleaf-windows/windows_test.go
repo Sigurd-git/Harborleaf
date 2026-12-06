@@ -7,6 +7,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -108,17 +109,40 @@ func TestWinFspOfflineRoundTrip(t *testing.T) {
 			w.WriteHeader(http.StatusNotImplemented)
 			return
 		}
-		if r.Method == http.MethodPut {
-			// WebDAV's local handler supplies ETags but doesn't enforce PUT
-			// preconditions. The fixture sends 412 for a conflicting version.
-			check := httptest.NewRequest(http.MethodHead, r.URL.RequestURI(), nil)
+		head := func(target string) *httptest.ResponseRecorder {
+			check := httptest.NewRequest(http.MethodHead, target, nil)
 			rec := httptest.NewRecorder()
 			dav.ServeHTTP(rec, check)
+			return rec
+		}
+		// The local handler supplies ETags. Enforce the source and tagged
+		// destination conditions used by Harborleaf's staged DAV uploads.
+		if r.Method == http.MethodPut || r.Method == "MOVE" {
+			rec := head(r.URL.RequestURI())
 			if tag := r.Header.Get("If-Match"); tag != "" && (rec.Code != 200 || rec.Header().Get("ETag") != tag) ||
 				r.Header.Get("If-None-Match") == "*" && rec.Code == 200 {
 				w.WriteHeader(http.StatusPreconditionFailed)
 				return
 			}
+		}
+		if r.Header.Get("If") != "" {
+			dest := r.Header.Get("Destination")
+			if dest == "" {
+				dest = "http://" + r.Host + r.URL.RequestURI()
+			}
+			target, err := url.Parse(dest)
+			tag, found := strings.CutPrefix(r.Header.Get("If"), "<"+dest+"> ([")
+			tag, complete := strings.CutSuffix(tag, "])")
+			if err != nil || !found || !complete {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			rec := head(target.RequestURI())
+			if rec.Code != 200 || rec.Header().Get("ETag") != tag {
+				w.WriteHeader(http.StatusPreconditionFailed)
+				return
+			}
+			r.Header.Del("If")
 		}
 		dav.ServeHTTP(w, r)
 	}))
