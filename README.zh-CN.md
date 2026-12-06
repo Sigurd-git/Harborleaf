@@ -1,6 +1,6 @@
 # Harborleaf
 
-[**访问官网 ↗**](https://harborleaf.foamy-spice-3305.chatgpt.site) · [下载 0.2.22](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.22) · [使用指南](docs/guide.md)
+[**访问官网 ↗**](https://harborleaf.foamy-spice-3305.chatgpt.site/zh/) · [下载 0.2.22](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.22) · [使用指南](docs/guide.md)
 
 <a href="README.md"><img src="https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/language.png" alt="English" width="102"></a>
 
@@ -14,9 +14,9 @@ macOS 提供 Swift 桌面应用与 Finder 扩展，Linux 提供 GTK 桌面应用
 
 ## 演示
 
-[![播放中文演示。画面依次展示连接设置、Finder、离线编辑、上传和合并预览。](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/harborleaf-demo.gif)](https://harborleaf.foamy-spice-3305.chatgpt.site/?film=zh)
+[![播放中文演示。画面依次展示连接设置、Finder、离线编辑、上传和合并预览。](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/harborleaf-demo.gif)](https://harborleaf.foamy-spice-3305.chatgpt.site/zh/?film=zh)
 
-[**播放中文影片（42 秒，4K，有声）**](https://harborleaf.foamy-spice-3305.chatgpt.site/?film=zh) · [下载 MP4](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/harborleaf-demo.mp4) · [下载中文字幕](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/harborleaf-demo.vtt)
+[**播放中文影片（42 秒，4K，有声）**](https://harborleaf.foamy-spice-3305.chatgpt.site/zh/?film=zh) · [下载 MP4](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/harborleaf-demo.mp4) · [下载中文字幕](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/harborleaf-demo.vtt)
 
 影片用 Linux 桌面版的实际界面和 macOS Finder 菜单节选，演示一份研究笔记从离线修改到同步、再到合并的过程。配乐《暮色港湾》为本片原创，作曲和录音均采用 CC0 授权。[配乐源码与授权](https://github.com/Sigurd-git/Harborleaf/blob/main/scripts/demo/MUSIC.md)
 

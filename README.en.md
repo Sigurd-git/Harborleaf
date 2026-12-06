@@ -1,6 +1,6 @@
 # Harborleaf
 
-[**Official website ↗**](https://harborleaf.foamy-spice-3305.chatgpt.site) · [Download 0.2.22](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.22) · [User guide](docs/guide.en.md)
+[**Official website ↗**](https://harborleaf.foamy-spice-3305.chatgpt.site/en/) · [Download 0.2.22](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.22) · [User guide](docs/guide.en.md)
 
 <a href="README.zh-CN.md"><img src="https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/language.png" alt="简体中文" width="102"></a>
 
@@ -14,9 +14,9 @@ The macOS app includes a Swift desktop interface and a Finder extension. Linux h
 
 ## Product demo
 
-[![Play the English film. The preview shows connection settings, Finder, offline edits, uploads, and merge review.](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/harborleaf-demo.gif)](https://harborleaf.foamy-spice-3305.chatgpt.site/?film=en)
+[![Play the English film. The preview shows connection settings, Finder, offline edits, uploads, and merge review.](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/harborleaf-demo.gif)](https://harborleaf.foamy-spice-3305.chatgpt.site/en/?film=en)
 
-[**Play the English film with sound (42 seconds, 4K)**](https://harborleaf.foamy-spice-3305.chatgpt.site/?film=en) · [Download MP4](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/harborleaf-demo.mp4) · [Download English captions](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/harborleaf-demo.vtt)
+[**Play the English film with sound (42 seconds, 4K)**](https://harborleaf.foamy-spice-3305.chatgpt.site/en/?film=en) · [Download MP4](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/harborleaf-demo.mp4) · [Download English captions](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/harborleaf-demo.vtt)
 
 Follow a research note from an offline edit through upload and merge review. The film shows the Linux desktop app and an excerpt from the macOS Finder menu. Its original instrumental score, *Harbor at Dusk*, is available under CC0, including the composition and recording. [Music source and license](https://github.com/Sigurd-git/Harborleaf/blob/main/scripts/demo/MUSIC.md)
 
