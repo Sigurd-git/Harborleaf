@@ -1,4 +1,4 @@
-// Both editions use the same native macOS captures, with localized narration and captions.
+// Timing and chapters are shared. Each edition loads its own interface artwork.
 const params = new URLSearchParams(location.search);
 const language = params.get('lang') === 'en' ? 'en' : 'zh';
 const $ = (id) => document.getElementById(id);
@@ -66,7 +66,7 @@ $('cover-title').innerHTML = cover.heading + period;
 $('cover-body').textContent = cover.body;
 $('outro-title').innerHTML = outro.heading + period;
 $('outro-body').textContent = outro.body;
-$('language-label').textContent = text('简体中文','English');
+$('language-label').textContent = text('Simplified Chinese','English');
 for (const [index, scene] of scenes.entries()) {
   const segment = document.createElement('i');
   segment.style.flexGrow = (scenes[index+1]?.start ?? window.DURATION) - scene.start;
@@ -78,13 +78,23 @@ function ease(n) { const t=clamp(n,0,1); return t*t*(3-2*t); }
 
 function positionCamera(scene, local, still) {
   const showLead=scene.lead && !still && local<1.2;
-  const asset=sources.get(showLead ? scene.lead : scene.shot);
+  const shot = showLead ? scene.lead : scene.shot;
+  const p=still ? 1 : showLead ? 0 : ease((local-(scene.lead ? 1.2 : .45))/1.25);
+  if (language === 'en') {
+    const panel = $('english-shot');
+    if (panel.dataset.shot !== shot) {
+      panel.contentWindow.showPanel(shot);
+      panel.dataset.shot = shot;
+    }
+    panel.style.transform = 'translate(-50%, -50%) scale(' + (.94 + .10 * p).toFixed(4) + ')';
+    return;
+  }
+  const asset=sources.get(shot);
   if ($('shot').getAttribute('src') !== asset.getAttribute('src')) $('shot').src=asset.getAttribute('src');
   const W=$('plate').clientWidth,H=$('plate').clientHeight,w=asset.naturalWidth,h=asset.naturalHeight;
   const fit=Math.min((W-46)/w,(H-38)/h);
   const [cx,cy,part]=scene.focus;
   const zoom=W/(part*w);
-  const p=still ? 1 : showLead ? 0 : ease((local-(scene.lead ? 1.2 : .45))/1.25);
   const scale=fit+(zoom-fit)*p;
   const x0=(W-w*fit)/2, y0=(H-h*fit)/2;
   const x1=w*zoom<W ? (W-w*zoom)/2 : clamp(W/2-cx*w*zoom,W-w*zoom,0);
@@ -113,16 +123,33 @@ function render(time, still='') {
     $('title').innerHTML=scene.title+period;
     $('description').textContent=scene.body;
     $('detail').textContent=scene.detail||'';
-    $('source').textContent=scene.source;
+    $('source').textContent=scene.source + text(' illustration', '');
     positionCamera(scene,local,Boolean(still));
   }
 }
 window.render=render;
 async function loadStage() {
-  const images=scenes.flatMap(s=>[s.shot,s.lead].filter(Boolean));
-  await Promise.all(images.map(async name=>{
-    const asset=new Image(); asset.src='native/'+name+'.png'; await asset.decode(); sources.set(name,asset);
-  }));
+  if (language === 'en') {
+    const panel = document.createElement('iframe');
+    panel.id = 'english-shot';
+    panel.title = 'English macOS workflow illustrations';
+    const loaded = new Promise(resolve => panel.addEventListener('load', resolve, {once:true}));
+    panel.src = 'mac-panels.en.html';
+    $('camera').replaceWith(panel);
+    await loaded;
+    if (typeof panel.contentWindow.showPanel !== 'function') throw new Error('English artwork did not load');
+    const panelText = Array.from(panel.contentDocument.querySelectorAll('section'), section => section.textContent);
+    const copy = [...Object.values(cover), ...Object.values(outro), ...scenes.flatMap(Object.values),
+                  $('language-label').textContent, ...panelText];
+    const untranslated = copy.find(value => typeof value === 'string' && /\p{Script=Han}/u.test(value));
+    if (untranslated) throw new Error('Chinese text in the English demo: ' + untranslated.trim());
+    await Promise.all(Array.from(panel.contentDocument.images, image => image.decode()));
+  } else {
+    const images=scenes.flatMap(s=>[s.shot,s.lead].filter(Boolean));
+    await Promise.all(images.map(async name=>{
+      const asset=new Image(); asset.src='native/'+name+'.png'; await asset.decode(); sources.set(name,asset);
+    }));
+  }
   await Promise.all(['print/harbor-night.webp','native/app-icon.png'].map(async path=>{
     const art=new Image();art.src=path;await art.decode();
   }));

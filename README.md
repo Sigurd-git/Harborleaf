@@ -2,7 +2,7 @@
 
 [**Official website ↗**](https://harborleaf.foamy-spice-3305.chatgpt.site/en/) · [Download 0.2.28](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.28) · [User guide](docs/guide.en.md)
 
-<a href="README.zh-CN.md"><img src="https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/language.png" alt="简体中文" width="102"></a>
+<a href="README.zh-CN.md"><img src="https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/language.png" alt="Simplified Chinese" width="150"></a>
 
 Harborleaf opens remote WebDAV, FTP, FTPS, and SFTP folders in Finder on macOS and in your file manager on Linux. The Windows x64 app opens them as drives in File Explorer. Download the files you need before you leave, then open, edit, and save them offline. Harborleaf uploads your changes when the server is reachable again.
 
@@ -18,7 +18,7 @@ The macOS app includes a Swift desktop interface and a Finder extension. Linux h
 
 [**Play the English macOS film with sound (42 seconds, 4K)**](https://harborleaf.foamy-spice-3305.chatgpt.site/en/?film=en) · [Download MP4](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/harborleaf-demo.mp4) · [Download English captions](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/harborleaf-demo.vtt)
 
-Follow the macOS workflow from connection settings and the Finder menu through offline editing, upload and merge review. The native captures use Simplified Chinese, with English titles and captions. Its original score, *Tide Canon*, pairs felt piano with a soft reed that enters one bar later, an octave below. The composition and recording are available under CC0. [Listen to the canon](https://harborleaf.foamy-spice-3305.chatgpt.site/assets/tide-canon.m4a) · [Two-part score (PDF)](https://harborleaf.foamy-spice-3305.chatgpt.site/assets/tide-canon.pdf) · [Music source and license](https://github.com/Sigurd-git/Harborleaf/blob/main/scripts/demo/MUSIC.md)
+Follow the macOS workflow from connection settings and the Finder menu through offline editing, upload and merge review. The illustrations use the English labels from Harborleaf and Finder. Its original score, *Tide Canon*, pairs felt piano with a soft reed that enters one bar later, an octave below. The composition and recording are available under CC0. [Listen to the canon](https://harborleaf.foamy-spice-3305.chatgpt.site/assets/tide-canon.m4a) · [Two-part score (PDF)](https://harborleaf.foamy-spice-3305.chatgpt.site/assets/tide-canon.pdf) · [Music source and license](https://github.com/Sigurd-git/Harborleaf/blob/main/scripts/demo/MUSIC.md)
 
 ### Reuse your SSH configuration
 
