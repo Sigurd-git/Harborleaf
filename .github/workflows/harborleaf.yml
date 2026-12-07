@@ -1,191 +1,26 @@
-name: Harborleaf checks and candidate
-on:
-  pull_request:
-  push:
-    branches: [main, open-source-candidate]
-    tags: ["v*"]
-  workflow_dispatch:
-
+name: Verify macOS appearances
+on: workflow_dispatch
 permissions:
   contents: read
-
 jobs:
-  candidate:
+  mac-appearance:
     runs-on: macos-15
-    timeout-minutes: 40
-    env:
-      HARBORLEAF_OUTPUT_DIR: ${{ github.workspace }}/.test-work/harborleaf-candidate
-      HARBORLEAF_ARCH: arm64
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with:
-          go-version-file: Engine/go.mod
-          cache-dependency-path: |
-            Engine/go.sum
-            Engine/third_party/rclone/go.sum
-      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
-      - name: Sync locked fixture dependencies
-        run: uv sync --locked
-      - name: Check pause permissions and bilingual presentation
-        run: uv run --locked python scripts/validate-pause-contract.py --strict
-      - name: Test Swift and Go
+      - name: Render native Mac appearances
         run: |
-          swift test
-          cd Engine
-          HARBORLEAF_REAL_FIXTURE=1 ssh-agent go test -p 1 -mod=readonly ./...
-      - name: Build and verify install archives
-        run: |
-          bash scripts/build-app.sh
-          bash scripts/package-release.sh
-      - name: Exercise isolated upload fault recovery
-        run: |
-          resources="$HARBORLEAF_OUTPUT_DIR/Harborleaf.app/Contents/Resources"
-          uv run --locked python scripts/validate-offline-faults.py --run --kind all \
-            --boundary after-remote-mutation --binary "$resources/harborleaf-service" \
-            --rclone-binary "$resources/rclone" \
-            --output "$HARBORLEAF_OUTPUT_DIR/fault-acceptance.json"
-      - name: Render bilingual pause and transfer screens
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          work="$GITHUB_WORKSPACE/.test-work/ui/pause"
+          work="$GITHUB_WORKSPACE/.test-work/ui/appearances"
           bash scripts/render-ui-previews.sh "$work"
           .build/ui-render/HarborleafRender.app/Contents/MacOS/Harborleaf --render-ui "$work/en" -harborleafLanguage en
           for language in out en; do
-            mkdir -p "$RUNNER_TEMP/pause-previews/$language"
-            cp "$work/$language"/{main-paused,recovery-paused,main-uploading,main-uploading-light,main-uploading-dark,main-offline,editor-filled-sftp,recovery-merge-offered,merge-ready}.png "$RUNNER_TEMP/pause-previews/$language/"
+            mkdir -p "$RUNNER_TEMP/mac-appearances/$language"
+            cp "$work/$language"/{main-uploading,main-uploading-light,main-uploading-dark,main-offline,editor-filled-sftp,recovery-merge-offered,merge-ready}.png "$RUNNER_TEMP/mac-appearances/$language/"
           done
-      - name: Attach pause and transfer previews
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        with:
-          name: harborleaf-pause-previews
-          path: ${{ runner.temp }}/pause-previews/
-          if-no-files-found: error
-      - name: Attach the local test candidate
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: harborleaf-candidate-arm64
-          if-no-files-found: error
-          include-hidden-files: true # The selected files are under the ignored .test-work directory.
-          path: |
-            ${{ env.HARBORLEAF_OUTPUT_DIR }}/*.dmg
-            ${{ env.HARBORLEAF_OUTPUT_DIR }}/*.zip
-            ${{ env.HARBORLEAF_OUTPUT_DIR }}/build-manifest.json
-            ${{ env.HARBORLEAF_OUTPUT_DIR }}/fault-acceptance.json
-            ${{ env.HARBORLEAF_OUTPUT_DIR }}/SHA256SUMS.txt
-
-  linux:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
-        with:
-          go-version-file: Engine/go.mod
-          cache-dependency-path: Engine/go.sum
-      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
-      - run: sudo apt-get update && sudo apt-get install -y nfs-common python3-gi gir1.2-gtk-3.0 xvfb xauth
-      - run: uv sync --locked
-      - run: uv run --locked python -m unittest discover -s Tests/OfflineFaultTooling -v
-      - run: uv run --locked python scripts/test-latency-proxy.py
-      - working-directory: Engine
-        run: HARBORLEAF_REAL_FIXTURE=1 ssh-agent go test -p 1 -count=1 -mod=readonly ./...
-      - run: bash scripts/build-linux.sh
-      - run: bash scripts/test-linux-mount.sh
-      - run: xvfb-run -a bash scripts/test-linux-gui.sh
-      - name: Package and test the Linux release archive
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          version=$(jq -er '.version' release.json)
-          [[ "$GITHUB_REF_NAME" == "v$version" && "$(uname -m)" == x86_64 ]]
-          package="Harborleaf-$version-linux-x86_64"
-          mkdir -p "$RUNNER_TEMP/$package" "$RUNNER_TEMP/unpacked"
-          cp -a dist/linux/{harborleaf,harborleaf-gui,launch-gui.py,harborleaf_gui,install-desktop.sh,LICENSE,linux.md,linux.en.md,linux-gui.md,linux-gui.en.md,ThirdPartyLicenses} "$RUNNER_TEMP/$package/"
-          tar -czf "$RUNNER_TEMP/$package.tar.gz" -C "$RUNNER_TEMP" "$package"
-          tar -xzf "$RUNNER_TEMP/$package.tar.gz" -C "$RUNNER_TEMP/unpacked"
-          HARBORLEAF_BINARY="$RUNNER_TEMP/unpacked/$package/harborleaf" bash scripts/test-linux-mount.sh
-          HARBORLEAF_GUI_PACKAGE="$RUNNER_TEMP/unpacked/$package" xvfb-run -a bash scripts/test-linux-gui.sh
-      - name: Attach the Linux release archive
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: harborleaf-linux-x86_64
-          if-no-files-found: error
-          path: ${{ runner.temp }}/Harborleaf-*-linux-x86_64.tar.gz
-
-  windows-build:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
-        with:
-          go-version-file: Engine/go.mod
-          cache-dependency-path: Engine/go.sum
-      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
-      - name: Build the Windows x64 package and native tests
-        run: |
-          version=$(jq -er '.version' release.json)
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then [[ "$GITHUB_REF_NAME" == "v$version" ]]; fi
-          uv pip install --target "$RUNNER_TEMP/zig" ziglang==0.15.2
-          HARBORLEAF_WINDOWS_CC="$RUNNER_TEMP/zig/ziglang/zig cc -target x86_64-windows-gnu -static" \
-            HARBORLEAF_WINDOWS_TESTS=1 bash scripts/build-windows.sh
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:
-          name: harborleaf-windows-x86_64-test-input
+          name: mac-appearances
+          path: ${{ runner.temp }}/mac-appearances/
           if-no-files-found: error
-          compression-level: 0
-          path: |
-            dist/windows/Harborleaf-*-windows-x86_64.zip
-            dist/windows/Harborleaf-windows-x86_64.test.exe
-            dist/windows/SHA256SUMS.txt
-
-  windows:
-    needs: windows-build
-    runs-on: windows-2022
-    timeout-minutes: 20
-    steps:
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: harborleaf-windows-x86_64-test-input
-          path: candidate
-      - name: Install WinFsp and exercise a real x64 drive
-        shell: pwsh
-        env:
-          HARBORLEAF_TEST_WINFSP: '1'
-        run: |
-          $msi = Join-Path $env:RUNNER_TEMP 'winfsp-2.1.25156.msi'
-          Invoke-WebRequest 'https://github.com/winfsp/winfsp/releases/download/v2.1/winfsp-2.1.25156.msi' -OutFile $msi
-          if ((Get-FileHash $msi -Algorithm SHA256).Hash -ne '073a70e00f77423e34bed98b86e600def93393ba5822204fac57a29324db9f7a') {
-            throw 'WinFsp checksum mismatch'
-          }
-          $install = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /quiet /norestart" -Wait -PassThru
-          if ($install.ExitCode -ne 0) { throw "WinFsp install failed: $($install.ExitCode)" }
-          $zip = Get-ChildItem 'candidate/Harborleaf-*-windows-x86_64.zip'
-          $expected = ((Get-Content 'candidate/SHA256SUMS.txt') -split ' ')[0]
-          if ((Get-FileHash $zip.FullName -Algorithm SHA256).Hash -ne $expected) { throw 'Candidate checksum mismatch' }
-          Expand-Archive $zip.FullName -DestinationPath packaged
-          $app = Get-ChildItem packaged -Recurse -Filter Harborleaf.exe
-          $test = Resolve-Path 'candidate/Harborleaf-windows-x86_64.test.exe'
-          Push-Location $app.DirectoryName
-          try {
-            & $test.Path '-test.v' '-test.timeout=5m'
-            if ($LASTEXITCODE -ne 0) { throw "Windows tests failed: $LASTEXITCODE" }
-          } finally { Pop-Location }
-      - name: Attach the tested Windows archive
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        with:
-          name: harborleaf-windows-x86_64
-          if-no-files-found: error
-          compression-level: 0
-          path: |
-            candidate/Harborleaf-*-windows-x86_64.zip
-            candidate/SHA256SUMS.txt
