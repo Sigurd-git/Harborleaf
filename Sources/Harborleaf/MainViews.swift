@@ -151,7 +151,11 @@ private struct Sidebar: View {
             .scrollContentBackground(.hidden)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { footer }
+        #if DEBUG
+        .background(Theme.sidebar, ignoresSafeAreaEdges: TitlebarQA.variant == "clipped" ? [.top, .bottom, .leading] : .all)
+        #else
         .background(Theme.sidebar)
+        #endif
         .tint(Theme.accent)
         .environment(\.colorScheme, .dark)
     }
