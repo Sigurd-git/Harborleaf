@@ -35,13 +35,13 @@ const scenes = [
    body:text('Open a fully downloaded file and save your changes. They stay on this computer.',
              '打开已经完整下载的文件并保存修改。改动先留在这台电脑上。'),
    source:text('macOS · Connection details','macOS · 连接详情'),
-   caption:text('The transfer queue keeps your changes until the server is reachable.','服务器重新可用前，改动会留在本机的传输队列里。'),focus:[.64,.34,.74]},
+   caption:text('The transfer queue keeps your changes until the server is reachable.','服务器重新可用前，改动会留在本机的传输队列里。'),focus:[.53,.34,1]},
   {start:22.4, shot:'main-uploading', chapter:text('Reconnecting','恢复连接'),theme:'paper',
    category:text('Server copy','服务器副本'),title:text('Reconnect<br>to <em>sync</em>','重新联网，<br>自动上传'),
    body:text('When the server is reachable again, Harborleaf sends the changes from the queue.',
              '再次连上服务器时，Harborleaf 会自动上传队列里的修改。'),
    source:text('macOS · Transfer queue','macOS · 传输队列'),
-   caption:text('Watch the file move from pending to uploading.','文件从等待上传变为正在上传。'),focus:[.64,.34,.74]},
+   caption:text('Watch the file move from pending to uploading.','文件从等待上传变为正在上传。'),focus:[.53,.34,1]},
   {start:27.3, shot:'recovery-merge-offered', chapter:text('File conflicts','文件冲突'),theme:'dark',
    category:text('Two versions','两个版本'),title:text('Keep <em>both</em><br>versions','两边改过，<br>两份都留'),
    body:text('The server keeps the original path. Your local edits are saved as a separate copy.',
@@ -80,8 +80,11 @@ function positionCamera(scene, local, still) {
   const showLead=scene.lead && !still && local<1.2;
   const shot = showLead ? scene.lead : scene.shot;
   const p=still ? 1 : showLead ? 0 : ease((local-(scene.lead ? 1.2 : .45))/1.25);
-  if (language === 'en') {
-    const panel = $('english-shot');
+  const panel = $('english-shot');
+  const illustrated = language === 'en' && scene.shot === 'finder-pin';
+  $('camera').hidden = illustrated;
+  if (panel) panel.hidden = !illustrated;
+  if (illustrated) {
     if (panel.dataset.shot !== shot) {
       panel.contentWindow.showPanel(shot);
       panel.dataset.shot = shot;
@@ -123,7 +126,7 @@ function render(time, still='') {
     $('title').innerHTML=scene.title+period;
     $('description').textContent=scene.body;
     $('detail').textContent=scene.detail||'';
-    $('source').textContent=scene.source + text(' illustration', '');
+    $('source').textContent = scene.source + (language === 'en' && scene.shot === 'finder-pin' ? ' illustration' : '');
     positionCamera(scene,local,Boolean(still));
   }
 }
@@ -135,7 +138,8 @@ async function loadStage() {
     panel.title = 'English macOS workflow illustrations';
     const loaded = new Promise(resolve => panel.addEventListener('load', resolve, {once:true}));
     panel.src = 'mac-panels.en.html';
-    $('camera').replaceWith(panel);
+    panel.hidden = true;
+    $('plate').append(panel);
     await loaded;
     if (typeof panel.contentWindow.showPanel !== 'function') throw new Error('English artwork did not load');
     const panelText = Array.from(panel.contentDocument.querySelectorAll('section'), section => section.textContent);
@@ -144,12 +148,16 @@ async function loadStage() {
     const untranslated = copy.find(value => typeof value === 'string' && /\p{Script=Han}/u.test(value));
     if (untranslated) throw new Error('Chinese text in the English demo: ' + untranslated.trim());
     await Promise.all(Array.from(panel.contentDocument.images, image => image.decode()));
-  } else {
-    const images=scenes.flatMap(s=>[s.shot,s.lead].filter(Boolean));
-    await Promise.all(images.map(async name=>{
-      const asset=new Image(); asset.src='native/'+name+'.png'; await asset.decode(); sources.set(name,asset);
-    }));
   }
+  const nativeScenes = scenes.filter(scene => language !== 'en' || scene.shot !== 'finder-pin');
+  const images = new Set(nativeScenes.flatMap(scene => [scene.shot, scene.lead].filter(Boolean)));
+  const directory = language === 'en' ? 'native/en/' : 'native/';
+  await Promise.all([...images].map(async name => {
+    const asset = new Image();
+    asset.src = directory + name + '.png';
+    await asset.decode();
+    sources.set(name, asset);
+  }));
   await Promise.all(['print/harbor-night.webp','native/app-icon.png'].map(async path=>{
     const art=new Image();art.src=path;await art.decode();
   }));

@@ -7,20 +7,7 @@
   <link rel="stylesheet" href="mac-panels.css">
 </head>
 <body>
-  <!-- English illustrations of the workflows in UIPreviewRenderer and HarborleafFinder. -->
-  <section id="editor-filled-sftp" hidden>
-    <header><img src="native/app-icon.png" alt=""><div><h1>New Connection</h1><small>Uses this Mac’s existing SSH settings for the account and keys</small></div></header>
-    <h2>Server</h2>
-    <dl class="form card">
-      <div><dt>Name</dt><dd>Lab Files</dd></div>
-      <div><dt>Server Type</dt><dd class="segments"><span>WebDAV</span><span>FTP</span><b>SFTP</b></dd></div>
-      <div><dt>Sign-In Method</dt><dd>This Mac’s Existing SSH Settings</dd></div>
-      <div><dt>SSH Alias or Host</dt><dd>lab-server</dd></div>
-      <div><dt>Folder on the Server</dt><dd>/shared/papers/</dd></div>
-    </dl>
-    <footer><span class="button">Test Connection</span><span class="spacer"></span><span class="button">Cancel</span><span class="button">Save Connection</span></footer>
-  </section>
-
+  <!-- Finder belongs to macOS. The English menu here illustrates the Finder extension actions. -->
   <section id="finder" hidden>
     <header><div class="lights"><i></i><i></i><i></i></div><h1>Lab Files</h1></header>
     <div class="folders">
@@ -35,59 +22,9 @@
       <div>Sync Now</div><div>Delete Permanently…</div>
     </div>
   </section>
-
-  <section id="transfers" hidden>
-    <header><img src="native/app-icon.png" alt=""><div><h1>Lab Files</h1><small>lab-server · SFTP</small></div><b class="status"><span class="when-offline">Offline</span><span class="when-online">Connected</span></b></header>
-    <div class="notice">
-      <strong class="when-offline">Server Unreachable</strong><strong class="when-online">Files Uploading: 1</strong>
-      <small class="when-offline">Downloaded files are still available. Changes will sync automatically when you reconnect.</small>
-      <small class="when-online">Changes are saved on this Mac and will upload automatically.</small>
-    </div>
-    <h2>Transfers</h2>
-    <div class="card transfer-list">
-      <div class="row"><b>notes/methods.md</b><span class="when-offline">Waiting to Sync</span><span class="when-online">Syncing</span></div>
-      <div class="meter when-online"><i></i></div>
-      <div class="row"><b>figures/Fig3.pdf</b><span>Waiting to Sync</span></div>
-    </div>
-    <h2>Files Available Offline</h2>
-    <div class="card ready">Downloaded and available offline: 1,615 files and folders</div>
-  </section>
-
-  <section id="recovery-merge-offered" hidden>
-    <header><img src="native/app-icon.png" alt=""><h1>Files Changed on Both Sides</h1></header>
-    <div class="card conflict">
-      <strong>methods.md</strong><small>In the “notes” folder</small>
-      <div class="versions"><div><b>Server Version</b><small>At the original location</small></div><div><b>Version on This Mac</b><small>Saved beside it as a copy</small></div></div>
-      <div class="advice"><b>Claude Suggests: Keep Both</b><small>The local copy adds the sample rate. The server copy adds the statistical method.</small></div>
-      <span class="button">Ask Claude to Merge Both Versions…</span>
-    </div>
-  </section>
-
-  <section id="merge-ready" hidden>
-    <header><img src="native/app-icon.png" alt=""><h1>Merge Both Versions of “methods.md”</h1></header>
-    <div class="notice ready">Every line from both versions appears in the merge.</div>
-    <h2>Merged Draft (Files Change Only After Saving)</h2>
-    <pre class="card"># Methods
-
-## Recording
-Sample rate: 2,000 Hz.
-
-## Statistics
-Estimate significance with 1,000 permutations.</pre>
-    <footer><span class="spacer"></span><span class="button">Merge Again</span><span class="button">Use Merged Content…</span></footer>
-  </section>
-
   <script>
-    // Finder's selection and the transfer queue each persist through two states.
-    const panels = {
-      'finder-selected': 'finder', 'finder-pin': 'finder',
-      'main-offline': 'transfers', 'main-uploading': 'transfers'
-    };
     window.showPanel = function (shot) {
-      const panel = document.getElementById(panels[shot] || shot);
-      if (!panel) throw new Error('Missing English panel: ' + shot);
-      for (const section of document.querySelectorAll('section')) section.hidden = section !== panel;
-      document.body.classList.toggle('online', shot === 'main-uploading');
+      document.getElementById('finder').hidden = false;
       document.querySelector('.menu').hidden = shot !== 'finder-pin';
     };
   </script>
