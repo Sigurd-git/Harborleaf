@@ -149,6 +149,8 @@ private struct Sidebar: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { footer }
         .background(Theme.sidebar)
+        .tint(Theme.accent)
+        .environment(\.colorScheme, .dark)
     }
 
     private var footer: some View {
