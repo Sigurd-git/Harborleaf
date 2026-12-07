@@ -104,6 +104,12 @@ enum UIPreviewRenderer {
             if snapshot.phase != .mounted { model.previewForget(profile.id) }
             model.previewSet(advice: [:], cleaned: cleaned > 0 ? [profile.id: cleaned] : [:])
             try render(MainView(model: model), size: window, to: output.appendingPathComponent("main-\(name).png"))
+            if name == "uploading" {
+                for (label, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                    try render(MainView(model: model), size: window,
+                               to: output.appendingPathComponent("main-uploading-\(label).png"), appearance: appearance)
+                }
+            }
         }
 
         // Several connections in different states: the sidebar and the menu bar panel.
@@ -227,12 +233,13 @@ enum UIPreviewRenderer {
     }
 
     /// An off-screen window draws AppKit-backed controls that `ImageRenderer` leaves blank.
-    private static func render<Content: View>(_ view: Content, size: CGSize, to url: URL, settle: TimeInterval = 1.5) throws {
+    private static func render<Content: View>(_ view: Content, size: CGSize, to url: URL, appearance: NSAppearance.Name? = nil, settle: TimeInterval = 1.5) throws {
         let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height)
             .harborleafLanguage(.selected)
             .background(Color(nsColor: .windowBackgroundColor)).tint(Theme.accent))
         host.frame = CGRect(origin: .zero, size: size)
         let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        if let appearance { window.appearance = NSAppearance(named: appearance) }
         window.contentView = host
         window.setFrameOrigin(NSPoint(x: -20_000, y: -20_000))
         window.orderBack(nil)

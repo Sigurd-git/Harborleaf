@@ -10,7 +10,7 @@ enum Theme {
     static let success = adaptive(0x246a55, 0x7fceb8)
     static let attention = adaptive(0x994123, 0xf09a7a)
     static let canvas = adaptive(0xf4f0e4, 0x172724)
-    static let sidebar = adaptive(0xe7ebdd, 0x142220)
+    static let sidebar = Color(red: 20 / 255, green: 34 / 255, blue: 32 / 255)
     static let field = adaptive(0xeaedde, 0x223733)
     static let surface = adaptive(0xfcf8ec, 0x1d302c)
     static let ink = adaptive(0x21332e, 0xe6e9e1)
@@ -109,7 +109,7 @@ struct CoastalBrand: View {
                             .frame(width: bounds.size.width, height: bounds.size.height, alignment: .trailing)
                             .clipped().opacity(0.85)
                     }
-                    LinearGradient(colors: [base.opacity(0.12), base.opacity(0.94)], startPoint: .top, endPoint: .bottom)
+                    LinearGradient(colors: [.clear, base.opacity(0.73)], startPoint: .top, endPoint: .bottom)
                 }
             }
             .accessibilityHidden(true)
