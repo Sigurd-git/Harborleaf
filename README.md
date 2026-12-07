@@ -1,6 +1,6 @@
 # Harborleaf
 
-[**Official website ↗**](https://harborleaf.foamy-spice-3305.chatgpt.site/en/) · [Download 0.2.28](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.28) · [User guide](docs/guide.en.md)
+[**Official website ↗**](https://harborleaf.foamy-spice-3305.chatgpt.site/en/) · [Download 0.2.30](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.30) · [User guide](docs/guide.en.md)
 
 <a href="README.zh-CN.md"><img src="https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/language.png" alt="Simplified Chinese" width="150"></a>
 
@@ -48,7 +48,7 @@ Harborleaf keeps both the server and local versions. If you want help, enable **
 
 | Item | Status |
 | --- | --- |
-| Version | [0.2.28 prerelease, build 34](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.28) |
+| Version | [0.2.30 prerelease, build 36](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.30) |
 | Architecture | The macOS release targets Apple Silicon (arm64). The Linux desktop and command-line clients are built and tested on x86_64. The Windows desktop app targets x86-64 (AMD64). |
 | Operating system | The macOS binary targets macOS 14.0. GitHub Actions verifies candidate packages on Apple Silicon running macOS 15. |
 | Downloads | macOS packages, the Linux desktop and CLI archive, the Windows portable ZIP, and SHA-256 checksums are available from [GitHub Releases](https://github.com/Sigurd-git/Harborleaf/releases). |
@@ -62,7 +62,7 @@ Choose English, Simplified Chinese, or the system language in **Settings → Gen
 
 | What you want to do | Where to go |
 | --- | --- |
-| Download a package | [Current release for macOS, Linux and Windows](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.28) |
+| Download a package | [Current release for macOS, Linux and Windows](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.30) |
 | Install a downloaded package | [macOS installation](docs/guide.en.md#install) · [Linux installation](docs/linux-gui.en.md#install) · [Windows installation](docs/windows.en.md#install) |
 | Build and install from source | [Build macOS](docs/guide.en.md#build-from-source) · [Build Windows](docs/windows.en.md#settings-and-source-builds) |
 | Update an existing installation | [Update and back up](docs/guide.en.md#update-and-back-up) |
