@@ -1,0 +1,36 @@
+name: Capture generic project examples on macOS
+on:
+  push:
+    branches: [qa/project-files-demo]
+permissions:
+  contents: read
+jobs:
+  capture:
+    strategy:
+      matrix:
+        language: [zh-Hans, en]
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Render the isolated native fixture
+        env:
+          DEMO_LANGUAGE: ${{ matrix.language }}
+        run: |
+          work="$PWD/.test-work/ui/project-demo"
+          sed '/# A clean environment/,$d' scripts/render-ui-previews.sh > scripts/project-demo-setup.sh
+          bash scripts/project-demo-setup.sh "$work"
+          .build/ui-render/HarborleafRender.app/Contents/MacOS/Harborleaf --render-ui "$work/out" -harborleafLanguage "$DEMO_LANGUAGE"
+          mkdir -p "$RUNNER_TEMP/project-shots"
+          cp "$work/out/"{editor-filled-sftp,main-offline,main-uploading,main-several,recovery-merge-offered,merge-ready}.png "$RUNNER_TEMP/project-shots/"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: project-shots-${{ matrix.language }}
+          path: ${{ runner.temp }}/project-shots
+          if-no-files-found: error
+      - name: Preserve a lossless copy in the job log
+        run: |
+          tar -czf "$RUNNER_TEMP/project-shots.tar.gz" -C "$RUNNER_TEMP/project-shots" .
+          /usr/bin/base64 -b 2048 -i "$RUNNER_TEMP/project-shots.tar.gz" | sed 's/^/PROJECT_FIXTURE /'
