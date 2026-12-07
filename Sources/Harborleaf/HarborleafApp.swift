@@ -50,6 +50,7 @@ struct HarborleafApp: App {
                 }
         }
         .defaultSize(width: 1040, height: 720)
+        .windowToolbarStyle(.unifiedCompact)
         .commands {
             CommandGroup(after: .appInfo) {
                 CheckForUpdatesButton(updater: appDelegate.updater)
@@ -78,13 +79,30 @@ struct HarborleafApp: App {
                     model.start()
                 }
         } label: {
-            Image(systemName: model.quitting ? "arrow.up.circle" :
-                    (model.attentionCount > 0 || model.finderNotice != nil ? "exclamationmark.circle" : "externaldrive.badge.icloud"))
+            Group {
+                if model.quitting {
+                    Image(systemName: "arrow.up.circle").accessibilityLabel(Text("Harborleaf · " + L("正在退出…")))
+                } else if model.attentionCount > 0 || model.finderNotice != nil {
+                    Image(systemName: "exclamationmark.circle").accessibilityLabel(Text("Harborleaf · " + L("需要你处理")))
+                } else if let image = Self.menuIcon {
+                    Image(nsImage: image).accessibilityLabel("Harborleaf")
+                } else {
+                    Image(systemName: "leaf").accessibilityLabel("Harborleaf")
+                }
+            }
         }
         .menuBarExtraStyle(.window)
 
-        Settings { SettingsView(settings: model.settings, updater: appDelegate.updater).harborleafLanguage(language) }
+        Settings { SettingsView(settings: model.settings, updater: appDelegate.updater, model: model).harborleafLanguage(language) }
     }
+
+    @MainActor private static let menuIcon: NSImage? = {
+        guard let url = Bundle.main.url(forResource: "HarborleafMenu", withExtension: "png"),
+              let image = NSImage(contentsOf: url) else { return nil }
+        image.isTemplate = true
+        image.size = NSSize(width: 18, height: 18)
+        return image
+    }()
 }
 
 /// The panel under the menu bar icon: every connection with its state and the
@@ -97,22 +115,22 @@ struct MenuBarPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                IconTile(symbol: "externaldrive.badge.icloud", size: 30)
+                AppMark(size: 32)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Harborleaf").font(.headline)
+                    Text("Harborleaf").font(Theme.display(20)).foregroundStyle(Theme.ink)
                     Text(L("\(model.mountedCount) 个已连接 · \(model.pendingCount) 个文件等待或正在上传"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
             }
             .padding(.horizontal, 14).padding(.vertical, 12)
-            Divider()
+            Rectangle().fill(Theme.hairline).frame(height: 1)
             VStack(alignment: .leading, spacing: 10) {
                 notices
                 connections
             }
             .padding(10)
-            Divider()
+            Rectangle().fill(Theme.hairline).frame(height: 1)
             HStack {
                 Button { showWindow() } label: { Label(L("管理连接"), systemImage: "macwindow") }
                 Spacer()
@@ -121,7 +139,7 @@ struct MenuBarPanel: View {
             .buttonStyle(.borderless).labelStyle(.titleAndIcon)
             .padding(.horizontal, 14).padding(.vertical, 10)
         }
-        .frame(width: 360).tint(Theme.accent)
+        .frame(width: 360).background(Theme.canvas).tint(Theme.controlAccent)
     }
 
     private func showWindow() {

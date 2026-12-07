@@ -80,11 +80,7 @@ class MainWindow(Gtk.ApplicationWindow):
         header = Gtk.HeaderBar(title="Harborleaf", show_close_button=True)
         style(header, "harbor")
         header.set_decoration_layout("close,minimize,maximize:")
-        self.new_button = icon_button("list-add-symbolic", self.t("New Connection"), self.add_connection)
-        header.pack_end(self.new_button)
-        self.settings_button = icon_button("preferences-system-symbolic", self.t("Settings"), self.settings)
         self.help_button = icon_button("help-browser-symbolic", self.t("Help"), self.help)
-        header.pack_end(self.settings_button)
         header.pack_end(self.help_button)
         self.set_titlebar(header)
         self.connect("delete-event", self._on_close)
@@ -108,29 +104,52 @@ class MainWindow(Gtk.ApplicationWindow):
     def rebuild(self):
         if child := self.get_child():
             self.remove(child)
-        for control, title in ((self.new_button, "New Connection"), (self.settings_button, "Settings"), (self.help_button, "Help")):
-            control.set_tooltip_text(self.t(title))
-            control.get_accessible().set_name(self.t(title))
+        self.help_button.set_tooltip_text(self.t("Help"))
+        self.help_button.get_accessible().set_name(self.t("Help"))
 
         shell = Gtk.Box()
         side = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6), "sidebar")
-        side.set_size_request(224, -1)
+        side.set_size_request(212, -1)
         shell.pack_start(side, False, False, 0)
-        heading = self._text("Connections", "caption")
+        banner = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL), "coast-banner")
+        banner.set_size_request(-1, 110)
+        brand = style(Gtk.Label(label="Harborleaf", xalign=0), "brand-name")
+        banner.pack_end(brand, False, False, 0)
+        side.pack_start(banner, False, False, 0)
+        heading = self._text("Connections", "sidebar-heading")
         heading.set_margin_start(16)
         heading.set_margin_top(16)
         side.pack_start(heading, False, False, 0)
         self.connection_list = Gtk.ListBox()
         self.connection_list.connect("row-selected", self._select_connection)
-        side.pack_start(scrolled(self.connection_list), True, True, 0)
-        side.pack_start(Gtk.Separator(), False, False, 0)
-        create = style(button(self.t("New Connection"), self.add_connection), "sidebar-add")
-        create.set_image(Gtk.Image.new_from_icon_name("list-add-symbolic", Gtk.IconSize.MENU))
-        create.set_always_show_image(True)
-        create.set_halign(Gtk.Align.START)
-        create.set_margin_start(8)
-        create.set_margin_bottom(8)
-        side.pack_start(create, False, False, 0)
+        connections = scrolled(self.connection_list)
+        connections.set_propagate_natural_height(True)
+        connections.set_max_content_height(270)
+        side.pack_start(connections, False, True, 0)
+
+        def navigation(label, icon, callback):
+            control = style(Gtk.Button(), "sidebar-add")
+            content = Gtk.Box(spacing=10)
+            content.pack_start(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.MENU), False, False, 0)
+            content.pack_start(Gtk.Label(label=self.t(label), xalign=0), True, True, 0)
+            control.add(content)
+            control.set_margin_start(8)
+            control.set_margin_end(8)
+            control.get_accessible().set_name(self.t(label))
+            control.set_tooltip_text(self.t(label))
+            control.connect("clicked", lambda _: callback())
+            return control
+
+        self.new_button = navigation("New Connection", "list-add-symbolic", self.add_connection)
+        style(self.new_button, "new-connection")
+        side.pack_start(self.new_button, False, False, 0)
+        self.conflicts_button = navigation("Conflicts", "dialog-warning-symbolic",
+                                           lambda: self.pages.set_current_page(2))
+        side.pack_start(self.conflicts_button, False, False, 0)
+        self.settings_button = navigation("Settings", "preferences-system-symbolic", self.settings)
+        self.settings_button.set_margin_bottom(8)
+        side.pack_end(self.settings_button, False, False, 0)
+        side.pack_end(Gtk.Separator(), False, False, 0)
 
         region = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, border_width=22), "workspace")
         shell.pack_start(region, True, True, 0)
@@ -157,17 +176,6 @@ class MainWindow(Gtk.ApplicationWindow):
         else:
             context.remove_class("compact")
 
-    @staticmethod
-    def _size_metrics(grid, allocation, labels):
-        columns = 3 if allocation.width < 610 else 6
-        for index, label in enumerate(labels):
-            tile = label.get_parent()
-            column, row = index % columns, index // columns
-            if grid.child_get_property(tile, "left-attach") != column:
-                grid.child_set_property(tile, "left-attach", column)
-            if grid.child_get_property(tile, "top-attach") != row:
-                grid.child_set_property(tile, "top-attach", row)
-
     def _refresh_sidebar(self):
         self.connection_list.handler_block_by_func(self._select_connection)
         for row in self.connection_list.get_children():
@@ -185,16 +193,22 @@ class MainWindow(Gtk.ApplicationWindow):
             protocol, icon = PROTOCOLS.get(kind, ("", "folder-remote-symbolic"))
             self.protocols[connection.id] = (protocol, icon)
             row_box = Gtk.Box(spacing=10)
-            tile = icon_tile(icon, 30)
+            tile = style(Gtk.Label(label="●", valign=Gtk.Align.START), "connection-dot")
             row_box.pack_start(tile, False, False, 0)
             names = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             label = style(Gtk.Label(label=connection.name, xalign=0, ellipsize=Pango.EllipsizeMode.END), "row-title")
             label.set_max_width_chars(17)
+            label.set_tooltip_text(connection.name)
             names.pack_start(label, False, False, 0)
             status = style(Gtk.Label(xalign=0), "caption")
-            names.pack_start(status, False, False, 0)
+            meta = Gtk.Box(spacing=3)
+            if protocol:
+                meta.pack_start(style(Gtk.Label(label=protocol + " ·"), "caption"), False, False, 0)
+            meta.pack_start(status, False, False, 0)
+            names.pack_start(meta, False, False, 0)
             row_box.pack_start(names, True, True, 0)
-            count = style(Gtk.Label(), "caption")
+            count = style(Gtk.Label(valign=Gtk.Align.CENTER), "count-badge")
+            count.set_no_show_all(True)
             row_box.pack_end(count, False, False, 0)
             self.sidebar_items[connection.id] = (tile, status, count)
             row = Gtk.ListBoxRow()
@@ -214,6 +228,7 @@ class MainWindow(Gtk.ApplicationWindow):
             label.set_text(self.t(status))
             waiting = snapshot.get("queued", 0) + snapshot.get("uploading", 0)
             count.set_text(str(waiting) if waiting else "")
+            count.set_visible(bool(waiting))
             set_tone(tile, tone)
 
     def _welcome(self):
@@ -263,23 +278,27 @@ class MainWindow(Gtk.ApplicationWindow):
         for child in self.body.get_children():
             self.body.remove(child)
         connection = self._selected()
+        self.conflicts_button.set_sensitive(connection is not None)
         if connection is None:
             self._welcome()
             self.body.show_all()
             return
         bar = Gtk.Box(spacing=12)
-        protocol, icon = self.protocols[connection.id]
-        self.detail_tile = icon_tile(icon, 52)
-        bar.pack_start(self.detail_tile, False, False, 0)
+        protocol, _ = self.protocols[connection.id]
         names = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3, valign=Gtk.Align.CENTER)
         title = style(Gtk.Label(label=connection.name, xalign=0, ellipsize=Pango.EllipsizeMode.END), "headline")
+        title.set_tooltip_text(connection.name)
         names.pack_start(title, False, False, 0)
         subtitle = " · ".join(filter(None, (protocol, str(connection.mount))))
-        names.pack_start(style(Gtk.Label(label=subtitle, xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE), "muted"),
-                         False, False, 0)
+        path = style(Gtk.Label(label=subtitle, xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE), "path")
+        path.set_tooltip_text(subtitle)
+        names.pack_start(path, False, False, 0)
         bar.pack_start(names, True, True, 0)
         self.connection_status = style(Gtk.Label(valign=Gtk.Align.CENTER), "pill")
-        bar.pack_start(self.connection_status, False, False, 0)
+        self.pause_button = button("", lambda: self.toggle_pause(connection))
+        self.pause_button.set_no_show_all(True)
+        self.pause_button.set_valign(Gtk.Align.CENTER)
+        bar.pack_start(self.pause_button, False, False, 0)
         more = Gtk.MenuButton(image=Gtk.Image.new_from_icon_name("view-more-symbolic", Gtk.IconSize.BUTTON))
         more.set_tooltip_text(self.t("Connection Settings"))
         more.set_popup(self._menu([
@@ -294,6 +313,12 @@ class MainWindow(Gtk.ApplicationWindow):
         more.set_valign(Gtk.Align.CENTER)
         more.get_accessible().set_name(self.t("Connection Settings"))
         bar.pack_end(style(more, "tool"), False, False, 0)
+        self.connect_button = button("", lambda: self.toggle_connection(connection), primary=True)
+        self.open_button = button(self.t("Open in File Manager"), lambda: self.open_file(connection, ""), primary=True)
+        for control in (self.connect_button, self.open_button):
+            control.set_no_show_all(True)
+            control.set_valign(Gtk.Align.CENTER)
+            bar.pack_start(control, False, False, 0)
         self.body.pack_start(bar, False, False, 0)
 
         self.status_card = style(Gtk.Box(spacing=12), "status-card")
@@ -307,27 +332,29 @@ class MainWindow(Gtk.ApplicationWindow):
         status_text.pack_start(self.status_title, False, False, 0)
         status_text.pack_start(self.status_detail, False, False, 0)
         self.status_card.pack_start(status_text, True, True, 0)
-        self.connect_button = button("", lambda: self.toggle_connection(connection), primary=True)
-        self.open_button = button(self.t("Open in File Manager"), lambda: self.open_file(connection, ""))
-        for control in (self.connect_button, self.open_button):
-            control.set_no_show_all(True)
-            control.set_valign(Gtk.Align.CENTER)
-            self.status_card.pack_start(control, False, False, 0)
+        self.status_card.pack_end(self.connection_status, False, False, 0)
         self.body.pack_start(self.status_card, False, False, 0)
 
-        self.metric_bar = style(Gtk.Grid(column_homogeneous=True), "card")
+        self.metric_bar = Gtk.Box(spacing=10, homogeneous=True)
         self.metric_bar.set_no_show_all(True)
         self.metrics = {}
-        descriptions = ("Pending", "Uploading", "Needs Attention", "Transfer Speed", "Local Storage", "Transferred")
-        for index, description in enumerate(descriptions):
-            tile = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3), "metric")
-            value = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
-            self.metrics[description] = style(value, "metric-number")
-            tile.pack_start(value, False, False, 0)
-            tile.pack_start(self._text(description, "caption"), False, False, 0)
-            self.metric_bar.attach(tile, index, 0, 1, 1)
-            tile.show_all()
-        self.metric_bar.connect("size-allocate", self._size_metrics, tuple(self.metrics.values()))
+        for heading, descriptions in (
+            ("Locally Pending Work", ("Pending", "Needs Attention", "Local Storage")),
+            ("Transfer Progress", ("Uploading", "Transfer Speed", "Transferred")),
+        ):
+            group = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6), "metric-group")
+            group.pack_start(self._text(heading, "group-title"), False, False, 0)
+            tiles = Gtk.Box(homogeneous=True, spacing=5)
+            for description in descriptions:
+                tile = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2), "metric")
+                value = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
+                self.metrics[description] = style(value, "metric-number")
+                tile.pack_start(value, False, False, 0)
+                tile.pack_start(self._text(description, "caption"), False, False, 0)
+                tiles.pack_start(tile, True, True, 0)
+            group.pack_start(tiles, False, False, 0)
+            self.metric_bar.pack_start(group, True, True, 0)
+            group.show_all()
         self.body.pack_start(self.metric_bar, False, False, 0)
 
         self.recovery_bar = style(Gtk.Box(spacing=8), "notice")
@@ -384,11 +411,12 @@ class MainWindow(Gtk.ApplicationWindow):
         self.file_store = Gtk.ListStore(str, str, str, bool)
         self.file_view = Gtk.TreeView(model=self.file_store)
         self.file_view.set_headers_visible(True)
+        self.file_view.set_grid_lines(Gtk.TreeViewGridLines.HORIZONTAL)
         name_column = Gtk.TreeViewColumn(self.t("Name"))
         icon_cell = Gtk.CellRendererPixbuf()
         name_column.pack_start(icon_cell, False)
         name_column.add_attribute(icon_cell, "icon-name", 0)
-        text_cell = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END)
+        text_cell = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END, ypad=7)
         name_column.pack_start(text_cell, True)
         name_column.add_attribute(text_cell, "text", 1)
         name_column.set_expand(True)
@@ -402,8 +430,7 @@ class MainWindow(Gtk.ApplicationWindow):
     def _transfer_tab(self, connection):
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, border_width=8)
         controls = Gtk.Box(spacing=6)
-        self.pause_button = button("", lambda: self.toggle_pause(connection))
-        controls.pack_start(self.pause_button, False, False, 0)
+        controls.pack_start(self._text("Transfers", "section-title"), True, True, 0)
         self.retry_button = button(self.t("Retry Uploads"), lambda: self.file_action(connection, "retry"))
         controls.pack_start(self.retry_button, False, False, 0)
         self.export_button = button(self.t("Export Pending Changes…"), lambda: self.export(connection))
@@ -433,7 +460,7 @@ class MainWindow(Gtk.ApplicationWindow):
             icon = "go-up-symbolic" if state == "uploading" else "text-x-generic-symbolic"
             row.pack_start(style(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON), "link-label"), False, False, 0)
             info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
-            name = style(Gtk.Label(label=path, xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE), "row-title")
+            name = style(Gtk.Label(label=path, xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE), "path")
             name.set_tooltip_text(path)
             info.pack_start(name, False, False, 0)
             detail = self.t("Attempts: {count}", count=attempts)
@@ -447,12 +474,18 @@ class MainWindow(Gtk.ApplicationWindow):
                 detail = size + " · " + detail
             info.pack_start(style(Gtk.Label(label=detail, xalign=0), "caption"), False, False, 0)
             row.pack_start(info, True, True, 0)
-            row.pack_end(self._text(TRANSFERS.get(state, state.title()), "caption"), False, False, 0)
+            badge = self._text(TRANSFERS.get(state, state.title()), "state-badge")
+            if state in ("error", "conflict", "retry"):
+                style(badge, "warning")
+            badge.set_valign(Gtk.Align.CENTER)
+            row.pack_end(badge, False, False, 0)
             self.transfer_list.add(row)
         self.transfer_list.show_all()
 
     def _conflict_tab(self, _connection):
         self.conflict_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, border_width=8)
+        self.conflict_list.set_header_func(
+            lambda row, previous: row.set_header(Gtk.Separator() if previous else None))
         self.pages.append_page(scrolled(self.conflict_list), Gtk.Label(label=self.t("Conflicts")))
         self.last_conflicts = None
 
@@ -466,7 +499,7 @@ class MainWindow(Gtk.ApplicationWindow):
         read_only = self._read_only(connection)
         blocked = bool(snapshot.get("identityBlocked"))
         status, tone, icon = status_appearance(connection.id, self.mounted, snapshot, self.busy)
-        for widget in (self.detail_tile, self.connection_status, self.status_icon, self.status_card):
+        for widget in (self.connection_status, self.status_icon, self.status_card):
             set_tone(widget, tone)
         self.connection_status.set_text("●  " + self.t(status))
         self.status_icon.set_from_icon_name(icon, Gtk.IconSize.LARGE_TOOLBAR)
@@ -502,6 +535,7 @@ class MainWindow(Gtk.ApplicationWindow):
         self.recovery_bar.set_visible(blocked)
         self.recovery_bar.set_sensitive(not busy)
         self.pause_button.set_label(self.t("Resume Sync" if snapshot.get("paused") else "Pause Sync"))
+        self.pause_button.set_visible(active)
         self.pause_button.set_sensitive(active and not busy and not blocked)
         self.retry_button.set_sensitive(active and not busy and not blocked)
         self.export_button.set_sensitive(active and not busy)
@@ -548,7 +582,9 @@ class MainWindow(Gtk.ApplicationWindow):
                     line.pack_end(icon_button("document-open-symbolic", self.t(title),
                                               lambda path=side["path"]: self.open_file(connection, path)), False, False, 0)
                     box.pack_start(line, False, False, 0)
-            actions = Gtk.Box(spacing=6)
+            actions = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=3, row_spacing=3)
+            actions.set_min_children_per_line(1)
+            actions.set_max_children_per_line(5)
             if not has_images or blocked:
                 for title, resolution in RESOLUTIONS:
                     if resolution == "keepBoth" and item.get("kind") == "delete":
@@ -560,20 +596,20 @@ class MainWindow(Gtk.ApplicationWindow):
                     action.set_sensitive(not read_only and not busy and (
                         resolution != "keepLocal" or (self._can_use_local(item) and not blocked)
                     ))
-                    actions.pack_start(action, False, False, 0)
+                    actions.add(action)
             if has_images:
                 compare = button(self.t("Compare Images…"), lambda current=item: self.compare_images(connection, current),
                                  primary=True)
                 compare.set_sensitive(not busy)
-                actions.pack_end(compare, False, False, 0)
+                actions.add(compare)
             elif self.pref["ai_enabled"] and not blocked and item.get("conflictOriginal") and item.get("conflictCopy"):
                 merge = button(self.t("Draft a Merge…"), lambda current=item: self.ask_ai(connection, current, merge=True),
                                primary=True)
                 merge.set_sensitive(not busy and not read_only)
                 suggestion = button(self.t("Ask AI"), lambda current=item: self.ask_ai(connection, current, merge=False))
                 suggestion.set_sensitive(not busy)
-                actions.pack_end(merge, False, False, 0)
-                actions.pack_end(suggestion, False, False, 0)
+                actions.add(merge)
+                actions.add(suggestion)
             box.pack_start(actions, False, False, 0)
             self.conflict_list.add(box)
         if not items:

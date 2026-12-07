@@ -30,10 +30,16 @@ struct ImageConflictReview: View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Text(L("比较图片版本")).font(.title2.bold())
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(L("比较图片版本")).font(Theme.display(27)).foregroundStyle(Theme.ink)
+                            .accessibilityAddTraits(.isHeader)
+                        Text(item.conflictOriginal?.path ?? item.path)
+                            .font(.callout).foregroundStyle(.secondary).wrappingDescription()
+                    }
                     Spacer()
                     Button(L("关闭"), action: close).keyboardShortcut(.cancelAction)
                 }
+                Rectangle().fill(Theme.hairline).frame(height: 1)
                 if let review {
                     comparison(review)
                 } else if loading {
@@ -49,6 +55,7 @@ struct ImageConflictReview: View {
             .padding(20).frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(minWidth: 760, idealWidth: 900, minHeight: 460, idealHeight: 720)
+        .background(Theme.canvas).tint(Theme.controlAccent)
         .task { load() }
         .onDisappear { requestID = UUID() }
         .onChange(of: AppModel.adviceBasis(item)) { _, _ in load() }
@@ -79,8 +86,9 @@ struct ImageConflictReview: View {
                 }
             }.pickerStyle(.segmented).frame(width: 240)
             Text(L("缩放"))
-            Slider(value: $zoom, in: 0.5...3).frame(width: 140)
+            Slider(value: $zoom, in: 0.5...3).frame(width: 140).accessibilityLabel(Text(L("缩放")))
         }
+        .card(padding: 10)
         ScrollView([.horizontal, .vertical]) {
             if mode == 0 {
                 HStack(alignment: .top, spacing: 12) {
@@ -143,15 +151,20 @@ struct ImageConflictReview: View {
     }
 
     private func side(_ side: ImageReview.Side, image: NSImage?, title: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.headline)
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.callout.weight(.semibold)).accessibilityAddTraits(.isHeader)
             picture(image).frame(width: 330 * zoom, height: 260 * zoom)
+                .background(Theme.field, in: RoundedRectangle(cornerRadius: Theme.rowRadius))
             Text("\(side.width) × \(side.height) · \(side.format) · " + (side.hasTransparency ? L("含透明像素") : L("无透明像素"))).font(.caption)
             Text(L("文件修改时间：") + (side.modifiedAt > 0 ? DisplayFormat.date(Date(timeIntervalSince1970: side.modifiedAt), date: .abbreviated) + " (" + TimeZone.current.identifier + ")" : L("未知"))).font(.caption)
             Text(L("拍摄时间：") + (side.capturedAt ?? L("未知"))).font(.caption)
             Text(L("生成时间：") + (side.generatedAt ?? L("未知"))).font(.caption)
             Text(L("拍摄及生成时间照原始元数据显示，可能不含时区。")).font(.caption2).foregroundStyle(.secondary)
-        }.frame(width: 330 * zoom, alignment: .leading)
+        }
+        .frame(width: 330 * zoom, alignment: .leading)
+        .padding(8)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.cardRadius))
+        .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius).strokeBorder(Theme.hairline))
     }
 
     private func load() {

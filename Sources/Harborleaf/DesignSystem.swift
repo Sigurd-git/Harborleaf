@@ -5,17 +5,36 @@ import SwiftUI
 /// Colours, shapes and the few building blocks every screen shares, so that a
 /// card, a notice or a status looks the same wherever it appears.
 enum Theme {
-    static let accent = Color(red: 0.04, green: 0.62, blue: 0.65)
-    static let cardRadius: CGFloat = 14
+    static let accent = adaptive(0x1e6b56, 0x65bba5)
+    static let controlAccent = adaptive(0x1e6b56, 0x27735e)
+    static let success = adaptive(0x246a55, 0x7fceb8)
+    static let attention = adaptive(0x994123, 0xf09a7a)
+    static let canvas = adaptive(0xf4f0e4, 0x172724)
+    static let sidebar = adaptive(0xe7ebdd, 0x142220)
+    static let field = adaptive(0xeaedde, 0x223733)
+    static let surface = adaptive(0xfcf8ec, 0x1d302c)
+    static let ink = adaptive(0x21332e, 0xe6e9e1)
+    static let mutedInk = adaptive(0x516359, 0x9aa8a1)
+    static let hairline = adaptive(0xbdc8ba, 0x52615b)
+    static let cardRadius: CGFloat = 12
     static let rowRadius: CGFloat = 9
-    /// Hairline around cards; visible in both light and dark appearances.
-    static let hairline = Color.primary.opacity(0.08)
+
+    static func display(_ size: CGFloat) -> Font { .system(size: size, weight: .regular, design: .serif) }
+
+    private static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let hex = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: CGFloat((hex >> 16) & 255) / 255,
+                           green: CGFloat((hex >> 8) & 255) / 255,
+                           blue: CGFloat(hex & 255) / 255, alpha: 1)
+        })
+    }
 
     static func color(_ tone: ConnectionPresentation.Tone) -> Color {
         switch tone {
         case .accent: return accent
         case .secondary: return .secondary
-        case .orange: return .orange
+        case .orange: return attention
         case .red: return .red
         }
     }
@@ -31,22 +50,71 @@ enum Theme {
     }
 }
 
-/// A rounded, filled tile with a white symbol: the face of a connection.
+/// A soft square tile for protocol and action symbols.
 struct IconTile: View {
     let symbol: String
     var size: CGFloat = 44
     var color: Color = Theme.accent
 
     var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-            .fill(color.gradient)
+        RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
+            .fill(color.opacity(0.11))
             .frame(width: size, height: size)
             .overlay {
                 Image(systemName: symbol)
                     .font(.system(size: size * 0.46, weight: .medium))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(color)
             }
             .accessibilityHidden(true)
+    }
+}
+
+struct AppMark: View {
+    var size: CGFloat
+
+    var body: some View {
+        let icon: NSImage? = NSApplication.shared.applicationIconImage
+        Group {
+            if let icon {
+                Image(nsImage: icon).resizable().scaledToFit().frame(width: size, height: size)
+            } else {
+                IconTile(symbol: "leaf", size: size)
+            }
+        }.accessibilityHidden(true)
+    }
+}
+
+/// Keeps the artwork in the sidebar and its title readable over any crop.
+struct CoastalBrand: View {
+    @MainActor private static let artwork: NSImage? = {
+        guard let url = Bundle.main.url(forResource: "HarborCoast", withExtension: "jpg") else { return nil }
+        return NSImage(contentsOf: url)
+    }()
+
+    var body: some View {
+        HStack(spacing: 9) {
+            AppMark(size: 28)
+            Text("Harborleaf").font(Theme.display(23)).foregroundStyle(Color(red: 0.92, green: 0.93, blue: 0.87))
+                .accessibilityAddTraits(.isHeader)
+        }
+        .padding(.horizontal, 16).padding(.bottom, 12)
+        .frame(maxWidth: .infinity, minHeight: 110, alignment: .bottomLeading)
+        .background {
+            GeometryReader { bounds in
+                let base = Color(red: 0.065, green: 0.12, blue: 0.11)
+                ZStack {
+                    base
+                    if let artwork = Self.artwork {
+                        Image(nsImage: artwork).resizable().scaledToFill()
+                            .frame(width: bounds.size.width, height: bounds.size.height, alignment: .trailing)
+                            .clipped().opacity(0.85)
+                    }
+                    LinearGradient(colors: [base.opacity(0.12), base.opacity(0.94)], startPoint: .top, endPoint: .bottom)
+                }
+            }
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+        }
     }
 }
 
@@ -64,21 +132,6 @@ struct SymbolDisc: View {
                     .foregroundStyle(color)
             }
             .accessibilityHidden(true)
-    }
-}
-
-/// A coloured dot and a short status, on a tinted capsule.
-struct StatusPill: View {
-    let text: String
-    let color: Color
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Circle().fill(color).frame(width: 7, height: 7)
-            Text(text).font(.callout.weight(.medium)).lineLimit(1)
-        }
-        .padding(.horizontal, 10).padding(.vertical, 5)
-        .background(color.opacity(0.12), in: Capsule())
     }
 }
 
@@ -113,7 +166,8 @@ struct Notice<Actions: View>: View {
         }
         .font(.callout)
         .padding(.horizontal, 14).padding(.vertical, 10)
-        .background(color.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(color.opacity(0.07), in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Theme.hairline))
     }
 }
 
@@ -134,7 +188,7 @@ struct SectionHeader<Trailing: View>: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(title).font(.headline)
+            Text(title).font(Theme.display(17)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             trailing.controlSize(.small)
         }
@@ -156,9 +210,9 @@ struct CardButtonStyle: ButtonStyle {
         @Environment(\.isEnabled) private var enabled
 
         var body: some View {
-            let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
             configuration.label
-                .background(Color(nsColor: .controlBackgroundColor), in: shape)
+                .background(Theme.surface, in: shape)
                 .overlay(shape.strokeBorder(hovering && enabled ? Theme.accent.opacity(0.6) : Theme.hairline, lineWidth: 1))
                 .shadow(color: Color.black.opacity(hovering && enabled ? 0.12 : 0.04), radius: hovering && enabled ? 10 : 3, y: hovering && enabled ? 4 : 1)
                 .scaleEffect(configuration.isPressed ? 0.985 : 1)
@@ -173,7 +227,7 @@ extension View {
     /// The standard surface for a group of related content.
     func card(padding: CGFloat = 16) -> some View {
         self.padding(padding).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(nsColor: .controlBackgroundColor),
+            .background(Theme.surface,
                         in: RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Theme.hairline))
     }

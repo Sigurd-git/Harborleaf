@@ -18,11 +18,11 @@ struct MainView: View {
 
     var body: some View {
         NavigationSplitView {
-            Sidebar(model: model).navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 320)
+            Sidebar(model: model).navigationSplitViewColumnWidth(min: 206, ideal: 260, max: 300)
         } detail: {
-            detail
+            detail.background(Theme.canvas)
         }
-        .navigationTitle(model.selectedProfile?.name ?? "Harborleaf")
+        .navigationTitle("Harborleaf")
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 if let profile = model.selectedProfile {
@@ -46,8 +46,6 @@ struct MainView: View {
                     } label: { Label(L("更多"), systemImage: "ellipsis.circle") }
                         .help(L("编辑、上传、断开连接等"))
                 }
-                Button { model.newProfile() } label: { Label(L("新建连接"), systemImage: "plus") }
-                    .help(L("新建连接（⌘N）")).disabled(!model.storageReady || model.blocked)
             }
         }
         .labelStyle(.titleAndIcon)
@@ -86,7 +84,7 @@ struct MainView: View {
         } message: {
             Text(L("删除后，这个连接不再同步。这台 Mac 上可能还有没上传的修改，建议保留已下载的文件。这个操作只影响这台 Mac，服务器上的文件不会动。"))
         }
-        .tint(Theme.accent)
+        .tint(Theme.controlAccent)
         .frame(minWidth: 860, minHeight: 600)
     }
 
@@ -101,7 +99,7 @@ struct MainView: View {
         } else if !model.storageReady {
             UnavailableView(title: L("连接文件无法载入"), message: L("请检查连接文件与访问权限。为避免覆盖原文件，保存操作已停用。\n\(model.paths.profiles.path)"), fatal: false)
         } else if let profile = model.selectedProfile {
-            ConnectionDetail(model: model, profile: profile) { model.logID = profile.id }
+            ConnectionDetail(model: model, profile: profile) { model.logID = profile.id }.id(profile.id)
         } else if model.profiles.isEmpty {
             OnboardingView(model: model)
         } else {
@@ -111,51 +109,67 @@ struct MainView: View {
     }
 }
 
-/// The list of connections. Each row says how that connection is doing; the
-/// bar at the bottom adds one and sums up what is in flight.
+/// The list of connections and the shortcuts to create, review, and manage them.
 private struct Sidebar: View {
     @Environment(\.harborleafLocalizer) private var L
     @ObservedObject var model: AppModel
 
     var body: some View {
-        List(selection: $model.selection) {
-            Section(L("连接")) {
-                ForEach(model.profiles) { profile in
-                    ConnectionRow(profile: profile, snapshot: model.snapshots[profile.id],
-                                  busy: model.busyIDs.contains(profile.id))
-                        .tag(profile.id)
-                        .contextMenu {
-                            ConnectionActions(model: model, profile: profile, logs: { model.logID = profile.id })
-                        }
+        VStack(spacing: 0) {
+            CoastalBrand()
+            Rectangle().fill(Theme.hairline).frame(height: 1)
+            List(selection: $model.selection) {
+                Section {
+                    ForEach(model.profiles) { profile in
+                        ConnectionRow(profile: profile, snapshot: model.snapshots[profile.id],
+                                      busy: model.busyIDs.contains(profile.id))
+                            .tag(profile.id)
+                            .contextMenu {
+                                ConnectionActions(model: model, profile: profile, logs: { model.logID = profile.id })
+                            }
+                    }
+                    Button { model.newProfile() } label: {
+                        Label(L("新建连接"), systemImage: "plus")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 10).padding(.vertical, 7)
+                            .overlay(RoundedRectangle(cornerRadius: Theme.rowRadius)
+                                .strokeBorder(Theme.hairline, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(Theme.accent)
+                    .help(L("新建连接（⌘N）"))
+                    .disabled(!model.storageReady || model.blocked)
+                } header: {
+                    Text(L("连接")).tracking(0.5).textCase(.uppercase)
+                        .foregroundStyle(Theme.mutedInk).accessibilityAddTraits(.isHeader)
                 }
             }
+            .listStyle(.sidebar)
+            .scrollContentBackground(.hidden)
         }
-        .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom, spacing: 0) { footer }
+        .background(Theme.sidebar)
     }
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Divider()
+            Rectangle().fill(Theme.hairline).frame(height: 1)
             VStack(alignment: .leading, spacing: 6) {
                 if model.pendingCount > 0 {
                     summary(L("等待 / 正在上传"), count: model.pendingCount, symbol: "arrow.up.circle", color: .secondary)
                 }
                 if model.attentionCount > 0 {
-                    summary(L("需要你处理"), count: model.attentionCount, symbol: "exclamationmark.triangle.fill", color: .orange)
+                    summary(L("需要你处理"), count: model.attentionCount, symbol: "exclamationmark.triangle.fill", color: Theme.attention)
                 }
-                Button { model.newProfile() } label: {
-                    Label(L("新建连接"), systemImage: "plus.circle.fill")
-                        .font(.callout.weight(.medium))
+                SettingsLink {
+                    Label(L("设置"), systemImage: "gearshape")
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).foregroundStyle(Theme.accent)
-                .disabled(!model.storageReady || model.blocked)
-                .padding(.vertical, 2)
+                .buttonStyle(.borderless)
             }
-            .padding(.horizontal, 16).padding(.bottom, 12)
+            .padding(.horizontal, 16).padding(.vertical, 8)
         }
+        .background(Theme.sidebar)
     }
 
     private func summary(_ title: String, count: Int, symbol: String, color: Color) -> some View {
@@ -206,25 +220,34 @@ private struct ConnectionRow: View {
     let busy: Bool
 
     private var waiting: Int { (snapshot?.queued ?? 0) + (snapshot?.uploading ?? 0) }
-    private var color: Color { Theme.color(snapshot) }
+    private var attention: Int { snapshot.map(ConnectionPresentation.attentionCount) ?? 0 }
+    private var color: Color {
+        guard let snapshot else { return .secondary }
+        if attention > 0 { return snapshot.lastSaveFailedAt != nil || snapshot.phase == .failed ? .red : Theme.attention }
+        if snapshot.phase == .mounted, snapshot.online, !snapshot.paused { return Theme.success }
+        return Theme.color(snapshot)
+    }
 
     var body: some View {
         HStack(spacing: 10) {
-            IconTile(symbol: Theme.icon(profile.kind), size: 30, color: color)
+            Circle().fill(color).frame(width: 8, height: 8).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(profile.name).font(.body.weight(.medium)).lineLimit(1)
-                Text(snapshot?.statusTitle ?? L("等待读取状态")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(profile.name).font(.callout.weight(.medium)).lineLimit(1)
+                Text([snapshot?.statusTitle ?? L("等待读取状态"), profile.kind.title].joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 0)
             if busy {
                 ProgressView().controlSize(.small)
+            } else if attention > 0 {
+                Chip(text: attention.formatted(.number.locale(L.language.locale)), color: Theme.attention)
+                    .help(L("需要你处理 \(attention)"))
             } else if waiting > 0 {
-                Text("\(waiting)").font(.caption.monospacedDigit().weight(.medium))
-                    .padding(.horizontal, 7).padding(.vertical, 2).background(.quaternary, in: Capsule())
+                Chip(text: waiting.formatted(.number.locale(L.language.locale)))
                     .help(L("\(waiting) 个文件等待或正在上传"))
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 5)
         .help(profile.displayEndpoint)
     }
 }
@@ -249,14 +272,17 @@ private struct OnboardingView: View {
     private var page: some View {
         VStack(spacing: 30) {
             VStack(spacing: 14) {
-                IconTile(symbol: "externaldrive.badge.icloud", size: 76)
-                    .shadow(color: Theme.accent.opacity(0.35), radius: 14, y: 6)
-                Text(L("让服务器上的文件，出现在 Finder 里")).font(.system(size: 28, weight: .bold))
+                AppMark(size: 68)
+                Text(L("让服务器上的文件，出现在 Finder 里")).font(Theme.display(29)).foregroundStyle(Theme.ink)
                     .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                 Text(L("只要三步：添加一个连接，点“连接”，然后像平常一样在 Finder 里打开和修改文件。修改会自动上传。"))
                     .font(.title3).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 560)
-                Button(L("看一遍使用引导")) { model.showingGuide = true }.buttonStyle(.link)
+                HStack(spacing: 12) {
+                    Button(L("新建连接")) { model.newProfile() }
+                        .buttonStyle(.borderedProminent).disabled(model.blocked)
+                    Button(L("看一遍使用引导")) { model.showingGuide = true }.buttonStyle(.link)
+                }
             }
             VStack(spacing: 14) {
                 Text(L("你的服务器是哪一种？")).font(.headline)
@@ -303,7 +329,7 @@ private struct UnavailableView: View {
     var body: some View {
         VStack(spacing: 18) {
             SymbolDisc(symbol: "exclamationmark.lock", size: 72, color: .orange)
-            Text(title).font(.title2.bold())
+            Text(title).font(Theme.display(25)).foregroundStyle(Theme.ink)
             Text(message).multilineTextAlignment(.center).textSelection(.enabled).foregroundStyle(.secondary)
                 .frame(maxWidth: 530)
             if fatal { Button(L("退出此实例")) { NSApp.terminate(nil) }.buttonStyle(.borderedProminent).controlSize(.large) }

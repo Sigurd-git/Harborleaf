@@ -11,6 +11,9 @@ struct ConnectionDetail: View {
     let profile: ConnectionProfile
     let logs: () -> Void
     @State private var showingDetails = false
+    @State private var tab = DetailTab.overview
+
+    private enum DetailTab: Hashable { case overview, conflicts }
 
     private var snapshot: MountSnapshot? { model.snapshots[profile.id] }
     private var measuredSnapshot: MountSnapshot? {
@@ -34,8 +37,9 @@ struct ConnectionDetail: View {
     var body: some View {
         GeometryReader { viewport in
             ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 18) {
                     header
+                    tabs
                     VStack(alignment: .leading, spacing: 8) {
                         statusCard
                         if let error = model.engineError {
@@ -44,21 +48,24 @@ struct ConnectionDetail: View {
                         if let snapshot { statusMessages(snapshot) }
                         finderNotice
                     }
-                    if let measured = measuredSnapshot { stats(measured) }
-                    queue
-                    // Nothing here can be used until the connection is up, so it stays out of the way.
-                    if let snapshot, snapshot.engineVersion >= 2, snapshot.phase == .mounted { offline(snapshot) }
-                    if let snapshot, snapshot.engineVersion >= 2,
-                       model.trashItems[profile.id]?.isEmpty == false || model.trashErrors[profile.id] != nil {
-                        TrashPanel(model: model, profile: profile)
+                    if tab == .conflicts {
+                        conflictQueue
+                    } else {
+                        if let measured = measuredSnapshot { stats(measured) }
+                        queue
+                        if let snapshot, snapshot.engineVersion >= 2, snapshot.phase == .mounted { offline(snapshot) }
+                        if let snapshot, snapshot.engineVersion >= 2,
+                           model.trashItems[profile.id]?.isEmpty == false || model.trashErrors[profile.id] != nil {
+                            TrashPanel(model: model, profile: profile)
+                        }
+                        configuration
+                        footer
                     }
-                    configuration
-                    footer
                 }
                 // Bound the content before asking Text for its full height. A
                 // long description must not widen the vertical scroll content.
-                .frame(width: max(0, min(viewport.size.width, 840) - 64), alignment: .leading)
-                .padding(.horizontal, 32).padding(.vertical, 26).frame(maxWidth: .infinity, alignment: .top)
+                .frame(width: max(0, min(viewport.size.width, 1120) - 48), alignment: .leading)
+                .padding(.horizontal, 24).padding(.vertical, 22).frame(maxWidth: .infinity, alignment: .top)
             }
         }
         .task(id: "\(profile.id):\(snapshot?.engineVersion ?? 0):\(snapshot?.phase == .mounted)") {
@@ -71,20 +78,69 @@ struct ConnectionDetail: View {
     // MARK: Header
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 14) {
-            IconTile(symbol: Theme.icon(profile.kind), size: 52, color: Theme.color(snapshot))
-            VStack(alignment: .leading, spacing: 4) {
-                Text(profile.name).font(.title.bold()).wrappingDescription()
-                Text(subtitle).font(.callout).foregroundStyle(.secondary).wrappingDescription()
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 14) {
+                heading.frame(minWidth: 165, maxWidth: .infinity, alignment: .leading)
+                headerActions
             }
-            StatusPill(text: snapshot?.statusTitle ?? L("等待读取状态"), color: Theme.color(snapshot))
+            VStack(alignment: .leading, spacing: 10) {
+                heading
+                headerActions
+            }
         }
     }
 
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(profile.name).font(Theme.display(34)).foregroundStyle(Theme.ink).wrappingDescription()
+                .accessibilityAddTraits(.isHeader)
+            Text(subtitle).font(.system(.callout, design: .monospaced)).foregroundStyle(Theme.mutedInk).wrappingDescription()
+        }
+    }
+
+    private var headerActions: some View {
+        HStack(spacing: 8) {
+            Button(L("编辑连接…")) { Task { await model.editProfile(profile.id) } }
+                .disabled(!model.canEdit(profile.id))
+            if let snapshot, snapshot.engineVersion >= 2, snapshot.phase == .mounted,
+               let toggle = ConnectionPresentation.pauseToggle(snapshot, localize: L) {
+                Button { perform(toggle.action) } label: {
+                    Label(toggle.label, systemImage: toggle.action == .resume ? "play.fill" : "pause.fill")
+                }
+                .disabled(model.isBusy(profile.id))
+            }
+            if isLive {
+                Button(L("断开连接")) { Task { await model.perform(.disconnect, id: profile.id) } }
+                    .disabled(model.isBusy(profile.id))
+            }
+            if snapshot?.phase == .mounted {
+                Button { perform(.open) } label: { Label(L("在 Finder 中打开"), systemImage: "folder") }
+                    .buttonStyle(.borderedProminent).disabled(model.isBusy(profile.id))
+            }
+        }
+        .controlSize(.regular)
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
     private var subtitle: String {
-        var parts = [profile.displayEndpoint, profile.kind.title]
+        var parts = [profile.kind.title, profile.displayEndpoint, profile.remoteDirectoryDescription, localMountDirectory]
         if profile.readOnly { parts.append(L("只读")) }
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private var tabs: some View {
+        let conflicts = L("文件冲突")
+        let overview = L.language == .english ? "Overview" : "概览"
+        let count = snapshot?.conflicts ?? 0
+        return VStack(alignment: .leading, spacing: 10) {
+            Picker(overview, selection: $tab) {
+                Text(overview).tag(DetailTab.overview)
+                Text(count > 0 ? "\(conflicts) · \(count.formatted(.number.locale(L.language.locale)))" : conflicts)
+                    .tag(DetailTab.conflicts)
+            }
+            .pickerStyle(.segmented).labelsHidden().frame(width: 260)
+            Rectangle().fill(Theme.hairline).frame(height: 1)
+        }
     }
 
     // MARK: Status card
@@ -111,29 +167,30 @@ struct ConnectionDetail: View {
         let look = ConnectionPresentation.card(step, snapshot: snapshot, readOnly: profile.readOnly,
             mountFolderName: profile.mountFolderName, busyLabel: model.busyLabels[profile.id],
             canConnect: model.canConnect(profile.id), reconnection: model.isReconnection(profile.id), localize: L, bytes: DisplayFormat.bytes)
-        let color = Theme.color(look.tone)
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        return HStack(alignment: .center, spacing: 16) {
+        let color = step == .ready ? Theme.success : Theme.color(look.tone)
+        let needsAttention = step != .working && (look.tone == .orange || look.tone == .red)
+        let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
+        return HStack(alignment: .center, spacing: 12) {
             if step == .working {
-                Circle().fill(color.opacity(0.15)).frame(width: 46, height: 46)
+                Circle().fill(color.opacity(0.15)).frame(width: 32, height: 32)
                     .overlay { ProgressView().controlSize(.small) }
             } else {
-                SymbolDisc(symbol: look.symbol, size: 46, color: color)
+                SymbolDisc(symbol: look.symbol, size: 32, color: color)
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text(look.title).font(.title3.weight(.semibold)).wrappingDescription()
+                Text(look.title).font(.callout.weight(.semibold)).foregroundStyle(Theme.ink).wrappingDescription()
                 if !look.detail.isEmpty {
-                    Text(look.detail).font(.callout).foregroundStyle(.secondary).wrappingDescription()
+                    Text(look.detail).font(.callout).foregroundStyle(Theme.mutedInk).wrappingDescription()
                 }
             }
-            if let button = look.button {
-                Button(button.label) { perform(button.action) }.buttonStyle(.borderedProminent).controlSize(.large)
+            if let button = look.button, button.action != .open, button.action != .resume {
+                Button(button.label) { perform(button.action) }.buttonStyle(.borderedProminent)
                     .disabled(model.isBusy(profile.id))
             }
         }
-        .padding(18).frame(maxWidth: .infinity, alignment: .leading)
-        .background(color.opacity(0.09), in: shape)
-        .overlay(shape.strokeBorder(color.opacity(0.16)))
+        .padding(.horizontal, 16).padding(.vertical, 13).frame(maxWidth: .infinity, alignment: .leading)
+        .background(needsAttention ? color.opacity(0.13) : Theme.field, in: shape)
+        .overlay(shape.strokeBorder(needsAttention ? color.opacity(0.55) : Theme.hairline))
     }
 
     // MARK: Notices
@@ -210,44 +267,86 @@ struct ConnectionDetail: View {
     /// Shown only while connected: a connection that is not connected has nothing to measure.
     private func stats(_ snapshot: MountSnapshot) -> some View {
         let attention = snapshot.actionableTransfers + snapshot.conflicts
-        return HStack(spacing: 0) {
-            stat(L("等待上传"), String(snapshot.queued))
-            Divider()
-            stat(L("正在上传"), String(snapshot.uploading))
-            Divider()
-            stat(L("需要你处理"), String(attention), warning: attention > 0)
-            Divider()
-            stat(L("传输速度"), DisplayFormat.speed(snapshot.speed))
-            Divider()
+        let pending = metricGroup(L("本机待处理")) {
+            stat(L("等待上传"), snapshot.queued.formatted(.number.locale(L.language.locale)))
+            stat(L("需要你处理"), attention.formatted(.number.locale(L.language.locale)), warning: attention > 0)
             stat(L("占用这台 Mac"), DisplayFormat.bytes(snapshot.bytesUsed))
-            Divider()
+        }
+        let progress = metricGroup(L("传输进度")) {
+            stat(L("正在上传"), snapshot.uploading.formatted(.number.locale(L.language.locale)))
+            stat(L("传输速度"), DisplayFormat.speed(snapshot.speed))
             stat(L("已传输"), DisplayFormat.bytes(snapshot.bytesTransferred))
         }
-        .fixedSize(horizontal: false, vertical: true)
-        .card(padding: 0)
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 12) {
+                pending.frame(minWidth: 243)
+                progress.frame(minWidth: 243)
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                pending
+                progress
+            }
+        }
+    }
+
+    private func metricGroup<Metrics: View>(_ title: String, @ViewBuilder metrics: () -> Metrics) -> some View {
+        VStack(alignment: .leading, spacing: 11) {
+            Text(title).tracking(0.4).font(.caption.weight(.semibold)).textCase(.uppercase)
+                .foregroundStyle(Theme.mutedInk).accessibilityAddTraits(.isHeader)
+            HStack(alignment: .top, spacing: 9, content: metrics)
+        }
+        .card(padding: 14)
     }
 
     private func stat(_ title: String, _ value: String, warning: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(value).font(.system(size: 18, weight: .semibold, design: .rounded)).monospacedDigit()
-                .foregroundStyle(warning ? Color.orange : Color.primary).lineLimit(1).minimumScaleFactor(0.6)
-            Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+            Text(value).font(.system(size: 21, weight: .semibold)).monospacedDigit()
+                .foregroundStyle(warning ? Theme.attention : Theme.ink).lineLimit(1).minimumScaleFactor(0.70)
+            Text(title).font(.caption).foregroundStyle(Theme.mutedInk).fixedSize(horizontal: false, vertical: true)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12).padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .accessibilityElement(children: .ignore).accessibilityLabel(Text(title)).accessibilityValue(Text(value))
     }
 
     // MARK: Files in flight
 
+    private var conflictQueue: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(L("文件冲突")) {
+                if let snapshot, snapshot.conflicts > 0 || snapshot.identityBlocked {
+                    Button(L("查看详情")) { model.recoveryID = profile.id }
+                }
+            }
+            if let snapshot, snapshot.conflicts > 0 {
+                let items = snapshot.transferItems.filter { $0.state == "conflict" }
+                ForEach(items.prefix(100)) { item in
+                    ConflictDetails(model: model, profile: profile, snapshot: snapshot, item: item)
+                        .card(padding: 14)
+                }
+                if min(items.count, 100) < snapshot.conflicts {
+                    Text(L("这里先显示 \(min(items.count, 100)) 个，共 \(snapshot.conflicts) 个。处理完这些后，其余的会接着出现。"))
+                        .font(.caption).foregroundStyle(Theme.mutedInk)
+                }
+            } else if let snapshot, measuredSnapshot != nil, snapshot.initialized || snapshot.engineVersion < 2 {
+                Notice(L.language == .english ? "No file conflicts reported for this connection." : "这个连接目前没有报告文件冲突。",
+                       symbol: "checkmark.circle.fill", color: Theme.success)
+            } else {
+                Notice(isLive ? L("正在读取连接状态…") : L("请点“连接”，连上后就能看到。"),
+                       symbol: isLive ? "hourglass" : "link", color: .secondary)
+            }
+        }
+    }
+
     private var queue: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 0) {
             SectionHeader(L("正在传输的文件")) {
                 if model.canRetry(profile.id) {
                     Button { Task { await model.perform(.retry, id: profile.id) } } label: { Label(L("没传完的再试一次"), systemImage: "arrow.clockwise") }
                 }
                 Button { model.chooseUpload(profile.id) } label: { Label(L("上传文件…"), systemImage: "square.and.arrow.up") }
                     .disabled(!model.canUpload(profile.id))
-            }
+            }.padding(.horizontal, 12).padding(.vertical, 10)
+            Rectangle().fill(Theme.hairline).frame(height: 1)
             if let snapshot, snapshot.engineVersion >= 2, !snapshot.transferItems.isEmpty {
                 transfers(snapshot)
             } else if let snapshot, !snapshot.queue.isEmpty {
@@ -255,7 +354,7 @@ struct ConnectionDetail: View {
             } else {
                 emptyQueue
             }
-        }
+        }.card(padding: 0)
     }
 
     private func transfers(_ snapshot: MountSnapshot) -> some View {
@@ -267,10 +366,10 @@ struct ConnectionDetail: View {
                     if item.id != shown.last?.id { Divider() }
                 }
             }
-            .padding(.horizontal, 16).padding(.vertical, 4)
-            .card(padding: 0)
+            .padding(.horizontal, 16)
             if snapshot.transferItems.count > 100 {
-                Text(L("只显示前 100 个，需要你选择的排在最前。")).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 4)
+                Text(L("只显示前 100 个，需要你选择的排在最前。")).font(.caption).foregroundStyle(.secondary)
+                    .padding(.horizontal, 16).padding(.bottom, 8)
             }
         }
     }
@@ -281,16 +380,24 @@ struct ConnectionDetail: View {
             if conflict {
                 HStack {
                     Spacer()
-                    Chip(text: transferLabel(item), color: .orange)
+                    Chip(text: transferLabel(item), color: Theme.attention)
                 }
                 ConflictDetails(model: model, profile: profile, snapshot: snapshot, item: item)
             } else {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Image(systemName: transferSymbol(item)).foregroundStyle(Theme.accent).frame(width: 18)
-                    Text(item.path).font(.callout).wrappingDescription()
-                    Text(transferLabel(item)).font(.caption).foregroundStyle(.secondary)
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: transferSymbol(item)).foregroundStyle(.secondary).frame(width: 18)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.path).font(.system(.callout, design: .monospaced)).wrappingDescription()
+                        transferFacts(item, snapshot)
+                    }
+                    Text(transferLabel(item)).font(.caption)
+                        .foregroundStyle(item.state == "uploading" || item.state == "downloading" ? Theme.accent : Theme.mutedInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(Theme.field, in: RoundedRectangle(cornerRadius: 4))
+                        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.hairline))
                 }
-                transferFacts(item, snapshot).padding(.leading, 28)
             }
         }
         .padding(.vertical, 10)
@@ -299,6 +406,7 @@ struct ConnectionDetail: View {
     @ViewBuilder private func transferFacts(_ item: OfflineTransfer, _ snapshot: MountSnapshot) -> some View {
         if item.total > 0, item.bytes > 0 {
             ProgressView(value: Double(min(item.bytes, item.total)), total: Double(item.total))
+                .tint(Theme.accent)
             Text(L("\(DisplayFormat.bytes(item.bytes)) / \(DisplayFormat.bytes(item.total)) · 已试 \(item.tries) 次"))
                 .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         } else if item.total > 0 {
@@ -326,8 +434,6 @@ struct ConnectionDetail: View {
             TableColumn(L("已试次数")) { Text(String($0.tries)).monospacedDigit() }.width(70)
         }
         .frame(height: min(300, max(150, CGFloat(snapshot.queue.count) * 30 + 40)))
-        .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Theme.hairline))
     }
 
     private var emptyQueue: some View {
@@ -343,7 +449,7 @@ struct ConnectionDetail: View {
             Spacer(minLength: 0)
         }
         .foregroundStyle(.secondary)
-        .card(padding: 14)
+        .padding(14)
     }
 
     private var emptyQueueSymbol: String {
@@ -382,16 +488,8 @@ struct ConnectionDetail: View {
     // MARK: Files kept for offline use
 
     private func offline(_ snapshot: MountSnapshot) -> some View {
-        let unavailable = snapshot.phase != .mounted || model.isBusy(profile.id)
         return VStack(alignment: .leading, spacing: 10) {
-            SectionHeader(L("断网也能用的文件")) {
-                if let toggle = ConnectionPresentation.pauseToggle(snapshot, localize: L) {
-                    Button { perform(toggle.action) } label: {
-                        Label(toggle.label, systemImage: toggle.action == .resume ? "play.fill" : "pause.fill")
-                    }
-                    .disabled(unavailable)
-                }
-            }
+            SectionHeader(L("断网也能用的文件"))
             Group {
                 if snapshot.pinTotal > 0 {
                     pinProgress(snapshot)
@@ -405,7 +503,7 @@ struct ConnectionDetail: View {
                     .foregroundStyle(.secondary)
                 }
             }
-            .card()
+            .card(padding: 14)
             VStack(alignment: .leading, spacing: 4) {
                 Text(L("在 Finder 里右键点文件或文件夹，选「下载到这台 Mac，断网也能用」「不再保留在这台 Mac」或「腾出这台 Mac 的空间」。文件旁的小图标表示它是否已下载、是否已同步。"))
                 if !snapshot.conditionalWrites {
@@ -422,7 +520,7 @@ struct ConnectionDetail: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: missing == 0 ? "checkmark.circle.fill" : "arrow.down.circle")
-                    .foregroundStyle(missing == 0 ? Theme.accent : Color.secondary)
+                    .foregroundStyle(missing == 0 ? Theme.success : Color.secondary)
                 Text(ConnectionPresentation.pinLabel(snapshot, missing: missing, localize: L))
                     .font(.callout.monospacedDigit())
             }

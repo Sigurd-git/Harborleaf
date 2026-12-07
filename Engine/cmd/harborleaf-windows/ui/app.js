@@ -26,7 +26,10 @@ const words = {
     uploadTitle: "Uploading changes", uploadBody: "Harborleaf is sending saved changes to the server.",
     conflictTitle: "Some files need your attention", conflictBody: "Review conflicts and check any stalled transfers below.",
     spaceNotice: "This computer is low on space. Free some disk space before downloading more files.",
-    queued: "Waiting", retry: "Retry transfers", uploading: "Uploading", retrying: "Retrying", verify: "Verifying",
+    queued: "Waiting", retry: "Retry transfers", uploading: "Uploading", downloading: "Downloading", retrying: "Retrying", verify: "Verifying",
+    connectionViews: "Connection views", overview: "Overview", conflicts: "Conflicts", noConflicts: "No files are in conflict.",
+    pendingWork: "Locally pending work", transferProgress: "Transfer progress",
+    shownConflicts: (shown, total) => `Showing ${shown} of ${total} conflicts. Resolve these to see more.`,
     errors: "Needs attention", storage: "Downloaded", transferTitle: "File transfers", noTransfers: "No files are waiting to transfer.",
     queuedTransfer: "Waiting to upload", download: "Download for offline use", unpin: "Stop keeping offline",
     offlineFiles: "Files available offline", noPins: "Choose a file or folder to keep on this computer.",
@@ -120,7 +123,10 @@ const words = {
     uploadTitle: "正在上传修改", uploadBody: "Harborleaf 正在把本机保存的修改上传到服务器。",
     conflictTitle: "有文件需要你处理", conflictBody: "请检查下方的文件冲突和未完成的传输。",
     spaceNotice: "本机空间不足。请先腾出磁盘空间，再下载更多文件。",
-    queued: "等待上传", retry: "重试传输", uploading: "正在上传", retrying: "等待重试", verify: "正在核对",
+    queued: "等待上传", retry: "重试传输", uploading: "正在上传", downloading: "正在下载", retrying: "等待重试", verify: "正在核对",
+    connectionViews: "连接视图", overview: "概览", conflicts: "冲突", noConflicts: "没有文件冲突。",
+    pendingWork: "本机待处理", transferProgress: "传输进度",
+    shownConflicts: (shown, total) => `共 ${total} 项冲突，当前显示 ${shown} 项。处理后可查看其余冲突。`,
     errors: "需要处理", storage: "已下载的文件", transferTitle: "正在传输的文件", noTransfers: "没有等待传输的文件。",
     queuedTransfer: "等待上传", download: "下载供离线使用", unpin: "不再保留离线副本",
     offlineFiles: "断网也能用的文件", noPins: "选择需要保留在本机的文件或文件夹。",
@@ -208,6 +214,7 @@ const $ = id => document.getElementById(id);
 let language = navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en";
 let state = { connections: [], language: "system", version: "" };
 let selected = "", busy = false, editing = null, pinAction = "pin", mergeReview = null;
+let selectedView = "overview";
 let detailKey = "", sidebarKey = "", requests = 0, ready = false;
 
 const t = (key, ...args) => {
@@ -307,7 +314,9 @@ async function refresh() {
     translate();
   }
   ready = true;
-  if (!state.connections.some(c => c.id === selected)) selected = state.connections[0]?.id || "";
+  const current = state.connections.find(c => c.id === selected);
+  if (!current) selected = state.connections[0]?.id || "";
+  if (!current?.status) selectedView = "overview";
   render();
 }
 
@@ -343,9 +352,14 @@ async function poll() {
 
 function select(id) {
   selected = id;
+  selectedView = "overview";
   $("message").hidden = true;
   document.querySelector(".main").scrollTop = 0;
   render();
+}
+
+function protocolName(connection) {
+  return connection.protocol === "webdav" ? "WebDAV" : connection.protocol.toUpperCase();
 }
 
 function appearance(connection) {
@@ -360,7 +374,7 @@ function appearance(connection) {
 }
 
 function render() {
-  const side = state.connections.map(c => [c.id, c.name, appearance(c)[0]]);
+  const side = state.connections.map(c => [c.id, c.name, c.protocol, appearance(c)[0], c.status?.conflicts]);
   const newSidebarKey = JSON.stringify([language, selected, side]);
   if (newSidebarKey !== sidebarKey) {
     sidebarKey = newSidebarKey;
@@ -374,8 +388,13 @@ function render() {
       row.title = c.name;
       row.setAttribute("aria-current", c.id === selected ? "true" : "false");
       const copy = element("span", "connection-copy");
-      copy.append(element("strong", "", c.name), element("small", "", t(label)));
-      row.append(tile("server", tone), copy);
+      copy.append(element("strong", "", c.name), element("small", "", protocolName(c) + " · " + t(label)));
+      row.append(element("span", "connection-dot " + tone), copy);
+      if (c.status?.conflicts) {
+        const count = element("span", "connection-count", String(c.status.conflicts));
+        count.setAttribute("aria-label", t("conflicts") + " " + c.status.conflicts);
+        row.append(count);
+      }
       row.addEventListener("click", () => select(c.id));
       return row;
     }));
@@ -383,7 +402,7 @@ function render() {
     if (focused) Array.from($("connections").children).find(row => row.dataset.connection === focused)?.focus();
   }
   const connection = state.connections.find(c => c.id === selected);
-  const nextDetailKey = JSON.stringify([language, connection]);
+  const nextDetailKey = JSON.stringify([language, selectedView, connection]);
   if (nextDetailKey === detailKey) return;
   detailKey = nextDetailKey;
   const activeKey = $("detail").contains(document.activeElement) ? document.activeElement.dataset.key : null;
@@ -399,23 +418,61 @@ function render() {
     const [label, tone, symbol] = appearance(connection);
     const title = element("header", "title");
     const copy = element("div", "title-copy");
-    const protocol = connection.protocol === "webdav" ? "WebDAV" : connection.protocol.toUpperCase();
     const address = connection.address + (connection.port ? ` · ${connection.port}` : "");
-    copy.append(element("h1", "", connection.name), element("p", "", `${protocol} · ${address}`));
-    const chip = element("span", `pill ${tone}`, connection.drivePath ? `${t(label)} · ${connection.drivePath}` : t(label));
-    title.append(tile("server", tone), copy, chip);
-    $("detail").append(title, statusCard(connection, label, tone, symbol));
-    if (connection.status) {
-      if (connection.status.outOfSpace) $("detail").append(element("div", "notice", t("spaceNotice")));
-      $("detail").append(metrics(connection.status), transfers(connection), offlineFiles(connection));
+    const meta = [protocolName(connection), address, connection.folder, connection.drivePath].filter(Boolean);
+    copy.append(element("h1", "", connection.name), element("p", "", meta.join(" · ")));
+    title.append(copy, connectionActions(connection));
+    $("detail").append(title);
+    if (connection.status) $("detail").append(detailViews(connection));
+    if (selectedView === "conflicts" && connection.status) {
+      $("detail").append(transfers(connection, true));
+    } else {
+      $("detail").append(statusCard(connection, label, tone, symbol));
+      if (connection.status) {
+        if (connection.status.outOfSpace) $("detail").append(element("div", "notice", t("spaceNotice")));
+        $("detail").append(metrics(connection.status), transfers(connection), offlineFiles(connection));
+      }
+      $("detail").append(connectionInfo(connection, expanded));
     }
-    $("detail").append(connectionInfo(connection, expanded));
   }
   if (activeKey) Array.from($("detail").querySelectorAll("[data-key]")).find(node => node.dataset.key === activeKey)?.focus({preventScroll: true});
 }
 
-function statusCard(connection, label, tone, symbol) {
+function detailViews(connection) {
+  const views = element("nav", "detail-views");
+  views.setAttribute("aria-label", t("connectionViews"));
+  for (const view of ["overview", "conflicts"]) {
+    const tab = button(view, "", () => {
+      selectedView = view;
+      render();
+    });
+    tab.setAttribute("aria-pressed", String(selectedView === view));
+    if (view === "conflicts" && connection.status.conflicts) {
+      tab.append(element("span", "connection-count", String(connection.status.conflicts)));
+    }
+    views.append(tab);
+  }
+  return views;
+}
+
+function connectionActions(connection) {
   const id = connection.id, status = connection.status;
+  const actions = element("div", "button-group title-actions");
+  if (connection.drivePath) {
+    if (status) {
+      actions.append(button(status.paused ? "resumeSync" : "pauseSync", "quiet",
+        () => act(status.paused ? "resume" : "pause", id), status.paused ? null : "pause"));
+    }
+    actions.append(button("disconnect", "secondary", () => act("disconnect", id)),
+                   button("openDrive", "primary", () => act("open", id), "folder"));
+  } else if (!connection.mounting) {
+    actions.append(button("connect", "primary", () => act("connect", id), "folder"));
+  }
+  return actions;
+}
+
+function statusCard(connection, label, tone, symbol) {
+  const status = connection.status;
   let heading = "onlineTitle", body = "onlineBody";
   if (label === "mounting") [heading, body] = ["connecting", "mountingBody"];
   else if (label === "failed") [heading, body] = ["failed", connection.failure];
@@ -429,14 +486,7 @@ function statusCard(connection, label, tone, symbol) {
   const copy = element("div", "status-copy"), content = element("div");
   content.append(element("h2", "", t(heading)), element("p", "", t(body)));
   copy.append(tile(symbol, tone), content);
-  const actions = element("div", "button-group");
-  if (connection.drivePath) {
-    actions.append(button("disconnect", "secondary", () => act("disconnect", id)),
-                   button("openDrive", "primary", () => act("open", id), "folder"));
-  } else if (!connection.mounting) {
-    actions.append(button("connect", "primary", () => act("connect", id), "folder"));
-  }
-  card.append(copy, actions);
+  card.append(copy);
   return card;
 }
 
@@ -448,18 +498,26 @@ function bytes(value) {
 }
 
 function metrics(s) {
-  const list = element("dl", "surface metrics");
-  for (const [key, value] of [["queued", s.queued + s.retrying + s.verifying], ["uploading", s.uploading],
-                             ["errors", s.errors + s.conflicts], ["storage", bytes(s.bytesUsed)]]) {
-    const item = element("div");
-    item.append(element("dt", "", t(key)), element("dd", "", String(value)));
-    list.append(item);
+  const groups = element("div", "metrics");
+  const pending = [["queued", s.queued + s.retrying], ["errors", s.errors + s.conflicts], ["storage", bytes(s.bytesUsed)]];
+  const downloads = (s.transfers || []).filter(op => op.state === "downloading").length;
+  const progress = [["uploading", s.uploading], ["downloading", downloads], ["verify", s.verifying]];
+  for (const [heading, entries] of [["pendingWork", pending], ["transferProgress", progress]]) {
+    const group = element("section", "surface metric-group");
+    const list = element("dl");
+    for (const [key, value] of entries) {
+      const item = element("div");
+      item.append(element("dt", "", t(key)), element("dd", "", String(value)));
+      list.append(item);
+    }
+    group.append(element("h2", "", t(heading)), list);
+    groups.append(group);
   }
-  return list;
+  return groups;
 }
 
 function section(label, action) {
-  const result = element("section");
+  const result = element("section", "surface detail-section");
   const header = element("div", "section-bar");
   header.append(element("h2", "section-title", t(label)));
   if (action) header.append(action);
@@ -467,24 +525,31 @@ function section(label, action) {
   return result;
 }
 
-function transfers(connection) {
+function transfers(connection, conflictsOnly = false) {
   const s = connection.status;
-  const canRetry = s.retrying || s.errors;
-  const result = section("transferTitle", canRetry && button("retry", "quiet", () => act("retry", connection.id)));
-  if (!s.transfers?.length) {
-    result.append(element("p", "surface empty-list", t("noTransfers")));
+  const canRetry = !conflictsOnly && (s.retrying || s.errors);
+  const result = section(conflictsOnly ? "conflicts" : "transferTitle",
+    canRetry && button("retry", "quiet", () => act("retry", connection.id)));
+  const operations = (s.transfers || []).filter(op => !conflictsOnly || op.state === "conflict");
+  if (conflictsOnly && operations.length < s.conflicts) {
+    result.append(element("p", "empty-list", t("shownConflicts", operations.length, s.conflicts)));
+  }
+  if (!operations.length) {
+    if (!conflictsOnly || !s.conflicts) {
+      result.append(element("p", "empty-list", t(conflictsOnly ? "noConflicts" : "noTransfers")));
+    }
     return result;
   }
-  const list = element("ul", "surface list");
-  for (const op of s.transfers) {
+  const list = element("ul", "list");
+  for (const op of operations) {
     const row = element("li", "transfer"), copy = element("div", "transfer-content");
     const name = op.path || op.dest;
     copy.append(element("p", "", name));
-    if (op.state === "uploading" && op.total > 0) {
+    if ((op.state === "uploading" || op.state === "downloading") && op.total > 0) {
       const progress = element("progress");
       progress.max = op.total;
       progress.value = op.bytes;
-      progress.setAttribute("aria-label", `${t("uploading")} ${name}`);
+      progress.setAttribute("aria-label", `${t(op.state)} ${name}`);
       copy.append(progress, element("small", "", `${bytes(progress.value)} / ${bytes(op.total)}`));
     }
     if (op.state === "conflict") {
@@ -506,7 +571,7 @@ function transfers(connection) {
       }
       copy.append(actions);
     }
-    const info = {queued: ["queuedTransfer", "neutral"], uploading: ["uploading", "teal"], retry: ["retrying", "neutral"],
+    const info = {queued: ["queuedTransfer", "neutral"], uploading: ["uploading", "teal"], downloading: ["downloading", "teal"], retry: ["retrying", "neutral"],
                   verify: ["verify", "neutral"], conflict: ["attention", "amber"], error: ["errors", "red"]};
     const [label, tone] = info[op.state] ?? ["queuedTransfer", "neutral"];
     row.append(icon(op.isDirectory ? "folder" : "files"), copy, element("span", `pill ${tone}`, t(label)));
@@ -518,9 +583,8 @@ function transfers(connection) {
 
 function offlineFiles(connection) {
   const s = connection.status;
-  const result = section("offlineFiles", button(s.paused ? "resumeSync" : "pauseSync", "quiet",
-      () => act(s.paused ? "resume" : "pause", connection.id), s.paused ? null : "pause"));
-  const card = element("div", "surface offline-card");
+  const result = section("offlineFiles");
+  const card = element("div", "offline-card");
   const copy = element("div", "offline-copy"), words = element("div");
   words.append(element("p", "", s.pinTotal ? t("pinsReady", s.pinReady, s.pinTotal) : t("noPins")));
   copy.append(icon("download"), words);
@@ -618,6 +682,7 @@ function confirm(title, body, actionName, {titleArgs = [], bodyArgs = []} = {}) 
   $("confirm-title").textContent = t(title, ...titleArgs);
   $("confirm-body").textContent = t(body, ...bodyArgs);
   $("confirm-action").textContent = t(actionName);
+  $("confirm-action").classList.toggle("danger", title === "removeTitle" || title === "replaceTitle");
   modal.returnValue = "cancel";
   modal.showModal();
   return new Promise(resolve => modal.addEventListener("close", () => resolve(modal.returnValue === "accept"), {once: true}));
@@ -685,7 +750,6 @@ async function requestTextAI(draft) {
   }
 }
 
-$("new-connection").append(icon("plus"));
 $("dismiss-message").append(icon("close"));
 for (const node of document.querySelectorAll("[data-icon]")) node.append(icon(node.dataset.icon));
 for (const node of document.querySelectorAll("[data-close]")) node.addEventListener("click", () => $(node.dataset.close).close());
@@ -780,6 +844,7 @@ $("editor-form").addEventListener("submit", event => {
   event.preventDefault();
   run("save", editorPayload(), result => {
     selected = result.id;
+    selectedView = "overview";
     $("editor").close();
     announce("");
   }, error => editorFeedback(error.message, true));

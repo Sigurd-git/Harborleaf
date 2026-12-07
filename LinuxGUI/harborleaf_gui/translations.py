@@ -2,6 +2,8 @@
 import locale
 
 ZH = {
+    "Locally Pending Work": "本机待处理工作",
+    "Transfer Progress": "传输进度",
     "Open server files in your file manager": "让服务器上的文件出现在文件管理器里",
     "Add a connection, connect to the server, then open and edit files as usual.": "添加连接，连上服务器，就可以像平常一样打开和修改文件。",
     "Which kind of server do you use?": "你的服务器是哪一种？",

@@ -14,7 +14,7 @@ cp LICENSE docs/linux.md docs/linux.en.md docs/linux-gui.md docs/linux-gui.en.md
 install -m 755 LinuxGUI/harborleaf-gui LinuxGUI/install-desktop.sh "$out/"
 install -m 644 LinuxGUI/launch-gui.py "$out/"
 mkdir -p "$out/harborleaf_gui"
-install -m 644 LinuxGUI/harborleaf_gui/*.py LinuxGUI/harborleaf_gui/harborleaf.png "$out/harborleaf_gui/"
+install -m 644 LinuxGUI/harborleaf_gui/*.py LinuxGUI/harborleaf_gui/{harborleaf.png,harbor-coast.jpg} "$out/harborleaf_gui/"
 mkdir -p "$out/ThirdPartyLicenses"
 cp -R Vendor/licenses/. "$out/ThirdPartyLicenses/"
 cp Vendor/rclone/LICENSE "$out/ThirdPartyLicenses/rclone-LICENSE"

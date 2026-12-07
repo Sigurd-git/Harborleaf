@@ -16,16 +16,22 @@ struct RecoveryPanel: View {
     private var busy: Bool { model.isBusy(profile.id) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 12) {
-                SymbolDisc(symbol: titleSymbol, size: 40, color: titleColor)
-                Text(title).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(snapshot?.identityBlocked == true ? L("同步已暂停") : L("文件冲突"))
+                        .font(Theme.display(27)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
+                    Text(profile.name).font(.callout).foregroundStyle(.secondary)
+                }
                 Spacer()
                 Button(L("完成")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
+            .padding(.horizontal, 24).padding(.vertical, 16)
+            Rectangle().fill(Theme.hairline).frame(height: 1)
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 14) {
                     if let snapshot {
+                        Notice(title, symbol: titleSymbol, color: titleColor)
                         if snapshot.identityBlocked {
                             pausedExplanation
                             checklist(snapshot)
@@ -34,14 +40,12 @@ struct RecoveryPanel: View {
                             recovered(outcome)
                         }
                         if snapshot.conflicts > 0 { conflicts(snapshot) }
-                        if !snapshot.identityBlocked, snapshot.conflicts == 0, model.recoveryResults[profile.id] == nil {
-                            Notice(L("这个连接现在没有需要你处理的事情。"), symbol: "checkmark.circle.fill", color: Theme.accent)
-                        }
                     } else {
-                        Text(L("正在读取连接状态…")).foregroundStyle(.secondary)
+                        Notice(L("正在读取连接状态…"), symbol: "hourglass", color: .secondary)
                     }
-                }.frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(24)
             }
+            Rectangle().fill(Theme.hairline).frame(height: 1)
             HStack {
                 if let message = model.busyLabels[profile.id] {
                     ProgressView().controlSize(.small)
@@ -50,8 +54,9 @@ struct RecoveryPanel: View {
                 Spacer()
                 Button { model.showTroubleshooting() } label: { Label(L("查看帮助"), systemImage: "questionmark.circle") }
                     .buttonStyle(.link)
-            }
-        }.padding(24).frame(width: 720, height: 600).tint(Theme.accent)
+            }.padding(.horizontal, 24).padding(.vertical, 13).background(Theme.surface)
+        }
+        .frame(width: 720, height: 600).background(Theme.canvas).tint(Theme.controlAccent)
         .confirmationDialog(L("核对并恢复“\(profile.name)”的同步？"), isPresented: $confirmingDirectory, titleVisibility: .visible) {
             Button(L("开始核对")) { Task { await model.perform(.rebindSharedDirectory, id: profile.id) } }
             Button(L("取消"), role: .cancel) {}
@@ -78,7 +83,9 @@ struct RecoveryPanel: View {
     }
 
     private var titleSymbol: String { ConnectionPresentation.recoverySymbol(snapshot) }
-    private var titleColor: Color { Theme.color(ConnectionPresentation.recoveryTone(snapshot)) }
+    private var titleColor: Color {
+        ConnectionPresentation.recoveryTone(snapshot) == .accent ? Theme.success : Theme.color(ConnectionPresentation.recoveryTone(snapshot))
+    }
 
     private var pausedExplanation: some View {
         let explanation = ConnectionPresentation.recoveryExplanation(usesOpenSSH: profile.usesOpenSSH, localize: L)
@@ -488,11 +495,13 @@ struct MergePreview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                SymbolDisc(symbol: "arrow.triangle.merge", size: 40)
-                Text(L("合并“\(fileName)”的两个版本")).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
+                SymbolDisc(symbol: "arrow.triangle.merge", size: 32)
+                Text(L("合并“\(fileName)”的两个版本")).font(Theme.display(27)).foregroundStyle(Theme.ink)
+                    .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button(L("取消")) { model.discardMerge(item.id); close() }.keyboardShortcut(.cancelAction)
             }
+            Rectangle().fill(Theme.hairline).frame(height: 1)
             switch model.merges[item.id] {
             case .ready(let merge): ready(merge)
             case .failed(let message):
@@ -506,7 +515,7 @@ struct MergePreview: View {
                 }.foregroundStyle(.secondary)
                 Spacer()
             }
-        }.padding(24).frame(width: 720, height: 600).tint(Theme.accent)
+        }.padding(24).frame(width: 720, height: 600).background(Theme.canvas).tint(Theme.controlAccent)
         .confirmationDialog(L("用合并后的内容替换服务器上的版本？"), isPresented: $confirming, titleVisibility: .visible) {
             Button(L("替换"), role: .destructive) {
                 Task { if await model.applyMerge(item, connectionID: profile.id) { close() } }

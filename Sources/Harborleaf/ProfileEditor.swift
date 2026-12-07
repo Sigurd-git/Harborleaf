@@ -66,38 +66,49 @@ struct ProfileEditor: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                IconTile(symbol: Theme.icon(profile.kind), size: 40)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(draft.original == nil ? L("新建连接") : L("编辑连接")).font(.title2.bold())
-                    Label(profile.usesOpenSSH ? L("账号和密钥沿用这台 Mac 已有的 SSH 设置") : L("密码保存在 macOS 钥匙串里，只有这台 Mac 能读取"),
-                          systemImage: "lock.fill")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-            }.padding(.horizontal, 24).padding(.vertical, 18)
-            Divider()
+            VStack(alignment: .leading, spacing: 5) {
+                Text(draft.original == nil ? L("新建连接") : L("编辑连接"))
+                    .font(Theme.display(27)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
+                Label(profile.usesOpenSSH ? L("账号和密钥沿用这台 Mac 已有的 SSH 设置") : L("密码保存在 macOS 钥匙串里，只有这台 Mac 能读取"),
+                      systemImage: "lock.fill")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 24).padding(.vertical, 17)
+            Rectangle().fill(Theme.hairline).frame(height: 1)
             Form {
                 Section(L("连接到哪里")) {
-                    TextField(L("名称"), text: $profile.name, prompt: Text(L("自己起一个，例如：实验室文件")))
-                    Picker(L("服务器类型"), selection: $profile.kind) {
-                        ForEach(RemoteProtocol.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }.pickerStyle(.segmented).disabled(draft.identityLocked || disabled)
+                    editorField(L("名称")) {
+                        TextField(L("名称"), text: $profile.name, prompt: Text(L("自己起一个，例如：实验室文件")))
+                    }
+                    editorField(L("服务器类型")) {
+                        Picker(L("服务器类型"), selection: $profile.kind) {
+                            ForEach(RemoteProtocol.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }.pickerStyle(.segmented).disabled(draft.identityLocked || disabled)
+                    }
                     if profile.kind == .sftp {
-                        Picker(L("登录方式"), selection: usesOpenSSH) {
-                            Text(L("这台 Mac 已有的 SSH 设置")).tag(true)
-                            Text(L("用户名和密码（或密钥文件）")).tag(false)
-                        }.disabled(draft.identityLocked || disabled)
+                        editorField(L("登录方式")) {
+                            Picker(L("登录方式"), selection: usesOpenSSH) {
+                                Text(L("这台 Mac 已有的 SSH 设置")).tag(true)
+                                Text(L("用户名和密码（或密钥文件）")).tag(false)
+                            }.disabled(draft.identityLocked || disabled)
+                        }
                     }
                     if profile.usesOpenSSH {
-                        TextField(L("SSH 别名或主机"), text: openSSHField(\.host), prompt: Text(L("和你在终端里 ssh 后面输入的一样")))
-                            .disabled(draft.identityLocked || disabled)
+                        editorField(L("SSH 别名或主机")) {
+                            TextField(L("SSH 别名或主机"), text: openSSHField(\.host), prompt: Text(L("和你在终端里 ssh 后面输入的一样")))
+                                .disabled(draft.identityLocked || disabled)
+                        }
                     } else {
-                        TextField(L("服务器地址"), text: $profile.endpoint, prompt: Text(profile.kind.placeholder))
+                        editorField(L("服务器地址")) {
+                            TextField(L("服务器地址"), text: $profile.endpoint, prompt: Text(profile.kind.placeholder))
+                                .disabled(draft.identityLocked || disabled)
+                        }
+                    }
+                    editorField(L("服务器上的文件夹")) {
+                        TextField(L("服务器上的文件夹"), text: $profile.remotePath, prompt: Text(profile.kind == .sftp ? L("可以不填：不填就是登录后看到的文件夹") : L("可以不填：不填就是服务器的最外层")))
                             .disabled(draft.identityLocked || disabled)
                     }
-                    TextField(L("服务器上的文件夹"), text: $profile.remotePath, prompt: Text(profile.kind == .sftp ? L("可以不填：不填就是登录后看到的文件夹") : L("可以不填：不填就是服务器的最外层")))
-                        .disabled(draft.identityLocked || disabled)
                     Text(profile.usesOpenSSH
                          ? L("先在“终端”里用同一个别名连成功一次。Harborleaf 在后台连接时不会弹出密码框。")
                          : L("不知道该填什么？把这个窗口给发你账号的人看，请对方帮你填。填完可以点左下角的“测试连接”。"))
@@ -205,11 +216,12 @@ struct ProfileEditor: View {
                 }
             }
             .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
             .disabled(saving || testing || model.quitting)
-            Divider()
+            Rectangle().fill(Theme.hairline).frame(height: 1)
             if let testResult {
                 Notice(testResult, symbol: testSucceeded ? "checkmark.circle.fill" : "exclamationmark.triangle.fill",
-                       color: testSucceeded ? Theme.accent : Color.orange)
+                       color: testSucceeded ? Theme.success : Theme.attention)
                     .padding(.horizontal, 20).padding(.top, 12)
             }
             HStack {
@@ -226,10 +238,11 @@ struct ProfileEditor: View {
                         saving = false
                     }
                 }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(disabled)
-            }.padding(20)
+            }.padding(.horizontal, 24).padding(.vertical, 15).background(Theme.surface)
         }
-        .frame(width: 640, height: 760)
-        .tint(Theme.accent)
+        .frame(width: 600).frame(minHeight: 480, idealHeight: 660, maxHeight: 760)
+        .background(Theme.canvas)
+        .tint(Theme.controlAccent)
         .onChange(of: profile.kind) { _, kind in
             guard !draft.identityLocked else { return }
             if kind != .sftp {
@@ -263,6 +276,14 @@ struct ProfileEditor: View {
         .alert(item: $model.notice) { notice in
             Alert(title: Text(notice.title), message: Text(notice.message), dismissButton: .default(Text(L("知道了"))))
         }
+    }
+
+    private func editorField<Field: View>(_ title: String, @ViewBuilder field: () -> Field) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.caption.weight(.medium)).foregroundStyle(.secondary).accessibilityHidden(true)
+            field().labelsHidden().textFieldStyle(.roundedBorder).controlSize(.large)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func testConnection() {

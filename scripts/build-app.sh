@@ -102,8 +102,7 @@ sparkle_framework="$app/Contents/Frameworks/Sparkle.framework"
 /usr/bin/ditto "$sparkle/Sparkle.framework" "$sparkle_framework"
 "$harborleaf_uv" run --locked python scripts/release-manifest.py --prepare-licenses "$app" \
   --go-binary "$go_binary"
-/usr/bin/swift scripts/make-icon.swift "$stage/AppIcon.iconset"
-/usr/bin/iconutil -c icns "$stage/AppIcon.iconset" -o "$app/Contents/Resources/AppIcon.icns"
+bash scripts/install-app-art.sh "$app/Contents/Resources" "$stage/AppIcon.iconset"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

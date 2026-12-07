@@ -196,6 +196,29 @@ final class AppSettings: ObservableObject {
     }
 }
 
+private struct SettingsStorage: View {
+    @Environment(\.harborleafLocalizer) private var L
+    @Environment(\.openWindow) private var openWindow
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        if let profile = model.selectedProfile, let snapshot = model.snapshots[profile.id],
+           [.mounted, .draining].contains(snapshot.phase), !model.reconnectableIDs.contains(profile.id) {
+            Section {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(L("占用这台 Mac")).font(.callout.weight(.semibold))
+                        Text(profile.name + " · " + DisplayFormat.bytes(snapshot.bytesUsed))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    Button(L("管理连接")) { openWindow(id: "main") }
+                }
+            }
+        }
+    }
+}
+
 /// General, Finder extension, and file conflict settings.
 struct SettingsView: View {
     @Environment(\.harborleafLocalizer) private var L
@@ -204,22 +227,39 @@ struct SettingsView: View {
 
     @ObservedObject var settings: AppSettings
     private let updater: AppUpdater?
+    private let model: AppModel?
     @State private var refreshID = UUID()
     @State private var pane: Pane
 
-    init(settings: AppSettings, pane: Pane = .general, updater: AppUpdater? = nil) {
+    init(settings: AppSettings, pane: Pane = .general, updater: AppUpdater? = nil, model: AppModel? = nil) {
         self.settings = settings
         self.updater = updater
+        self.model = model
         _pane = State(initialValue: pane)
     }
 
     var body: some View {
-        TabView(selection: $pane) {
-            general.tabItem { Label(L("通用"), systemImage: "gearshape") }.tag(Pane.general)
-            conflicts.tabItem { Label(L("文件冲突"), systemImage: "arrow.triangle.branch") }.tag(Pane.conflicts)
+        let title = L("设置")
+        VStack(spacing: 0) {
+            HStack(spacing: 18) {
+                Text(title).font(Theme.display(27)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                Picker(title, selection: $pane) {
+                    Text(L("通用")).tag(Pane.general)
+                    Text(L("文件冲突")).tag(Pane.conflicts)
+                }
+                .pickerStyle(.segmented).labelsHidden().frame(width: 228)
+            }
+            .padding(.horizontal, 24).padding(.vertical, 16)
+            Rectangle().fill(Theme.hairline).frame(height: 1)
+            switch pane {
+            case .general: general
+            case .conflicts: conflicts
+            }
         }
         .frame(width: 580, height: 540)
-        .tint(Theme.accent)
+        .background(Theme.canvas)
+        .tint(Theme.controlAccent)
         .task { await settings.refresh() }
         .task(id: [String(pane == .conflicts), settings.aiProvider.rawValue, String(settings.aiAdvice), refreshID.uuidString]) {
             if pane == .conflicts && settings.aiAdvice { await settings.refreshModelCatalog(for: settings.aiProvider) }
@@ -256,6 +296,7 @@ struct SettingsView: View {
             } footer: {
                 note(L("默认关闭。打开后，设了“启动时自动连接”的连接会在开机登录后自己连上。"))
             }
+            if let model { SettingsStorage(model: model) }
             Section {
                 Toggle(L("显示批次完成、失败与冲突通知"), isOn: Binding(get: { settings.notifications }, set: { enabled in Task { await settings.setNotifications(enabled) } }))
             } footer: {
@@ -271,6 +312,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
     }
 
     private var conflicts: some View {
@@ -327,6 +369,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
     }
 
     @ViewBuilder private func catalogStatus(_ provider: AIProvider) -> some View {

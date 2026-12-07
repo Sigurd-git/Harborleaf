@@ -14,14 +14,17 @@
 <body>
   <div class="workspace">
     <aside class="sidebar" aria-labelledby="connections-title">
-      <header class="brand"><img src="icon.png" alt="" width="34" height="34"><strong>Harborleaf</strong></header>
+      <header class="brand-banner">
+        <img class="brand-art" src="harbor-coast.jpg" alt="">
+        <div class="brand"><img src="icon.png" alt="" width="26" height="26"><strong>Harborleaf</strong></div>
+      </header>
       <div class="sidebar-heading">
         <h2 id="connections-title" data-copy="connections">Connections</h2>
-        <button class="icon-button" id="new-connection" type="button" data-label="newConnection"></button>
       </div>
       <nav id="connections" class="connections" data-label="connections"></nav>
+      <button class="quiet sidebar-action" id="new-connection" type="button"><span data-icon="plus"></span><span data-copy="newConnection"></span></button>
       <footer class="sidebar-footer">
-        <button id="settings" class="quiet settings" type="button"></button>
+        <button id="settings" class="quiet sidebar-action" type="button"></button>
       </footer>
     </aside>
     <main class="main">

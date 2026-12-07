@@ -43,19 +43,8 @@ mkdir -p "$app/ThirdPartyLicenses"
 cd "$repo/Engine"
 src="$repo/Engine/cmd/harborleaf-windows"
 cp -R "$src/." "$build/"
-python3 - "$src/ui/icon.png" "$work" <<'PY'
-from pathlib import Path
-import struct
-import sys
-
-png = Path(sys.argv[1]).read_bytes()
-work = Path(sys.argv[2])
-assert struct.unpack_from(">II", png, 16) == (256, 256)
-directory = struct.pack("<HHHBBBBHHII", 0, 1, 1, 0, 0, 0, 0, 1, 32, len(png), 22)
-(work / "harborleaf.ico").write_bytes(directory + png)
-PY
 "$go_binary" tool rsrc -arch amd64 -manifest "$src/harborleaf.manifest" \
-    -ico "$work/harborleaf.ico" -o "$build/resources_windows_amd64.syso"
+    -ico "$repo/Assets/Harborleaf.ico" -o "$build/resources_windows_amd64.syso"
 
 export GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC="$cc"
 export CPATH="$winfsp_include${CPATH:+:$CPATH}"

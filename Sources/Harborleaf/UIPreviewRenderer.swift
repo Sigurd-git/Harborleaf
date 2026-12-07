@@ -9,12 +9,16 @@ import SwiftUI
 /// Run the validation bundle's executable with `--render-ui <folder>`.
 @MainActor
 enum UIPreviewRenderer {
+    private static func sample(_ chinese: String, _ english: String) -> String {
+        HarborleafLanguage.selected.resolved == .english ? english : chinese
+    }
+
     static func run(output: URL) -> Never {
         let application = NSApplication.shared
         application.setActivationPolicy(.accessory)
         do {
             try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-            let profile = ConnectionProfile(id: UUID(), name: "实验室文件", kind: .sftp, remotePath: "/shared/papers/",
+            let profile = ConnectionProfile(id: UUID(), name: sample("实验室文件", "Lab Files"), kind: .sftp, remotePath: "/shared/papers/",
                                             openSSH: OpenSSHOptions(host: "lab-server"))
             for scene in scenes(profile) {
                 let model = AppModel(previewProfiles: [profile], snapshots: [profile.id: scene.snapshot])
@@ -117,10 +121,12 @@ enum UIPreviewRenderer {
         let item = conflict("92a85ddc-4da0-4a11-9000-000000000002", "notes/methods.md", serverSize: 18_240, mineSize: 18_911,
                             serverTime: 1_795_390_000, mineTime: 1_795_410_000)
         var conflicted = ready; conflicted.conflicts = 1; conflicted.transferItems = [item]
-        let text = "# 方法\n\n## 数据采集\n被试在隔音室内聆听 153 段自然声音，每段 2 秒。\n采样率 2000 Hz，在线参考电极为右侧乳突。\n\n## 统计方法\n对每个电极计算分半信度，并用置换检验（1000 次）估计显著性。\n多重比较采用 FDR 校正，q < 0.05。\n"
+        let text = sample(
+            "# 方法\n\n## 数据采集\n被试在隔音室内聆听 153 段自然声音，每段 2 秒。\n采样率 2000 Hz，在线参考电极为右侧乳突。\n\n## 统计方法\n对每个电极计算分半信度，并用置换检验（1000 次）估计显著性。\n多重比较采用 FDR 校正，q < 0.05。\n",
+            "# Methods\n\n## Data acquisition\nParticipants heard 153 natural sounds, two seconds each, in a soundproof booth.\nSampling rate: 2000 Hz. Online reference: right mastoid.\n\n## Statistical methods\nWe calculated split-half reliability for each electrode and estimated significance using 1000 permutations.\nMultiple comparisons: FDR correction, q < 0.05.\n")
         func merge(missingServer: [String] = [], missingMine: [String] = []) -> ConflictMerge {
-            ConflictMerge(text: text, summary: "合并后的文件保留了服务器上的版本新增的“统计方法”一节，也保留了这台 Mac 上的版本改写过的“数据采集”一节。",
-                          notes: ["服务器上的版本新增了“统计方法”，这台 Mac 上的版本补充了“采样率”一行。"],
+            ConflictMerge(text: text, summary: sample("合并后的文件保留了服务器上的版本新增的“统计方法”一节，也保留了这台 Mac 上的版本改写过的“数据采集”一节。", "The draft keeps the statistical methods from the server and the acquisition details from this Mac."),
+                          notes: [sample("服务器上的版本新增了“统计方法”，这台 Mac 上的版本补充了“采样率”一行。", "The server added statistical methods. The local version added the sampling rate.")],
                           missingFromServer: missingServer, missingFromServerCount: missingServer.count,
                           missingFromMine: missingMine, missingFromMineCount: missingMine.count, provider: .claude)
         }
@@ -142,8 +148,8 @@ enum UIPreviewRenderer {
         let side = ConflictEvidence.Side(path: "notes/methods.md", size: 18_240, modifiedAt: 1_795_390_000, complete: true, text: "a\n")
         var mine = side; mine.text = "b\n"; mine.path = item.conflictCopy?.path ?? ""
         model.previewSet(advice: [item.id: .ready(ConflictAdvice(recommendation: .keepBoth, confidence: .high,
-            summary: "建议两个都留着，或者让 AI 把两个版本合在一起。两边各有对方没有的内容。",
-            reasons: ["服务器上的版本多出 12 行，集中在“统计方法”。", "这台 Mac 上的版本多出 9 行，集中在“数据采集”。"], source: .ai(.claude)))],
+            summary: sample("建议两个都留着，或者让 AI 把两个版本合在一起。两边各有对方没有的内容。", "Keep both versions or review a merged draft. Each version contains unique details."),
+            reasons: [sample("服务器上的版本多出 12 行，集中在“统计方法”。", "The server has 12 additional lines on statistical methods."), sample("这台 Mac 上的版本多出 9 行，集中在“数据采集”。", "This Mac has 9 additional lines on data acquisition.")], source: .ai(.claude)))],
                          evidence: [item.id: ConflictEvidence(path: "notes/methods.md", kind: "upload", isDirectory: false, server: side, mine: mine,
                                                               comparison: .different, allowsKeepLocal: true)])
         try render(RecoveryPanel(model: model, profile: profile), size: CGSize(width: 720, height: 600),
@@ -166,7 +172,8 @@ enum UIPreviewRenderer {
     private static func conflict(_ id: String, _ path: String, kind: String = "upload", serverSize: Int64, mineSize: Int64,
                                  serverTime: Int64, mineTime: Int64) -> OfflineTransfer {
         let dot = path.lastIndex(of: ".") ?? path.endIndex
-        let copy = path[..<dot] + " (Harborleaf 冲突 \(id.prefix(12)))" + path[dot...]
+        let marker = sample("Harborleaf 冲突", "Harborleaf conflict")
+        let copy = path[..<dot] + " (\(marker) \(id.prefix(12)))" + path[dot...]
         let object: [String: Any] = [
             "id": id, "path": path, "kind": kind, "state": "conflict", "bytes": 0, "total": 0, "tries": 1,
             "conflictOriginal": ["path": path, "size": serverSize, "modifiedAt": serverTime, "isDirectory": false, "complete": true],
@@ -205,7 +212,7 @@ enum UIPreviewRenderer {
                     reasons: ["这是图片文件，AI 只能看到大小和修改时间，看不到画面内容。", "服务器上的版本比这台 Mac 上的晚一天修改。"], source: claude)),
                 items[1].id: .ready(ConflictAdvice(recommendation: .keepBoth, confidence: .high,
                     summary: "建议两个都留着再手动合并。服务器上的版本新增了“统计方法”一节，这台 Mac 上的版本改写了“数据采集”一节，两边各有对方没有的内容。",
-                    reasons: ["服务器上的版本多出 12 行，集中在“统计方法”。", "这台 Mac 上的版本多出 9 行，集中在“数据采集”。"], source: claude)),
+                    reasons: [sample("服务器上的版本多出 12 行，集中在“统计方法”。", "The server has 12 additional lines on statistical methods."), sample("这台 Mac 上的版本多出 9 行，集中在“数据采集”。", "This Mac has 9 additional lines on data acquisition.")], source: claude)),
                 items[2].id: .ready(ConflictAdvisor.localAdvice(ConflictEvidence(path: "data/summary.csv", kind: "upload", isDirectory: false,
                     server: nil, mine: nil, comparison: .identical, allowsKeepLocal: true))!),
                 items[3].id: .loading(usingAI: true)

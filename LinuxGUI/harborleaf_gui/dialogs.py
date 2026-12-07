@@ -41,7 +41,7 @@ class ConnectionDialog(Gtk.Dialog):
         heading = Gtk.Box(spacing=12)
         self.protocol_icon = icon_tile(PROTOCOLS[protocol][1], 44)
         heading.pack_start(self.protocol_icon, False, False, 0)
-        self.form_heading = style(Gtk.Label(xalign=0), "section-title")
+        self.form_heading = style(Gtk.Label(xalign=0), "headline")
         heading.pack_start(self.form_heading, True, True, 0)
         content.pack_start(heading, False, False, 0)
         scroll = Gtk.ScrolledWindow()
@@ -77,7 +77,7 @@ class ConnectionDialog(Gtk.Dialog):
         pairs = list(add_fields(grid, fields, translate))
         self.endpoint_caption = pairs[3][0]
         self.rows = {key: pair for (_, key), pair in zip(captions[1:], pairs[3:])}
-        flags = Gtk.Box(spacing=12)
+        flags = style(style(Gtk.Box(spacing=12), "card"), "dialog-card")
         flags.pack_start(self.read_only, False, False, 0)
         flags.pack_start(self.auto, False, False, 0)
         content.pack_start(flags, False, False, 0)
@@ -274,6 +274,8 @@ def preferences(window, translate, current, *, binary, executor):
     dialog.set_default_size(470, -1)
     content = dialog.get_content_area()
     content.set_border_width(18)
+    content.set_spacing(12)
+    content.pack_start(style(Gtk.Label(label=translate("Settings"), xalign=0), "headline"), False, False, 0)
     notebook = style(Gtk.Notebook(), "harbor-pages")
     content.pack_start(notebook, True, True, 0)
 

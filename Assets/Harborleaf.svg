@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="seaGrad" x1="0" y1="0" x2="0.2" y2="1">
+      <stop offset="0%" stop-color="#124b52" />
+      <stop offset="55%" stop-color="#0b3c42" />
+      <stop offset="100%" stop-color="#072c31" />
+    </linearGradient>
+    <clipPath id="tileClip">
+      <rect x="0" y="0" width="1024" height="1024" rx="224" />
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#tileClip)">
+    <!-- Deep sea-green tile -->
+    <rect x="0" y="0" width="1024" height="1024" fill="url(#seaGrad)" />
+
+    <!-- Burnt-orange setting sun -->
+    <circle cx="688" cy="336" r="228" fill="#e7652b" />
+
+    <!-- Folder back & tab in warm muted ivory -->
+    <path d="M 176 312 C 176 268, 212 232, 256 232 L 404 232 C 436 232, 456 250, 476 276 L 500 308 C 512 324, 528 332, 548 332 L 784 332 C 819 332, 848 361, 848 396 L 848 736 C 848 771, 819 800, 784 800 L 240 800 C 205 800, 176 771, 176 736 Z" fill="#d9d2c3" />
+
+    <!-- Folder front body in warm ivory paper -->
+    <rect x="176" y="352" width="672" height="448" rx="64" fill="#f5f1e6" />
+
+    <!-- Crisp leaf emblem in deep sea-green -->
+    <path d="M 412 676 C 402 548, 490 460, 618 470 C 628 598, 540 686, 412 676 Z" fill="#0b3c42" />
+    <line x1="396" y1="692" x2="546" y2="542" stroke="#f5f1e6" stroke-width="30" stroke-linecap="round" />
+  </g>
+</svg>

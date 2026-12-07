@@ -30,11 +30,10 @@ struct WelcomeGuide: View {
         let current = Self.pages[page], last = page == Self.pages.count - 1
         VStack(spacing: 0) {
             VStack(spacing: 14) {
-                IconTile(symbol: current.symbol, size: 84)
-                    .shadow(color: Theme.accent.opacity(0.35), radius: 14, y: 6)
-                    .padding(.bottom, 8)
+                if page == 0 { AppMark(size: 76) }
+                else { IconTile(symbol: current.symbol, size: 76) }
                 Text(L("第 \(page + 1) 步，共 \(Self.pages.count) 步")).font(.caption.weight(.medium)).foregroundStyle(Theme.accent)
-                Text(L(current.title)).font(.system(size: 26, weight: .bold))
+                Text(L(current.title)).font(Theme.display(29)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
                 Text(L(current.text)).font(.title3).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                 Text(L(current.hint)).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
@@ -43,12 +42,13 @@ struct WelcomeGuide: View {
             .id(page)
             .transition(.opacity)
             Spacer(minLength: 0)
+            Rectangle().fill(Theme.hairline).frame(height: 1)
             ZStack {
                 HStack(spacing: 8) {
                     ForEach(Self.pages.indices, id: \.self) { index in
                         Capsule().fill(index == page ? Theme.accent : Color.secondary.opacity(0.25)).frame(width: index == page ? 22 : 8, height: 8)
                     }
-                }
+                }.accessibilityHidden(true)
                 HStack {
                     Button(L("以后再看"), action: close).keyboardShortcut(.cancelAction)
                     Spacer()
@@ -62,8 +62,8 @@ struct WelcomeGuide: View {
                 }
                 .controlSize(.large)
             }
-            .padding(24)
+            .padding(20).background(Theme.surface)
         }
-        .frame(width: 520, height: 430).tint(Theme.accent)
+        .frame(width: 520, height: 430).background(Theme.canvas).tint(Theme.controlAccent)
     }
 }

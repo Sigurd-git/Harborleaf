@@ -15,6 +15,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$work/app" "$work/moun
 cp "$binary_dir/Harborleaf" "$app/Contents/MacOS/Harborleaf"
 /usr/bin/python3 -c 'import json,sys;open(sys.argv[2],"w").write(json.dumps({"root":sys.argv[1]+"/app","mounts":sys.argv[1]+"/mounts"}))' \
   "$work" "$app/Contents/Resources/validation-paths.json"
+bash scripts/install-app-art.sh "$app/Contents/Resources" "$work/AppIcon.iconset"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -23,6 +24,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>com.sigurd.harborleaf.validation</string>
 <key>CFBundleName</key><string>Harborleaf Validation</string>
 <key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundleShortVersionString</key><string>0.0.0</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
