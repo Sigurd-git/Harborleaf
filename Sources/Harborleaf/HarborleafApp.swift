@@ -29,6 +29,12 @@ enum HarborleafLauncher {
             MainActor.assumeIsolated { UIPreviewRenderer.run(output: URL(fileURLWithPath: CommandLine.arguments[index + 1], isDirectory: true)) }
         }
         #endif
+        #if DEBUG
+        if TitlebarQA.directory != nil {
+            let dark = ProcessInfo.processInfo.environment["HARBORLEAF_TITLEBAR_APPEARANCE"] == "dark"
+            NSApplication.shared.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        }
+        #endif
         HarborleafApp.main()
     }
 }

@@ -25,15 +25,17 @@ jobs:
       - name: Capture titlebar and sidebar through the app scene
         run: |
           bin="$PWD/.build/ui-render/HarborleafRender.app/Contents/MacOS/Harborleaf"
-          for variant in baseline hidden transparent clipped; do
+          for language in zh-Hans en; do
             for appearance in light dark; do
-              dest="$RUNNER_TEMP/titlebar/$variant/$appearance"
+              dest="$RUNNER_TEMP/titlebar/$language/$appearance"
               mkdir -p "$dest"
-              HARBORLEAF_TITLEBAR_QA="$dest" HARBORLEAF_TITLEBAR_VARIANT="$variant" HARBORLEAF_TITLEBAR_APPEARANCE="$appearance" \
-                "$bin" -ApplePersistenceIgnoreState YES -harborleafLanguage en > "$dest/geometry.txt" 2>&1 || { cat "$dest/geometry.txt"; exit 1; }
+              HARBORLEAF_TITLEBAR_QA="$dest" HARBORLEAF_TITLEBAR_APPEARANCE="$appearance" \
+                "$bin" -ApplePersistenceIgnoreState YES -harborleafLanguage "$language" > "$dest/geometry.txt" 2>&1 || { cat "$dest/geometry.txt"; exit 1; }
               cat "$dest/geometry.txt"
             done
           done
+      - name: Run the Swift test suite
+        run: swift test
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
         if: always()
       - name: Report the seam and a review image

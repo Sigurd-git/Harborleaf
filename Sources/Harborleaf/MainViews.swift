@@ -4,6 +4,7 @@ import SwiftUI
 
 struct MainView: View {
     @Environment(\.harborleafLocalizer) private var L
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var model: AppModel
 
     private var rootNotice: Binding<AppNotice?> {
@@ -22,9 +23,8 @@ struct MainView: View {
         } detail: {
             detail.background(Theme.canvas)
         }
-        #if DEBUG
-        .toolbarBackground(TitlebarQA.variant == "hidden" ? .hidden : .automatic, for: .windowToolbar)
-        #endif
+        // Let the split view carry its colors through the light titlebar.
+        .toolbarBackground(colorScheme == .light ? .hidden : .automatic, for: .windowToolbar)
         .navigationTitle("Harborleaf")
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -151,11 +151,7 @@ private struct Sidebar: View {
             .scrollContentBackground(.hidden)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { footer }
-        #if DEBUG
-        .background(Theme.sidebar, ignoresSafeAreaEdges: TitlebarQA.variant == "clipped" ? [.top, .bottom, .leading] : .all)
-        #else
         .background(Theme.sidebar)
-        #endif
         .tint(Theme.accent)
         .environment(\.colorScheme, .dark)
     }

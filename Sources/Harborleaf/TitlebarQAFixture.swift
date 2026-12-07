@@ -10,7 +10,7 @@ enum TitlebarQA {
 
     static func model() -> AppModel {
         guard directory != nil else { return AppModel() }
-        let profile = ConnectionProfile(name: "Lab Files", kind: .sftp, remotePath: "/shared/papers/",
+        let profile = ConnectionProfile(name: HarborleafLanguage.selected.resolved == .english ? "Lab Files" : "实验室文件", kind: .sftp, remotePath: "/shared/papers/",
                                         openSSH: OpenSSHOptions(host: "lab-server"))
         let snapshot = MountSnapshot(phase: .mounted, mountPath: "/tmp/harborleaf-preview/Lab",
                                      online: true, initialized: true, pinTotal: 10, pinReady: 10, engineVersion: 2)
