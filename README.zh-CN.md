@@ -1,6 +1,6 @@
 # Harborleaf
 
-[**访问官网 ↗**](https://harborleaf.foamy-spice-3305.chatgpt.site/zh/) · [下载 0.2.30](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.30) · [使用指南](docs/guide.md)
+[**访问官网 ↗**](https://harborleaf.foamy-spice-3305.chatgpt.site/zh/) · [下载 0.2.31](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.31) · [使用指南](docs/guide.md)
 
 <a href="README.md"><img src="https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/language.png" alt="English" width="102"></a>
 
@@ -48,7 +48,7 @@ Harborleaf 会保留服务器版和本机版。如果需要协助，可以开启
 
 | 项目 | 状态 |
 | --- | --- |
-| 版本 | [0.2.30（build 36）预发布](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.30) |
+| 版本 | [0.2.31（build 37）预发布](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.31) |
 | 架构 | macOS 的发布目标为 Apple Silicon（arm64）。Linux 桌面版和命令行在 x86_64 上构建和测试。Windows 桌面版的发布目标为 x64（x86-64） |
 | 系统 | 二进制的部署目标为 macOS 14.0。GitHub Actions 在 Apple Silicon 的 macOS 15 上验证候选安装包 |
 | 获取方式 | [全部发行版本](https://github.com/Sigurd-git/Harborleaf/releases)提供 macOS 安装包、Linux 桌面版和命令行压缩包、Windows 便携 ZIP 及 SHA-256 校验文件 |
@@ -62,7 +62,7 @@ Harborleaf 会保留服务器版和本机版。如果需要协助，可以开启
 
 | 你的情况 | 入口 |
 | --- | --- |
-| 想下载安装包 | [下载当前版本（macOS / Linux / Windows）](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.30) |
+| 想下载安装包 | [下载当前版本（macOS / Linux / Windows）](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.31) |
 | 已经下载，需要安装步骤 | [macOS 安装指南](docs/guide.md#install-package) · [Linux 安装指南](docs/linux-gui.md#安装) · [Windows 安装指南](docs/windows.md#安装) |
 | 有源码，想自己构建 | [构建 macOS](docs/guide.md#install-source) · [构建 Windows](docs/windows.md#设置与构建) |
 | 已经在用旧版 | [从旧版更新](docs/guide.md#update) |
