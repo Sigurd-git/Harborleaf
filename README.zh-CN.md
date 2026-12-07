@@ -22,15 +22,15 @@ macOS 提供 Swift 桌面应用与 Finder 扩展，Linux 提供 GTK 桌面应用
 
 ### 复用本机的 SSH 配置
 
-新建 SFTP 连接，选择使用本机已有的 SSH 设置，填入终端里已经能连通的别名，例如 `lab-server`。Harborleaf 沿用账号、密钥、跳板机和已有的 SSH 主连接。
+新建 SFTP 连接，选择使用本机已有的 SSH 设置，填入终端里已经能连通的别名，例如 `team-server`。Harborleaf 沿用账号、密钥、跳板机和已有的 SSH 主连接。
 
-![macOS 连接设置使用本机的 SSH 别名 lab-server 建立 SFTP 连接。](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/connection.png)
+![macOS 连接设置使用本机的 SSH 别名 team-server 建立 SFTP 连接。](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/connection.png)
 
 ### 把文件夹留在 Finder
 
 右键点文件或文件夹，选择「下载到这台 Mac，断网也能用」。文件旁的图标显示下载与上传状态。等下载完成，再带电脑出门。
 
-![macOS Finder 右键菜单高亮「下载到这台 Mac，断网也能用」。](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/finder.png)
+![macOS Finder 右键菜单示意，高亮「下载到这台 Mac，断网也能用」。](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/finder.png)
 
 ### 断网后继续编辑
 
@@ -40,9 +40,9 @@ macOS 提供 Swift 桌面应用与 Finder 扩展，Linux 提供 GTK 桌面应用
 
 ### 核对两边的修改，再决定是否合并
 
-Harborleaf 会保留服务器版和本机版。如果需要协助，可以开启「AI 冲突建议」（默认关闭），用已登录的 Claude 或 ChatGPT 起草文本合并稿。预览稿保留了本机版的采样率和服务器版新增的统计方法。确认保存后，本机原版仍作为单独的副本保留。
+Harborleaf 会保留服务器版和本机版。如果需要协助，可以开启「AI 冲突建议」（默认关闭），用已登录的 Claude 或 ChatGPT 起草文本合并稿。预览稿保留了本机版的交付说明和服务器版新增的后续安排。确认保存后，本机原版仍作为单独的副本保留。
 
-![macOS 的合并预览显示合并稿中的采样率和统计方法。](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/conflict.png)
+![macOS 的合并预览显示项目交接稿里的交付说明和后续安排。](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/conflict.png)
 
 ## 当前版本
 

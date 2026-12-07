@@ -18,8 +18,8 @@ enum UIPreviewRenderer {
         application.setActivationPolicy(.accessory)
         do {
             try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-            let profile = ConnectionProfile(id: UUID(), name: sample("实验室文件", "Lab Files"), kind: .sftp, remotePath: "/shared/papers/",
-                                            openSSH: OpenSSHOptions(host: "lab-server"))
+            let profile = ConnectionProfile(id: UUID(), name: sample("项目文件", "Project Files"), kind: .sftp, remotePath: "/shared/project/",
+                                            openSSH: OpenSSHOptions(host: "team-server"))
             for scene in scenes(profile) {
                 let model = AppModel(previewProfiles: [profile], snapshots: [profile.id: scene.snapshot])
                 model.previewSet(advice: scene.advice, recovery: scene.recovery.map { [profile.id: $0] } ?? [:],
@@ -68,29 +68,29 @@ enum UIPreviewRenderer {
                        size: CGSize(width: 640, height: 760), to: output.appendingPathComponent(name + ".png"))
         }
         var customized = profile
-        customized.mountName = "论文"; customized.readOnly = true
+        customized.mountName = sample("项目资料", "Project Documents"); customized.readOnly = true
         try render(ProfileEditor(model: empty, draft: ProfileDraft(original: customized, profile: customized, secret: ConnectionSecret(), identityLocked: true)),
                    size: CGSize(width: 640, height: 760), to: output.appendingPathComponent("editor-existing-advanced.png"))
         // A new connection with the fields already filled in, as just before "保存连接".
         try render(ProfileEditor(model: empty, draft: ProfileDraft(original: nil, profile: profile, secret: ConnectionSecret(), identityLocked: false)),
                    size: CGSize(width: 640, height: 760), to: output.appendingPathComponent("editor-filled-sftp.png"))
 
-        var ready = MountSnapshot(phase: .mounted, mountPath: "/tmp/harborleaf-preview/Lab", online: true, initialized: true,
+        var ready = MountSnapshot(phase: .mounted, mountPath: "/tmp/harborleaf-preview/Project", online: true, initialized: true,
                                   pinTotal: 1615, pinReady: 1615, engineVersion: 2)
         ready.bytesUsed = 672_843_418
         var uploading = ready; uploading.queued = 3; uploading.uploading = 1
         uploading.speed = 2_411_724; uploading.bytesTransferred = 148_897_792
         uploading.transferItems = [
-            transfer("7f1c0c1e-0000-4a11-9000-000000000011", "figures/Fig2_draft.ai", state: "uploading", bytes: 31_457_280, total: 52_428_800),
-            transfer("7f1c0c1e-0000-4a11-9000-000000000012", "notes/meeting-11-28.md", state: "queued", bytes: 0, total: 18_240),
-            transfer("7f1c0c1e-0000-4a11-9000-000000000013", "data/session03.h5", state: "queued", bytes: 0, total: 734_003_200),
-            transfer("7f1c0c1e-0000-4a11-9000-000000000014", "figures/Fig3.pdf", state: "queued", bytes: 0, total: 2_411_724)
+            transfer("7f1c0c1e-0000-4a11-9000-000000000011", "assets/banner-draft.png", state: "uploading", bytes: 31_457_280, total: 52_428_800),
+            transfer("7f1c0c1e-0000-4a11-9000-000000000012", "notes/meeting.md", state: "queued", bytes: 0, total: 18_240),
+            transfer("7f1c0c1e-0000-4a11-9000-000000000013", "assets/product-demo.mov", state: "queued", bytes: 0, total: 734_003_200),
+            transfer("7f1c0c1e-0000-4a11-9000-000000000014", "docs/project-plan.pdf", state: "queued", bytes: 0, total: 2_411_724)
         ]
         var offline = ready; offline.online = false; offline.queued = 2
         offline.transferItems = Array(uploading.transferItems.suffix(2))
         var full = ready; full.outOfSpace = true; full.spaceShortfallBytes = 1_288_490_188
         var downloading = ready; downloading.pinTotal = 10; downloading.pinReady = 8
-        downloading.missingPins = ["figures/Fig2_draft.ai", "data/session03.h5"]
+        downloading.missingPins = ["assets/banner-draft.png", "assets/product-demo.mov"]
         var nothingKept = ready; nothingKept.pinTotal = 0; nothingKept.pinReady = 0
         let failed = MountSnapshot(phase: .failed, message: "连不上服务器。请检查网络，或确认在“终端”里用同一个 SSH 别名能连上。", engineVersion: 2)
         let states: [(String, MountSnapshot, Int)] = [
@@ -124,21 +124,21 @@ enum UIPreviewRenderer {
         try render(MenuBarPanel(model: AppModel(previewProfiles: [], snapshots: [:])), size: CGSize(width: 360, height: 170),
                    to: output.appendingPathComponent("menubar-empty.png"))
 
-        let item = conflict("92a85ddc-4da0-4a11-9000-000000000002", "notes/methods.md", serverSize: 18_240, mineSize: 18_911,
+        let item = conflict("92a85ddc-4da0-4a11-9000-000000000002", "notes/handoff.md", serverSize: 18_240, mineSize: 18_911,
                             serverTime: 1_795_390_000, mineTime: 1_795_410_000)
         var conflicted = ready; conflicted.conflicts = 1; conflicted.transferItems = [item]
         let text = sample(
-            "# 方法\n\n## 数据采集\n被试在隔音室内聆听 153 段自然声音，每段 2 秒。\n采样率 2000 Hz，在线参考电极为右侧乳突。\n\n## 统计方法\n对每个电极计算分半信度，并用置换检验（1000 次）估计显著性。\n多重比较采用 FDR 校正，q < 0.05。\n",
-            "# Methods\n\n## Data acquisition\nParticipants heard 153 natural sounds, two seconds each, in a soundproof booth.\nSampling rate: 2000 Hz. Online reference: right mastoid.\n\n## Statistical methods\nWe calculated split-half reliability for each electrode and estimated significance using 1000 permutations.\nMultiple comparisons: FDR correction, q < 0.05.\n")
+            "# 项目交接\n\n## 交付文件\n将最终图片导出为 PNG，统一放在 assets/final/。\n在项目计划中标出本次交付的版本。\n\n## 后续安排\n把项目链接附在交接说明里。\n请接手的同事确认可以打开这些文件。\n",
+            "# Project handoff\n\n## Deliverables\nExport the final images as PNG and place them in assets/final/.\nRecord the delivery version in the project plan.\n\n## Next steps\nAdd the project links to the handoff note.\nAsk the next owner to confirm they can open the files.\n")
         func merge(missingServer: [String] = [], missingMine: [String] = []) -> ConflictMerge {
-            ConflictMerge(text: text, summary: sample("合并后的文件保留了服务器上的版本新增的“统计方法”一节，也保留了这台 Mac 上的版本改写过的“数据采集”一节。", "The draft keeps the statistical methods from the server and the acquisition details from this Mac."),
-                          notes: [sample("服务器上的版本新增了“统计方法”，这台 Mac 上的版本补充了“采样率”一行。", "The server added statistical methods. The local version added the sampling rate.")],
+            ConflictMerge(text: text, summary: sample("合并后的文件保留了服务器上的版本新增的“后续安排”一节，也保留了这台 Mac 上的版本改写过的“交付文件”一节。", "The draft keeps the next steps from the server and the delivery details from this Mac."),
+                          notes: [sample("服务器上的版本新增了“后续安排”，这台 Mac 上的版本补充了“导出格式”一行。", "The server added next steps. The local version added the export format.")],
                           missingFromServer: missingServer, missingFromServerCount: missingServer.count,
                           missingFromMine: missingMine, missingFromMineCount: missingMine.count, provider: .claude)
         }
         let scenes: [(String, ConflictMergeState)] = [
             ("merge-loading", .loading), ("merge-ready", .ready(merge())),
-            ("merge-missing-lines", .ready(merge(missingServer: ["多重比较采用 Bonferroni 校正。"], missingMine: ["采样率 1000 Hz。", "在线参考电极为左侧乳突。"]))),
+            ("merge-missing-lines", .ready(merge(missingServer: ["在周五前把交接说明发给团队。"], missingMine: ["另外导出一份低分辨率预览。", "预览放在 assets/previews/。"]))),
             ("merge-failed", .failed("Claude 在 180 秒内没有回复，这次没有得到结果。请检查网络后再试。"))
         ]
         for (name, state) in scenes {
@@ -151,12 +151,12 @@ enum UIPreviewRenderer {
         let model = AppModel(previewProfiles: [profile], snapshots: [profile.id: conflicted])
         let enabled = model.settings.aiAdvice
         model.settings.setAIAdvice(true)
-        let side = ConflictEvidence.Side(path: "notes/methods.md", size: 18_240, modifiedAt: 1_795_390_000, complete: true, text: "a\n")
+        let side = ConflictEvidence.Side(path: "notes/handoff.md", size: 18_240, modifiedAt: 1_795_390_000, complete: true, text: "a\n")
         var mine = side; mine.text = "b\n"; mine.path = item.conflictCopy?.path ?? ""
         model.previewSet(advice: [item.id: .ready(ConflictAdvice(recommendation: .keepBoth, confidence: .high,
             summary: sample("建议两个都留着，或者让 AI 把两个版本合在一起。两边各有对方没有的内容。", "Keep both versions or review a merged draft. Each version contains unique details."),
-            reasons: [sample("服务器上的版本多出 12 行，集中在“统计方法”。", "The server has 12 additional lines on statistical methods."), sample("这台 Mac 上的版本多出 9 行，集中在“数据采集”。", "This Mac has 9 additional lines on data acquisition.")], source: .ai(.claude)))],
-                         evidence: [item.id: ConflictEvidence(path: "notes/methods.md", kind: "upload", isDirectory: false, server: side, mine: mine,
+            reasons: [sample("服务器上的版本多出 12 行，集中在“后续安排”。", "The server has 12 additional lines on next steps."), sample("这台 Mac 上的版本多出 9 行，集中在“交付文件”。", "This Mac has 9 additional lines on deliverables.")], source: .ai(.claude)))],
+                         evidence: [item.id: ConflictEvidence(path: "notes/handoff.md", kind: "upload", isDirectory: false, server: side, mine: mine,
                                                               comparison: .different, allowsKeepLocal: true)])
         try render(RecoveryPanel(model: model, profile: profile), size: CGSize(width: 720, height: 600),
                    to: output.appendingPathComponent("recovery-merge-offered.png"))
@@ -191,18 +191,18 @@ enum UIPreviewRenderer {
     private static func scenes(_ profile: ConnectionProfile) -> [Scene] {
         var cached: [String: Bool] = [:]
         for index in 0..<1542 { cached["file\(index).ai"] = true }
-        var paused = MountSnapshot(phase: .mounted, mountPath: "/tmp/harborleaf-preview/Lab", online: false, paused: true,
+        var paused = MountSnapshot(phase: .mounted, mountPath: "/tmp/harborleaf-preview/Project", online: false, paused: true,
                                    initialized: true, identityBlocked: true, pinTotal: 1615, pinReady: 1615, engineVersion: 2)
         paused.cached = cached
         let items = [
-            conflict("43d42e12-6240-4a11-9000-000000000001", "previews/Fig4.png", serverSize: 961_063, mineSize: 958_112, serverTime: 1_795_400_000, mineTime: 1_795_300_000),
-            conflict("92a85ddc-4da0-4a11-9000-000000000002", "notes/methods.md", serverSize: 18_240, mineSize: 18_911, serverTime: 1_795_390_000, mineTime: 1_795_410_000),
-            conflict("534e07de-b520-4a11-9000-000000000003", "data/summary.csv", serverSize: 40_112, mineSize: 40_112, serverTime: 1_795_380_000, mineTime: 1_795_370_000),
+            conflict("43d42e12-6240-4a11-9000-000000000001", "assets/cover.png", serverSize: 961_063, mineSize: 958_112, serverTime: 1_795_400_000, mineTime: 1_795_300_000),
+            conflict("92a85ddc-4da0-4a11-9000-000000000002", "notes/handoff.md", serverSize: 18_240, mineSize: 18_911, serverTime: 1_795_390_000, mineTime: 1_795_410_000),
+            conflict("534e07de-b520-4a11-9000-000000000003", "docs/budget.csv", serverSize: 40_112, mineSize: 40_112, serverTime: 1_795_380_000, mineTime: 1_795_370_000),
             conflict("c8213d96-1390-4a11-9000-000000000004", "drafts/old_outline.txt", kind: "delete", serverSize: 2_210, mineSize: 0, serverTime: 1_795_420_000, mineTime: 0)
         ]
         var pausedConflicts = paused
         pausedConflicts.conflicts = 2; pausedConflicts.transferItems = Array(items.prefix(2)); pausedConflicts.queued = 3
-        var conflicts = MountSnapshot(phase: .mounted, mountPath: "/tmp/harborleaf-preview/Lab", online: true, initialized: true,
+        var conflicts = MountSnapshot(phase: .mounted, mountPath: "/tmp/harborleaf-preview/Project", online: true, initialized: true,
                                       pinTotal: 1615, pinReady: 1615, conflicts: 4, transferItems: items, engineVersion: 2)
         conflicts.cached = cached
         var healthy = conflicts
@@ -217,9 +217,9 @@ enum UIPreviewRenderer {
                     summary: "建议用服务器上的版本。两张图大小接近，服务器上的版本改得更晚，这台 Mac 上的版本会保留为副本。",
                     reasons: ["这是图片文件，AI 只能看到大小和修改时间，看不到画面内容。", "服务器上的版本比这台 Mac 上的晚一天修改。"], source: claude)),
                 items[1].id: .ready(ConflictAdvice(recommendation: .keepBoth, confidence: .high,
-                    summary: "建议两个都留着再手动合并。服务器上的版本新增了“统计方法”一节，这台 Mac 上的版本改写了“数据采集”一节，两边各有对方没有的内容。",
-                    reasons: [sample("服务器上的版本多出 12 行，集中在“统计方法”。", "The server has 12 additional lines on statistical methods."), sample("这台 Mac 上的版本多出 9 行，集中在“数据采集”。", "This Mac has 9 additional lines on data acquisition.")], source: claude)),
-                items[2].id: .ready(ConflictAdvisor.localAdvice(ConflictEvidence(path: "data/summary.csv", kind: "upload", isDirectory: false,
+                    summary: "建议两个都留着再手动合并。服务器上的版本新增了“后续安排”一节，这台 Mac 上的版本改写了“交付文件”一节，两边各有对方没有的内容。",
+                    reasons: [sample("服务器上的版本多出 12 行，集中在“后续安排”。", "The server has 12 additional lines on next steps."), sample("这台 Mac 上的版本多出 9 行，集中在“交付文件”。", "This Mac has 9 additional lines on deliverables.")], source: claude)),
+                items[2].id: .ready(ConflictAdvisor.localAdvice(ConflictEvidence(path: "docs/budget.csv", kind: "upload", isDirectory: false,
                     server: nil, mine: nil, comparison: .identical, allowsKeepLocal: true))!),
                 items[3].id: .loading(usingAI: true)
             ]),

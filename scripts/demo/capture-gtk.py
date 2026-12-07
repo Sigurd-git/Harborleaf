@@ -44,7 +44,7 @@ def render(application, locale, temp):
     zh = locale == "zh"
     store = ProfileStore(temp / locale)
     connection = Connection("3946690f-e2fe-4a21-b822-ded65a7c8dd3",
-                            "实验室文件" if zh else "Lab files", Path("/data/Harborleaf/Lab"))
+                            "项目文件" if zh else "Project Files", Path("/data/Harborleaf/Project"))
     store.save([connection])
     save_json(store.settings, {"language": "zh-Hans" if zh else "en", "ai_enabled": True})
     window = app.MainWindow(application, store, ExampleService(), temp)
@@ -54,32 +54,32 @@ def render(application, locale, temp):
     folder.mkdir(parents=True, exist_ok=True)
     editor = dialogs.ConnectionDialog(window, window.t)
     editor.entries["name"].set_text(connection.name)
-    editor.entries["endpoint"].set_text("lab-server")
-    editor.entries["root"].set_text("/shared/papers")
+    editor.entries["endpoint"].set_text("team-server")
+    editor.entries["root"].set_text("/shared/project")
     capture(editor, folder / "connection.png")
     editor.destroy()
     window.mounted.add(connection.id)
     window.pages.set_current_page(1)
     for online, state in [(False, "queued"), (True, "uploading")]:
-        transfer = {"path": "notes/methods.md", "state": state, "tries": 1}
+        transfer = {"path": "notes/handoff.md", "state": state, "tries": 1}
         window.snapshots[connection.id] = {"online": online, "queued": int(not online), "uploading": int(online),
                                           "pinReady": 6, "pinTotal": 6, "transfers": [transfer]}
         window._redraw_status()
         capture(window, folder / ("uploading.png" if online else "offline.png"))
 
-    item = {"path": "notes/methods.md", "state": "conflict", "kind": "upload", "tries": 1,
-            "conflictOriginal": {"path": "notes/methods.md", "complete": True},
-            "conflictCopy": {"path": "notes/methods.local.md", "complete": True}}
+    item = {"path": "notes/handoff.md", "state": "conflict", "kind": "upload", "tries": 1,
+            "conflictOriginal": {"path": "notes/handoff.md", "complete": True},
+            "conflictCopy": {"path": "notes/handoff.local.md", "complete": True}}
     window.snapshots[connection.id].update(uploading=0, conflicts=1, transfers=[item])
     window._redraw_status()
     window.pages.set_current_page(2)
     capture(window, folder / "conflict.png")
 
-    local = "## 数据采集\n采样率为 2000 Hz。" if zh else "## Recording\nSample rate: 2000 Hz."
-    server = "## 统计方法\n采用 1000 次置换检验。" if zh else "## Statistics\nUse 1,000 permutations."
-    heading = "# 方法" if zh else "# Methods"
+    local = "## 交付文件\n将最终图片导出为 PNG。" if zh else "## Deliverables\nExport the final images as PNG."
+    server = "## 后续安排\n请接手的同事确认可以打开文件。" if zh else "## Next steps\nAsk the next owner to confirm access."
+    heading = "# 项目交接" if zh else "# Project handoff"
     source = conflicts.Evidence({}, (heading + "\n\n" + server).encode(), (heading + "\n\n" + local).encode())
-    summary = "合并稿保留采样率与统计方法。" if zh else "The draft keeps the sample rate and the statistical method."
+    summary = "合并稿保留了交付说明和后续安排。" if zh else "The draft keeps the delivery details and next steps."
     draft = conflicts.Draft("\n\n".join((heading, local, server)), summary, (), 0, 0)
 
     def capture_draft():

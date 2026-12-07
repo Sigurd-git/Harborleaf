@@ -19,15 +19,15 @@ const scenes = [
   {start:4, shot:'editor-filled-sftp', chapter:'SFTP', theme:'paper',
    category:text('Connection settings','连接设置'), title:text('Use your<br><em>SSH alias</em>','沿用你的<br><em>SSH</em> 别名'),
    body:text('Enter the alias that works in Terminal. Harborleaf reuses your keys and jump hosts.',
-             '填入终端里已经能连通的别名，沿用本机的密钥和跳板机。'), detail:'ssh lab-server',
+             '填入终端里已经能连通的别名，沿用本机的密钥和跳板机。'), detail:'ssh team-server',
    source:text('macOS · Connection settings','macOS · 连接设置'),
    caption:text('Test the connection, save it, then open the server folder.','测试成功后保存连接，再打开服务器文件夹。'),
    focus:[.50,.22,1.00]},
-  {start:10.2, shot:'finder-pin', lead:'finder-selected', chapter:'Finder', theme:'paper',
+  {start:10.2, shot:'finder-pin', lead:'finder-selected', illustrated:true, chapter:'Finder', theme:'paper',
    category:text('Offline files','离线文件'),title:text('Take a folder<br><em>with you</em>','把文件夹<br>带在身边'),
    body:text('In Finder, open the folder’s context menu and download it for offline use.',
              '在 Finder 里右键点文件夹，选择下载到这台 Mac 供断网使用。'),
-   source:text('macOS · Finder contextual menu','macOS · Finder 右键菜单'),
+   source:text('macOS · Finder menu illustration','macOS · Finder 右键菜单示意'),
    caption:text('Wait until every file you want to edit has finished downloading.','等需要编辑的文件全部下载完成，就可以离线使用。'),
    focus:[.67,.66,.61]},
   {start:16.6, shot:'main-offline', chapter:text('Offline editing','离线编辑'),theme:'dark',
@@ -50,8 +50,8 @@ const scenes = [
    caption:text('With AI suggestions enabled, you can ask Claude or ChatGPT to draft a text merge.','开启 AI 冲突建议后，可以请 Claude 或 ChatGPT 起草文本合并稿。'),focus:[.50,.36,.99]},
   {start:32.7, shot:'merge-ready', chapter:text('Merge review','核对合并稿'),theme:'dark',
    category:text('Your approval','由你确认'),title:text('Review before<br>you <em>save</em>','核对合并稿，<br>再决定保存'),
-   body:text('Check the recording rate from the local file and the statistics from the server before accepting the draft.',
-             '核对本机版的采样率，以及服务器版新增的统计方法，确认后再保存。'),
+   body:text('Review the local delivery details and the team’s next steps before saving the draft.',
+             '核对本机版的交付说明和服务器版的后续安排，确认后再保存。'),
    source:text('macOS · Merge preview','macOS · 合并预览'),
    caption:text('The original local version remains available as a separate file.','保存合并结果后，原来的本机版仍会保留为副本。'),focus:[.50,.34,.98]},
   {start:38.9, page:'outro', chapter:text('Get Harborleaf','获取 Harborleaf'),
@@ -80,11 +80,10 @@ function positionCamera(scene, local, still) {
   const showLead=scene.lead && !still && local<1.2;
   const shot = showLead ? scene.lead : scene.shot;
   const p=still ? 1 : showLead ? 0 : ease((local-(scene.lead ? 1.2 : .45))/1.25);
-  const panel = $('english-shot');
-  const illustrated = language === 'en' && scene.shot === 'finder-pin';
-  $('camera').hidden = illustrated;
-  if (panel) panel.hidden = !illustrated;
-  if (illustrated) {
+  const panel = $('finder-shot');
+  $('camera').hidden = Boolean(scene.illustrated);
+  panel.hidden = !scene.illustrated;
+  if (scene.illustrated) {
     if (panel.dataset.shot !== shot) {
       panel.contentWindow.showPanel(shot);
       panel.dataset.shot = shot;
@@ -126,30 +125,29 @@ function render(time, still='') {
     $('title').innerHTML=scene.title+period;
     $('description').textContent=scene.body;
     $('detail').textContent=scene.detail||'';
-    $('source').textContent = scene.source + (language === 'en' && scene.shot === 'finder-pin' ? ' illustration' : '');
+    $('source').textContent = scene.source;
     positionCamera(scene,local,Boolean(still));
   }
 }
 window.render=render;
 async function loadStage() {
+  const panel = document.createElement('iframe');
+  panel.id = 'finder-shot';
+  panel.title = text('Finder menu illustration', 'Finder 右键菜单示意');
+  const loaded = new Promise(resolve => panel.addEventListener('load', resolve, {once:true}));
+  panel.src = 'mac-panels.html?lang=' + language;
+  panel.hidden = true;
+  $('plate').append(panel);
+  await loaded;
+  if (typeof panel.contentWindow.showPanel !== 'function') throw new Error('Finder artwork did not load');
   if (language === 'en') {
-    const panel = document.createElement('iframe');
-    panel.id = 'english-shot';
-    panel.title = 'English macOS workflow illustrations';
-    const loaded = new Promise(resolve => panel.addEventListener('load', resolve, {once:true}));
-    panel.src = 'mac-panels.en.html';
-    panel.hidden = true;
-    $('plate').append(panel);
-    await loaded;
-    if (typeof panel.contentWindow.showPanel !== 'function') throw new Error('English artwork did not load');
     const panelText = Array.from(panel.contentDocument.querySelectorAll('section'), section => section.textContent);
     const copy = [...Object.values(cover), ...Object.values(outro), ...scenes.flatMap(Object.values),
                   $('language-label').textContent, ...panelText];
     const untranslated = copy.find(value => typeof value === 'string' && /\p{Script=Han}/u.test(value));
     if (untranslated) throw new Error('Chinese text in the English demo: ' + untranslated.trim());
-    await Promise.all(Array.from(panel.contentDocument.images, image => image.decode()));
   }
-  const nativeScenes = scenes.filter(scene => language !== 'en' || scene.shot !== 'finder-pin');
+  const nativeScenes = scenes.filter(scene => !scene.illustrated);
   const images = new Set(nativeScenes.flatMap(scene => [scene.shot, scene.lead].filter(Boolean)));
   const directory = language === 'en' ? 'native/en/' : 'native/';
   await Promise.all([...images].map(async name => {

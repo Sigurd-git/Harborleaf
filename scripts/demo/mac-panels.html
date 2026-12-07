@@ -7,11 +7,11 @@
   <link rel="stylesheet" href="mac-panels.css">
 </head>
 <body>
-  <!-- Finder belongs to macOS. The English menu here illustrates the Finder extension actions. -->
+  <!-- Finder belongs to macOS. This bilingual menu illustrates the Finder extension actions. -->
   <section id="finder" hidden>
-    <header><div class="lights"><i></i><i></i><i></i></div><h1>Lab Files</h1></header>
+    <header><div class="lights"><i></i><i></i><i></i></div><h1>Project Files</h1></header>
     <div class="folders">
-      <div><i></i><span>data</span></div><div><i></i><span>figures</span></div>
+      <div><i></i><span>assets</span></div><div><i></i><span>docs</span></div>
       <div><i></i><span>notes</span></div><div class="selected"><i></i><span>previews</span></div>
     </div>
     <div class="menu" hidden>
@@ -23,10 +23,22 @@
     </div>
   </section>
   <script>
+    const params = new URLSearchParams(location.search);
+    if (params.get('lang') === 'zh') {
+      document.documentElement.lang = 'zh-CN';
+      document.querySelector('h1').textContent = '项目文件';
+      const labels = ['快速查看', '拷贝', '共享…', '状态：打开时下载',
+        '下载到这台 Mac，断网也能用', '停止保留在这台 Mac', '释放这台 Mac 上的空间',
+        '立即同步', '永久删除…'];
+      document.querySelectorAll('.menu > div').forEach((row, index) => {
+        row.textContent = labels[index];
+      });
+    }
     window.showPanel = function (shot) {
       document.getElementById('finder').hidden = false;
       document.querySelector('.menu').hidden = shot !== 'finder-pin';
     };
+    if (params.has('shot')) window.showPanel(params.get('shot'));
   </script>
 </body>
 </html>

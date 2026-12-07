@@ -58,7 +58,7 @@ html:lang(zh) #description { font-size:25px;line-height:1.62; }
   background-color:var(--well);background-image:radial-gradient(#7d9d8c 0.8px,transparent 1px);background-size:9px 9px;
 }
 #camera { position:absolute;top:0;left:0;transform-origin:left top; }
-#english-shot { position:absolute;left:50%;top:50%;width:640px;height:362px;border:0;border-radius:8px;background:white;box-shadow:0 8px 22px #173d3840,0 0 0 1px #83998c8c; }
+#finder-shot { position:absolute;left:50%;top:50%;width:640px;height:362px;border:0;border-radius:8px;background:white;box-shadow:0 8px 22px #173d3840,0 0 0 1px #83998c8c; }
 #shot { display:block;width:100%;height:100%;border-radius:5px;box-shadow:0 12px 30px -8px #173d3880,0 0 0 1px #83998c8c; }
 #source { position:absolute;right:0;top:471px;font:19px/1.45 var(--sans);color:var(--sub); }
 #language-button { position:absolute;left:0;top:740px;display:inline-flex;align-items:center;gap:8px;padding:5px 14px;border:1px solid #7f9f92;border-radius:5px;background:#123f40;color:#fff8ec;font:600 16px/22px var(--sans); }

@@ -22,15 +22,15 @@ Follow the macOS workflow from connection settings and the Finder menu through o
 
 ### Reuse your SSH configuration
 
-Create an SFTP connection, choose the option to use this computer’s SSH settings, and enter an alias that already works in your terminal, such as `lab-server`. Harborleaf reuses your account, keys, jump hosts, and active SSH master connection.
+Create an SFTP connection, choose the option to use this computer’s SSH settings, and enter an alias that already works in your terminal, such as `team-server`. Harborleaf reuses your account, keys, jump hosts, and active SSH master connection.
 
-![The macOS connection editor uses the existing SSH alias lab-server for an SFTP folder.](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/connection.png)
+![The macOS connection editor uses the existing SSH alias team-server for an SFTP folder.](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/connection.png)
 
 ### Take a folder with you in Finder
 
 Right-click a file or folder and choose **Download to This Mac for Offline Use**. Finder badges show download and upload status. Wait for the download to finish before taking your Mac offline.
 
-![The macOS Finder menu highlights Download to This Mac for Offline Use.](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/finder.png)
+![An illustration of the macOS Finder menu highlights Download to This Mac for Offline Use.](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/finder.png)
 
 ### Keep editing offline
 
@@ -40,9 +40,9 @@ Open, edit, and save downloaded files as usual. Your changes stay on the compute
 
 ### Review both versions before merging
 
-Harborleaf keeps both the server and local versions. If you want help, enable **AI Conflict Suggestions** (off by default) and use your signed-in Claude or ChatGPT account to draft a text merge. In the example, the draft keeps the sample rate from the local note and the statistical method added on the server. Review the draft before accepting it. The original local version remains as a separate copy after saving.
+Harborleaf keeps both the server and local versions. If you want help, enable **AI Conflict Suggestions** (off by default) and use your signed-in Claude or ChatGPT account to draft a text merge. In the example, the draft keeps the local delivery details and the next steps added on the server. Review the draft before accepting it. The original local version remains as a separate copy after saving.
 
-![The macOS merge preview shows the sample rate and statistical method in the combined draft.](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/conflict.png)
+![The macOS merge preview shows the delivery details and next steps in the combined handoff draft.](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/conflict.png)
 
 ## Current release
 
