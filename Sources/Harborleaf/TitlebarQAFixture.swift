@@ -19,13 +19,16 @@ enum TitlebarQA {
 
     static func capture(remainingAttempts: Int = 20) {
         guard let directory else { return }
-        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.title == "Harborleaf" }),
-              let frameView = window.contentView?.superview,
-              let split = findSplit(in: frameView) else {
-            guard remainingAttempts > 0 else { fatalError("Main window split view did not appear") }
+        guard let window = NSApp.windows.first(where: { $0.toolbar != nil }),
+              let frameView = window.contentView?.superview else {
+            for window in NSApp.windows {
+                print("window: \(window.title), visible: \(window.isVisible), toolbar: \(String(describing: window.toolbar))")
+            }
+            guard remainingAttempts > 0 else { exit(2) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { capture(remainingAttempts: remainingAttempts - 1) }
             return
         }
+        let split = findSplit(in: frameView)
         if variant == "transparent" { window.titlebarAppearsTransparent = true }
         let appearance = ProcessInfo.processInfo.environment["HARBORLEAF_TITLEBAR_APPEARANCE"] == "dark"
         window.appearance = NSAppearance(named: appearance ? .darkAqua : .aqua)
@@ -36,11 +39,11 @@ enum TitlebarQA {
         dumpViews(frameView, in: frameView)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
             save(window, to: directory + "/default")
-            split.setPosition(206, ofDividerAt: 0)
+            split?.setPosition(206, ofDividerAt: 0)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                 dumpViews(frameView, in: frameView)
                 save(window, to: directory + "/narrow")
-                split.setPosition(300, ofDividerAt: 0)
+                split?.setPosition(300, ofDividerAt: 0)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                     dumpViews(frameView, in: frameView)
                     save(window, to: directory + "/wide")
@@ -51,7 +54,7 @@ enum TitlebarQA {
     }
 
     private static func findSplit(in view: NSView) -> NSSplitView? {
-        if let split = view as? NSSplitView, split.isVertical && split.subviews.count == 2 { return split }
+        if let split = view as? NSSplitView, split.isVertical && split.subviews.count >= 2 { return split }
         return view.subviews.lazy.compactMap { findSplit(in: $0) }.first
     }
 

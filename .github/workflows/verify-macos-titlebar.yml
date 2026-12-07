@@ -20,7 +20,7 @@ jobs:
         run: |
           sw_vers
           xcodebuild -version
-          sed '/# A clean environment/,$d' scripts/render-ui-previews.sh > scripts/titlebar-qa-setup.sh
+          sed -e '/# A clean environment/,$d' -e '/<key>LSUIElement<\/key>/d' scripts/render-ui-previews.sh > scripts/titlebar-qa-setup.sh
           bash scripts/titlebar-qa-setup.sh "$PWD/.test-work/ui/titlebar"
       - name: Capture titlebar and sidebar through the app scene
         run: |
@@ -30,7 +30,8 @@ jobs:
               dest="$RUNNER_TEMP/titlebar/$variant/$appearance"
               mkdir -p "$dest"
               HARBORLEAF_TITLEBAR_QA="$dest" HARBORLEAF_TITLEBAR_VARIANT="$variant" HARBORLEAF_TITLEBAR_APPEARANCE="$appearance" \
-                "$bin" -ApplePersistenceIgnoreState YES -harborleafLanguage en > "$dest/geometry.txt" 2>&1
+                "$bin" -ApplePersistenceIgnoreState YES -harborleafLanguage en > "$dest/geometry.txt" 2>&1 || { cat "$dest/geometry.txt"; exit 1; }
+              cat "$dest/geometry.txt"
             done
           done
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
