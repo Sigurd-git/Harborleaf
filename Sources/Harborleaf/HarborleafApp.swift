@@ -35,7 +35,11 @@ enum HarborleafLauncher {
 
 struct HarborleafApp: App {
     @NSApplicationDelegateAdaptor(HarborleafAppDelegate.self) private var appDelegate
+    #if DEBUG
+    @StateObject private var model = TitlebarQA.model()
+    #else
     @StateObject private var model = AppModel()
+    #endif
     @AppStorage(HarborleafLanguage.preferenceKey) private var language = HarborleafLanguage.defaultLanguage
 
     private var L: HarborleafLocalizer { HarborleafLocalizer(language: language) }
@@ -45,6 +49,12 @@ struct HarborleafApp: App {
             MainView(model: model)
                 .harborleafLanguage(language)
                 .onAppear {
+                    #if DEBUG
+                    if TitlebarQA.directory != nil {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { TitlebarQA.capture() }
+                        return
+                    }
+                    #endif
                     appDelegate.model = model
                     model.start()
                 }

@@ -1,0 +1,41 @@
+name: Verify macOS titlebar alignment
+on:
+  push:
+    branches: [qa/macos-titlebar-alignment]
+permissions:
+  contents: read
+jobs:
+  capture:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-26]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Build the isolated native window fixture
+        run: |
+          sw_vers
+          xcodebuild -version
+          sed '/# A clean environment/,$d' scripts/render-ui-previews.sh > scripts/titlebar-qa-setup.sh
+          bash scripts/titlebar-qa-setup.sh "$PWD/.test-work/ui/titlebar"
+      - name: Capture titlebar and sidebar through the app scene
+        run: |
+          bin="$PWD/.build/ui-render/HarborleafRender.app/Contents/MacOS/Harborleaf"
+          for variant in baseline hidden transparent; do
+            for appearance in light dark; do
+              dest="$RUNNER_TEMP/titlebar/$variant/$appearance"
+              mkdir -p "$dest"
+              HARBORLEAF_TITLEBAR_QA="$dest" HARBORLEAF_TITLEBAR_VARIANT="$variant" HARBORLEAF_TITLEBAR_APPEARANCE="$appearance" \
+                "$bin" -ApplePersistenceIgnoreState YES -harborleafLanguage en > "$dest/geometry.txt" 2>&1
+            done
+          done
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        if: always()
+        with:
+          name: native-titlebar-${{ matrix.runner }}
+          path: ${{ runner.temp }}/titlebar
+          if-no-files-found: warn

@@ -22,6 +22,9 @@ struct MainView: View {
         } detail: {
             detail.background(Theme.canvas)
         }
+        #if DEBUG
+        .toolbarBackground(TitlebarQA.variant == "hidden" ? .hidden : .automatic, for: .windowToolbar)
+        #endif
         .navigationTitle("Harborleaf")
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
