@@ -130,6 +130,85 @@ final class AttachmentArchiveTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: f.file(.whatsapp, f.video)), Data("movie".utf8))
     }
 
+    func testRestoreRecreatesMissingFoldersAndReportsSameSizeConflicts() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        try f.make(.whatsapp, f.video, "original")
+        let remote = FixtureArchiveRemote(root: f.root.appendingPathComponent("remote"))
+        let lib = ArchiveLibrary(root: f.rootStore, home: f.home)
+        _ = try await lib.backup(f.rule(), identity: "test-target", remote: remote, now: f.now)
+        let rows = try await lib.records()
+        let row = try XCTUnwrap(rows.first)
+        let movie = f.file(.whatsapp, f.video)
+        try Data("different".dropLast().utf8).write(to: movie)
+        let collision = await lib.presence(row)
+        guard case .changed = collision else { return XCTFail("Same-size rewrite was marked as present") }
+        let folder = movie.deletingLastPathComponent()
+        try FileManager.default.removeItem(at: folder)
+        let absent = await lib.presence(row)
+        guard case .missing = absent else { return XCTFail("Missing folder was marked inaccessible") }
+        let other = f.root.appendingPathComponent("unrelated")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: false)
+        try FileManager.default.createSymbolicLink(at: folder, withDestinationURL: other)
+        do { try await lib.restore(row, remote: remote); XCTFail("Restore must reject a symlink parent") }
+        catch ArchiveError.unavailable {}
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: other.path).isEmpty)
+        try FileManager.default.removeItem(at: folder)
+        try await lib.restore(row, remote: remote)
+        XCTAssertEqual(try Data(contentsOf: movie), Data("original".utf8))
+        let reopened = ArchiveLibrary(root: f.rootStore, home: f.home)
+        let restored = await reopened.presence(row)
+        guard case .restored = restored else { return XCTFail("Restore status was not retained") }
+    }
+
+    func testRetriesManifestCommittedBeforeLosingItsResponse() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        try f.make(.whatsapp, f.video, "movie")
+        let remote = FixtureArchiveRemote(root: f.root.appendingPathComponent("remote"))
+        await remote.loseNextManifestResponse()
+        let lib = ArchiveLibrary(root: f.rootStore, home: f.home)
+        let first = try await lib.backup(f.rule(), identity: "test-target", remote: remote, now: f.now)
+        XCTAssertEqual(first.uploaded, 0)
+        XCTAssertTrue(first.issues.contains { $0.contains("video.mp4") })
+        let retry = try await lib.backup(f.rule(), identity: "test-target", remote: remote, now: f.now.addingTimeInterval(60))
+        XCTAssertEqual(retry.uploaded, 1)
+        let rows = try await lib.records()
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows.first?.archived, f.now)
+        XCTAssertEqual(try Data(contentsOf: f.file(.whatsapp, f.video)), Data("movie".utf8))
+    }
+
+    func testLateHardLinkPreventsReleaseAndPreservesOriginalPaths() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        try f.make(.wechat, f.image, "original")
+        let source = f.file(.wechat, f.image)
+        let second = f.file(.wechat, f.imageHD)
+        try FileManager.default.linkItem(at: source, to: second)
+        let remote = FixtureArchiveRemote(root: f.root.appendingPathComponent("remote"))
+        let lib = ArchiveLibrary(root: f.rootStore, home: f.home)
+        _ = try await lib.backup(f.rule(), identity: "test-target", remote: remote, now: f.now)
+        let rows = try await lib.records()
+        let row = try XCTUnwrap(rows.first)
+        let outside = f.root.appendingPathComponent("late-link")
+        let held = source.deletingLastPathComponent().appendingPathComponent(".harborleaf-held-" + row.id.uuidString)
+        let external = f.root.appendingPathComponent("external")
+        try FileManager.default.createDirectory(at: external, withIntermediateDirectories: false)
+        do {
+            _ = try await lib.release(row, remote: remote, external: external, canRelease: {
+                if FileManager.default.fileExists(atPath: held.path) {
+                    try? FileManager.default.linkItem(at: held, to: outside)
+                }
+                return true
+            }, checkExternal: false)
+            XCTFail("Late hard link must prevent release")
+        } catch ArchiveError.changed {}
+        XCTAssertEqual(try ArchiveFiles.file(source)?.links, 3)
+        XCTAssertEqual(try ArchiveFiles.file(second)?.key, try ArchiveFiles.file(outside)?.key)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: held.path))
+    }
+
     func testInterruptedReleaseReturnsItsHeldOriginalWithoutNetworkReads() async throws {
         let f = try Fixture()
         defer { f.cleanup() }
@@ -209,6 +288,7 @@ final class AttachmentArchiveTests: XCTestCase {
 
 private actor FixtureArchiveRemote: ArchiveRemote {
     let root: URL
+    private var dropManifestResponse = false
     init(root: URL) { self.root = root }
     func prepare() throws {
         for name in ["objects", "records"] {
@@ -219,6 +299,10 @@ private actor FixtureArchiveRemote: ArchiveRemote {
         let url = root.appendingPathComponent(path)
         if !FileManager.default.fileExists(atPath: url.path) { try FileManager.default.copyItem(at: source, to: url) }
         guard try ArchiveFiles.digest(url) == (sha, size) else { throw ArchiveError.checksum }
+        if dropManifestResponse, path.hasPrefix("records/") {
+            dropManifestResponse = false
+            throw URLError(.networkConnectionLost)
+        }
     }
     func fetch(_ path: String, into directory: URL) throws -> URL {
         let file = root.appendingPathComponent(path)
@@ -232,6 +316,7 @@ private actor FixtureArchiveRemote: ArchiveRemote {
             .compactMap { UUID(uuidString: ($0 as NSString).deletingPathExtension) }
     }
     func objectCount() -> Int { (try? FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("objects").path).count) ?? 0 }
+    func loseNextManifestResponse() { dropManifestResponse = true }
     func corruptObject(_ sha: String, with text: String = "corrupt") {
         try? Data(text.utf8).write(to: root.appendingPathComponent("objects/" + sha + ".bin"))
     }
