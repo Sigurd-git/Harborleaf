@@ -22,7 +22,7 @@ public actor ArchiveLibrary {
     private var attemptURL: URL { root.appendingPathComponent("last-attempt.json") }
     private var operations: URL { root.appendingPathComponent("releases", isDirectory: true) }
     private var observed: URL { root.appendingPathComponent("observed", isDirectory: true) }
-    private var returns: URL { root.appendingPathComponent("restored", isDirectory: true) }
+    private var restoredRecords: URL { root.appendingPathComponent("restored", isDirectory: true) }
     private struct Observation: Codable {
         let stamp: ArchiveStamp
         let recordID: UUID
@@ -86,7 +86,7 @@ public actor ArchiveLibrary {
             }
             guard checkedContents[record.id]?.matches == true else { return .changed }
             guard entries.count == urls.count else { return .missing }
-            let marker = returns.appendingPathComponent(record.id.uuidString + ".json")
+            let marker = restoredRecords.appendingPathComponent(record.id.uuidString + ".json")
             if (try? ArchiveFiles.file(marker)) != nil { return .restored }
             return .original
         } catch { return .inaccessible }
@@ -246,9 +246,11 @@ public actor ArchiveLibrary {
         try manager.setAttributes([.modificationDate: now], ofItemAtPath: folder.path)
         return target
     }
-    public func cachedPreview(_ row: ArchiveRecord, policy: ArchivePolicy, profile: ConnectionProfile) async throws -> URL? {
-        let identity = try await location(policy, profile).identity
-        try row.validate(identity)
+    public func cachedPreview(_ row: ArchiveRecord, policy: ArchivePolicy, profile: ConnectionProfile) throws -> URL? {
+        guard policy.connectionID == profile.id else { throw ArchiveError.invalid }
+        try row.validate(row.target)
+        let manifest = objects.appendingPathComponent(row.id.uuidString + ".json")
+        guard try ArchiveFiles.file(manifest) != nil, try readManifest(manifest) == row else { return nil }
         let folder = cache.appendingPathComponent(row.id.uuidString, isDirectory: true)
         guard try destinationParent(of: folder.appendingPathComponent(row.filename)) else { return nil }
         let target = folder.appendingPathComponent(row.filename)
@@ -448,7 +450,7 @@ public actor ArchiveLibrary {
         guard let last = try ArchiveFiles.file(held), sameContentStamp(last, stamp), last.links == 1,
               unlink(held.path) == 0 else { throw ArchiveError.changed }
         try manager.removeItem(at: journal)
-        try? manager.removeItem(at: returns.appendingPathComponent(row.id.uuidString + ".json"))
+        try? manager.removeItem(at: restoredRecords.appendingPathComponent(row.id.uuidString + ".json"))
         return stamp.blocks * 512
     }
 
@@ -598,7 +600,7 @@ public actor ArchiveLibrary {
         current.key == baseline.key && current.size == baseline.size && current.mtime == baseline.mtime && current.mnanos == baseline.mnanos
     }
     private func markRestored(_ row: ArchiveRecord) {
-        let url = returns.appendingPathComponent(row.id.uuidString + ".json")
+        let url = restoredRecords.appendingPathComponent(row.id.uuidString + ".json")
         try? protectedAtomicWrite(Data(), to: url)
     }
     private func readManifest(_ url: URL) throws -> ArchiveRecord {
