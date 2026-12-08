@@ -52,7 +52,7 @@ func claude(ctx context.Context, tool, dir string, r request) ([]byte, error) {
 	if model == "" {
 		model = "sonnet"
 	}
-	args := []string{"-p", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--tools", "", "--safe-mode",
+	args := []string{"-p", "--bare", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--tools", "", "--safe-mode",
 		"--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence", "--model", model,
 		"--system-prompt", r.system, "--json-schema", r.schema}
 	events, err := run(ctx, tool, dir, args, append(message, '\n'))
@@ -106,6 +106,7 @@ func claude(ctx context.Context, tool, dir string, r request) ([]byte, error) {
 func codex(ctx context.Context, tool, dir string, r request) ([]byte, error) {
 	args := []string{"exec", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "--ephemeral",
 		"--sandbox", "read-only", "--color", "never", "--json", "-c", `web_search="disabled"`}
+	args = append(args, "-c", `cli_auth_credentials_store="file"`, "-c", `model_provider="openai"`)
 	for _, feature := range []string{"shell_tool", "unified_exec", "unified_exec_tty", "code_mode_host", "apps", "plugins", "remote_plugin",
 		"multi_agent", "multi_agent_v2", "memories", "image_generation", "browser_use", "browser_use_external", "computer_use",
 		"in_app_browser", "sleep_tool", "view_image", "tool_suggest", "skill_search", "goals", "hooks"} {

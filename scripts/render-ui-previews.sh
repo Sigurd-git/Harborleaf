@@ -5,6 +5,7 @@
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 work="${1:?Usage: render-ui-previews.sh ABSOLUTE_WORK_UNDER_.test-work/ui/}"
+shift
 case "$work" in "$repo/.test-work/ui/"*) ;; *) echo 'Use an isolated .test-work/ui directory' >&2; exit 2;; esac
 cd "$repo"
 /usr/bin/swift build --product Harborleaf
@@ -35,4 +36,4 @@ PLIST
 /usr/bin/codesign --force --sign - "$app" >/dev/null
 # A clean environment keeps the settings screen's sign-in check independent of the calling shell.
 /usr/bin/env -i HOME="$HOME" USER="$USER" PATH="/usr/bin:/bin:/usr/sbin:/sbin" \
-  "$app/Contents/MacOS/Harborleaf" --render-ui "$work/out"
+  "$app/Contents/MacOS/Harborleaf" --render-ui "$work/out" "$@"

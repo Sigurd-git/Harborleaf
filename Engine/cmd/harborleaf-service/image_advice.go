@@ -42,12 +42,20 @@ func imageAdviceCommand(ctx context.Context, args []string, input io.Reader, out
 	}
 	// Three base64-encoded PNG previews, each at most 768 by 768, plus facts.
 	limited := &io.LimitedReader{R: input, N: 12 << 20}
-	var review imagecompare.Review
+	var request struct {
+		imagecompare.Review
+		Explicit *imagecompare.Review `json:"review"`
+		Guidance string               `json:"guidance"`
+	}
 	decoder := json.NewDecoder(limited)
-	if err := decoder.Decode(&review); err != nil || decoder.Decode(new(any)) != io.EOF || limited.N == 0 {
+	if err := decoder.Decode(&request); err != nil || decoder.Decode(new(any)) != io.EOF || limited.N == 0 {
 		return errors.New("invalid image review JSON")
 	}
-	result, err := imageadvice.Ask(ctx, *provider, *tool, *language, &review, *model)
+	review := request.Explicit
+	if review == nil {
+		review = &request.Review
+	}
+	result, err := imageadvice.AskWithGuidance(ctx, *provider, *tool, *language, review, *model, request.Guidance)
 	if err != nil {
 		return err
 	}
@@ -68,15 +76,16 @@ func textAdviceCommand(ctx context.Context, args []string, input io.Reader, outp
 		return errors.New("unexpected text-advice arguments")
 	}
 	var versions struct {
-		Server *string `json:"server"`
-		Local  *string `json:"local"`
+		Server   *string `json:"server"`
+		Local    *string `json:"local"`
+		Guidance string  `json:"guidance"`
 	}
 	decoder := json.NewDecoder(input)
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&versions) != nil || decoder.Decode(new(any)) != io.EOF || versions.Server == nil || versions.Local == nil {
 		return errors.New("invalid text review JSON")
 	}
-	result, err := imageadvice.Text(ctx, *provider, *tool, *language, *model, *versions.Server, *versions.Local, *merge)
+	result, err := imageadvice.TextWithGuidance(ctx, *provider, *tool, *language, *model, *versions.Server, *versions.Local, *merge, versions.Guidance)
 	if err != nil {
 		return err
 	}

@@ -26,20 +26,21 @@ import (
 )
 
 type configuration struct {
-	Version             int           `json:"version"`
-	VolumeID            string        `json:"volumeID"`
-	Identity            string        `json:"identity"`
-	StorePath           string        `json:"storePath"`
-	MountPath           string        `json:"mountPath"`
-	ExportName          string        `json:"exportName,omitempty"`
-	Token               string        `json:"token"`
-	ReadOnly            bool          `json:"readOnly"`
-	CacheBytes          int64         `json:"cacheBytes"`
-	MinFreeBytes        int64         `json:"minFreeBytes"`
-	DirectoryTTLSeconds int           `json:"directoryTTLSeconds"`
-	Transfers           int           `json:"transfers"`
-	ReadAheadBytes      int64         `json:"readAheadBytes,omitempty"`
-	Remote              remote.Config `json:"remote"`
+	Version              int           `json:"version"`
+	VolumeID             string        `json:"volumeID"`
+	Identity             string        `json:"identity"`
+	StorePath            string        `json:"storePath"`
+	MountPath            string        `json:"mountPath"`
+	ExportName           string        `json:"exportName,omitempty"`
+	Token                string        `json:"token"`
+	ReadOnly             bool          `json:"readOnly"`
+	IgnoreFinderMetadata bool          `json:"ignoreFinderMetadata,omitempty"`
+	CacheBytes           int64         `json:"cacheBytes"`
+	MinFreeBytes         int64         `json:"minFreeBytes"`
+	DirectoryTTLSeconds  int           `json:"directoryTTLSeconds"`
+	Transfers            int           `json:"transfers"`
+	ReadAheadBytes       int64         `json:"readAheadBytes,omitempty"`
+	Remote               remote.Config `json:"remote"`
 }
 type action struct {
 	Action       string           `json:"action"`
@@ -230,7 +231,7 @@ func runEngine(input io.Reader, flags *flag.FlagSet, args []string) (failure err
 			return e
 		}
 	}
-	opts := store.Options{Path: config.StorePath, Volume: config.VolumeID, Identity: config.Identity, RemoteKind: config.Remote.Kind, ReadOnly: config.ReadOnly, CacheBytes: config.CacheBytes, MinFreeBytes: config.MinFreeBytes, DirectoryTTL: time.Duration(config.DirectoryTTLSeconds) * time.Second, Transfers: config.Transfers, ReadAheadBytes: config.ReadAheadBytes}
+	opts := store.Options{Path: config.StorePath, Volume: config.VolumeID, Identity: config.Identity, RemoteKind: config.Remote.Kind, ReadOnly: config.ReadOnly, IgnoreFinderMetadata: config.IgnoreFinderMetadata && !*rebindSharedDirectory, CacheBytes: config.CacheBytes, MinFreeBytes: config.MinFreeBytes, DirectoryTTL: time.Duration(config.DirectoryTTLSeconds) * time.Second, Transfers: config.Transfers, ReadAheadBytes: config.ReadAheadBytes}
 	if *failpoint != "" {
 		opts.Failpoint = func(boundary string) {
 			if boundary == *failpoint {

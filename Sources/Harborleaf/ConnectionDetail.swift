@@ -322,6 +322,7 @@ struct ConnectionDetail: View {
             }
             if let snapshot, snapshot.conflicts > 0 {
                 let items = snapshot.transferItems.filter { $0.state == "conflict" }
+                ConflictGuidanceButton(model: model, profile: profile, snapshot: snapshot, items: items)
                 ForEach(items.prefix(100)) { item in
                     ConflictDetails(model: model, profile: profile, snapshot: snapshot, item: item)
                         .card(padding: 14)

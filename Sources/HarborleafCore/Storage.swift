@@ -317,8 +317,8 @@ public func protectedAtomicWrite(_ data: Data, to url: URL) throws {
 }
 
 public struct SecretStore {
-    private let service = "com.sigurd.harborleaf.credentials"
-    public init() {}
+    private let service: String
+    public init(service: String = "com.sigurd.harborleaf.credentials") { self.service = service }
     public func read(_ id: UUID) throws -> ConnectionSecret {
         var query = base(id)
         query[kSecReturnData as String] = true

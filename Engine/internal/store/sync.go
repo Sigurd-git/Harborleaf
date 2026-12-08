@@ -442,15 +442,35 @@ func (s *Store) execute(o *Operation) {
 		if o.Base.IsDir {
 			entries, err := b.List(ctx, o.Path)
 			if err != nil {
-				e = err
+				if missingRemoteEntry(err) {
+					e = s.finishDelete(o)
+				} else if errors.Is(err, remote.ErrConflict) {
+					s.conflict(ctx, b, o, err)
+					return
+				} else {
+					// Listing is read-only. A timeout or 5xx here is not an
+					// ambiguous DELETE and must not enter mutation recovery.
+					s.retry(o, err, false)
+					return
+				}
 				break
 			}
 			if len(entries) > 0 {
-				e = remote.ErrConflict
+				e = fmt.Errorf("服务器上的文件夹还包含内容: %w", remote.ErrConflict)
 				break
 			}
 			expected, e = b.Stat(ctx, o.Path)
 			if e != nil {
+				if missingRemoteEntry(e) {
+					e = s.finishDelete(o)
+				} else {
+					s.retry(o, e, false)
+					return
+				}
+				break
+			}
+			if !expected.IsDir {
+				e = remote.ErrConflict
 				break
 			}
 		}
@@ -460,12 +480,17 @@ func (s *Store) execute(o *Operation) {
 			_, e = s.db.Exec(`UPDATE ops SET base=? WHERE id=?`, encode(expected), o.ID)
 			s.mu.Unlock()
 			if e != nil {
-				break
+				s.retry(o, e, false)
+				return
 			}
 			o.Base = expected
 			e = deleter.DeleteDirectory(ctx, o.Path, &o.Base, o.ID)
 		} else {
 			e = b.Delete(ctx, o.Path, &expected)
+		}
+		if errors.Is(e, remote.ErrDirectoryDeleteNotStarted) {
+			s.retry(o, e, false)
+			return
 		}
 		s.hit("after-remote-mutation")
 		if e == nil || errors.Is(e, remote.ErrNotFound) {
@@ -728,7 +753,7 @@ func (s *Store) verifyResult(ctx context.Context, b remote.Backend, o *Operation
 			// Never replay a destructive mutation at that name on this ambiguity.
 			_, err = b.Stat(ctx, o.Path)
 			if err == nil {
-				return false, remote.ErrConflict
+				return false, fmt.Errorf("无法确认先前的删除结果，服务器上的项目已保留: %w", remote.ErrConflict)
 			}
 			if !missingRemoteEntry(err) {
 				return false, err
@@ -1537,6 +1562,20 @@ func (s *Store) resolve(id, resolution string, reviewed *imagePair, serverHash s
 		if e = s.enqueue(tx, n, "delete", o.Path, "", n.Base, 0); e != nil {
 			return e
 		}
+		var retryID string
+		if e = tx.QueryRow(`SELECT id FROM ops WHERE node=? AND kind='delete' AND path=? AND state='queued' ORDER BY rowid DESC LIMIT 1`, n.ID, o.Path).Scan(&retryID); e != nil {
+			return e
+		}
+		// The original subtree deletion still owns this replacement. A parent
+		// must wait for it, and a lost response must not replay it on a new item.
+		if _, e = tx.Exec(`INSERT INTO permanent_delete_ops(operation_id,sync_id) SELECT operation_id,? FROM permanent_delete_ops WHERE sync_id=?`, retryID, o.ID); e != nil {
+			return e
+		}
+		oldDependency, newDependency := encode(o.ID), encode(retryID)
+		if _, e = tx.Exec(`UPDATE ops SET depends=replace(depends,?,?) WHERE kind='delete' AND state IN ('queued','retry') AND id<>? AND instr(depends,?)>0`,
+			oldDependency, newDependency, retryID, oldDependency); e != nil {
+			return e
+		}
 		if _, e = tx.Exec(`UPDATE nodes SET deleted=1 WHERE id=?`, n.ID); e != nil {
 			return e
 		}
@@ -1699,6 +1738,9 @@ func (s *Store) Import(source, p string) error {
 		}
 		return nil
 	}
+	if s.ignoreFinderFile(info.Name(), false) {
+		return errors.New("此连接已启用忽略 Finder 的 .DS_Store 文件")
+	}
 	return s.importEntry(source, path.Join(p, info.Name()))
 }
 func (s *Store) importEntry(source, dest string) error {
@@ -1722,6 +1764,10 @@ func (s *Store) importEntry(source, dest string) error {
 				return e
 			}
 		}
+		return nil
+	}
+	// Importing a folder from Finder must still upload its ordinary files.
+	if s.ignoreFinderFile(dest, false) {
 		return nil
 	}
 	src, e := os.Open(source)

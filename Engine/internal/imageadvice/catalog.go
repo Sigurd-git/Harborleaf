@@ -45,7 +45,7 @@ func Catalog(ctx context.Context, provider, tool string) (*ModelCatalog, error) 
 	defer cancel()
 	var models []CatalogModel
 	if provider == "claude" {
-		args := []string{"-p", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json",
+		args := []string{"-p", "--bare", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json",
 			"--tools", "", "--safe-mode", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"}
 		request := []byte("{\"type\":\"control_request\",\"request_id\":\"catalog\",\"request\":{\"subtype\":\"initialize\"}}\n")
 		var events []byte
@@ -57,7 +57,7 @@ func Catalog(ctx context.Context, provider, tool string) (*ModelCatalog, error) 
 		primary, stop := context.WithTimeout(ctx, 9*time.Second)
 		models, err = codexModels(primary, tool, dir)
 		stop()
-		if err != nil && ctx.Err() == nil {
+		if err != nil && ctx.Err() == nil && os.Getenv("HARBORLEAF_AI_ISOLATED") != "1" {
 			// Some installations can read the CLI catalog even when the
 			// app-server cannot acquire its local database lock.
 			var data []byte
@@ -69,6 +69,12 @@ func Catalog(ctx context.Context, provider, tool string) (*ModelCatalog, error) 
 	}
 	if err != nil {
 		return nil, errCatalog
+	}
+	if os.Getenv("HARBORLEAF_AI_ISOLATED") == "1" && (provider == "claude" || os.Getenv("HARBORLEAF_CODEX_ACCOUNT_MODE") == "api") {
+		models, err = readVerifiedCatalog(ctx, provider, models)
+		if err != nil {
+			return nil, errCatalog
+		}
 	}
 	return &ModelCatalog{Models: models, Source: "cli"}, nil
 }
@@ -202,7 +208,11 @@ func (rpc catalogRPC) call(id int, method string, params any) (json.RawMessage, 
 func codexModels(ctx context.Context, tool, dir string) ([]CatalogModel, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd, err := providerCommand(ctx, tool, []string{"app-server"})
+	args := []string{"app-server"}
+	if os.Getenv("HARBORLEAF_AI_ISOLATED") == "1" {
+		args = append(args, "-c", `cli_auth_credentials_store="file"`, "-c", `model_provider="openai"`)
+	}
+	cmd, err := providerCommand(ctx, tool, args)
 	if err != nil {
 		return nil, errCatalog
 	}

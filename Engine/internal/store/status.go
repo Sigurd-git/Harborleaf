@@ -276,7 +276,7 @@ func (s *Store) Status() (Status, error) {
 		if n.Dir {
 			v = n.Enumerated
 			for _, child := range children[id] {
-				if rules[child] != excludePin && !isReady(child) {
+				if entry := nodes[child]; entry != nil && !s.ignoreFinderFile(entry.Name, entry.Dir) && rules[child] != excludePin && !isReady(child) {
 					v = false
 				}
 			}
@@ -286,7 +286,7 @@ func (s *Store) Status() (Status, error) {
 	}
 	status.MissingPins = []string{}
 	for id, n := range nodes {
-		pin := isPinned(id)
+		pin := !s.ignoreFinderFile(n.Name, n.Dir) && isPinned(id)
 		available := pin && isReady(id)
 		if pin {
 			status.PinTotal++

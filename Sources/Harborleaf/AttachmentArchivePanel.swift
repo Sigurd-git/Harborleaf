@@ -12,6 +12,10 @@ final class ArchiveController: ObservableObject {
         var message: String?
         var problem = false
         var busy = false
+        var activity: String?
+        var progress: ArchiveProgress?
+        var manualBackup = false
+        var backupQueued = false
         var retrieving: UUID?
         var previewVersion: [UUID: Int] = [:]
         var presence: [UUID: ArchivePresence] = [:]
@@ -22,6 +26,8 @@ final class ArchiveController: ObservableObject {
     private let paths: AppPaths
     private var workers: [UUID: ArchiveLibrary] = [:]
     private var thumbnailWork: (id: UUID, task: Task<Data?, Never>)?
+    private var backupTasks: [UUID: Task<Void, Never>] = [:]
+    private var queuedBackups: [UUID: ConnectionProfile] = [:]
 
     init(paths: AppPaths) { self.paths = paths }
     #if DEBUG
@@ -43,6 +49,7 @@ final class ArchiveController: ObservableObject {
             if let policy = try await store.policy() {
                 let rows = try await store.records(policy: policy, profile: profile)
                 let interrupted = try await store.interruptedReleases(policy: policy, profile: profile)
+                guard snapshots[id]?.busy != true else { return }
                 edit(id) { $0.policy = policy; $0.rows = rows; $0.interrupted = interrupted }
             }
             let attempt = try await store.lastAttempt()
@@ -67,22 +74,84 @@ final class ArchiveController: ObservableObject {
 
     func inspect(_ profile: ConnectionProfile) async {
         guard let policy = snapshots[profile.id]?.policy else { return }
-        await run(profile.id) { store in
-            let listing = try await store.scan(policy)
+        await run(profile.id, activity: label("正在预览候选…", "Finding backup candidates…")) { store in
+            let listing = try await self.withProgress(profile.id) { progress in
+                try await store.scan(policy, progress: progress)
+            }
             self.edit(profile.id) { $0.listing = listing }
             return nil
         }
     }
 
-    func backup(_ profile: ConnectionProfile, policy: ArchivePolicy) async {
-        await run(profile.id) { store in
-            let report = try await store.backup(policy, profile: profile, secret: self.credential(profile))
-            let summary = self.label("新归档 \(report.uploaded) 项 · 跳过未变化 \(report.unchanged) 项",
-                                     "\(report.uploaded) newly archived · \(report.unchanged) unchanged")
-            if !report.issues.isEmpty { throw ArchiveUINotice(message: summary + "\n" + report.issues.prefix(5).joined(separator: "\n")) }
-            return summary
+    func backupNow(_ profile: ConnectionProfile) {
+        let id = profile.id
+        if backupTasks[id] != nil {
+            // A scheduled pass is already scanning and backing up the same
+            // policy. Let the user take over that pass without duplicating it.
+            edit(id) { $0.manualBackup = true }
+        } else if snapshots[id]?.busy == true {
+            queuedBackups[id] = profile
+            edit(id) { $0.backupQueued = true }
+        } else if let policy = snapshots[id]?.policy {
+            startBackup(profile, policy: policy, manual: true)
         }
-        await load(profile)
+    }
+
+    func cancelBackup(_ id: UUID) {
+        if queuedBackups.removeValue(forKey: id) != nil { edit(id) { $0.backupQueued = false } }
+        backupTasks[id]?.cancel()
+        if backupTasks[id] != nil { edit(id) { $0.activity = self.label("正在停止备份…", "Stopping backup…"); $0.progress = nil } }
+    }
+
+    private func startBackup(_ profile: ConnectionProfile, policy: ArchivePolicy, manual: Bool) {
+        let id = profile.id
+        guard backupTasks[id] == nil, snapshots[id]?.busy != true else { return }
+        edit(id) {
+            $0.policy = policy; $0.manualBackup = manual; $0.backupQueued = false; $0.busy = true
+            $0.activity = label("正在准备备份…", "Getting ready to back up…")
+        }
+        backupTasks[id] = Task {
+            await run(id, activity: label("正在准备备份…", "Getting ready to back up…"), reserved: true) { store in
+                try Task.checkCancellation()
+                let secret = try self.credential(profile)
+                let report = try await self.withProgress(id) { progress in
+                    try await store.backup(policy, profile: profile, secret: secret, progress: progress)
+                }
+                let summary = report.uploaded == 0 && report.unchanged == 0 && report.issues.isEmpty
+                    ? self.label("没有文件符合归档规则。可以在归档设置中调整来源、日期或最小大小。",
+                                 "No files match the archive rules. Adjust the sources, age, or minimum size in Archive Settings.")
+                    : self.label("新归档 \(report.uploaded) 项 · 跳过未变化 \(report.unchanged) 项",
+                                 "\(report.uploaded) newly archived · \(report.unchanged) unchanged")
+                if !report.issues.isEmpty { throw ArchiveUINotice(message: summary + "\n" + report.issues.prefix(5).joined(separator: "\n")) }
+                return summary
+            }
+            backupTasks[id] = nil
+            edit(id) { $0.manualBackup = false }
+            await load(profile)
+        }
+    }
+
+    private func withProgress<T>(_ id: UUID, _ operation: (@escaping @Sendable (ArchiveProgress) -> Void) async throws -> T) async rethrows -> T {
+        let (events, continuation) = AsyncStream<ArchiveProgress>.makeStream()
+        let consumer = Task {
+            for await event in events {
+                edit(id) { snapshot in
+                    if case .saved(let row) = event {
+                        if !snapshot.rows.contains(where: { $0.id == row.id }) { snapshot.rows.insert(row, at: 0) }
+                    } else if backupTasks[id]?.isCancelled != true { snapshot.progress = event }
+                }
+            }
+        }
+        do {
+            let result = try await operation { continuation.yield($0) }
+            continuation.finish()
+            await consumer.value
+            return result
+        } catch {
+            continuation.finish()
+            await consumer.value
+            throw error
+        }
     }
 
     func tick(_ profiles: [ConnectionProfile]) async {
@@ -93,13 +162,16 @@ final class ArchiveController: ObservableObject {
             do {
                 guard let policy = try await store.policy() else { continue }
                 try await store.trimCache(hours: policy.cacheHours)
-                if policy.due(after: try await store.lastAttempt()) { await backup(profile, policy: policy) }
+                if snapshots[profile.id]?.policy == nil { await load(profile) }
+                if policy.due(after: try await store.lastAttempt()), snapshots[profile.id]?.busy != true {
+                    startBackup(profile, policy: policy, manual: false)
+                }
             } catch { edit(profile.id) { $0.message = error.localizedDescription; $0.problem = true } }
         }
     }
 
     func rebuild(_ profile: ConnectionProfile, policy: ArchivePolicy) async {
-        await run(profile.id) { store in
+        await run(profile.id, activity: label("正在从服务器重建索引…", "Rebuilding the index from the server…")) { store in
             let added = try await store.rebuild(policy, profile: profile, secret: self.credential(profile))
             return self.label("从服务器找回了 \(added) 条记录。", "Recovered \(added) records from the server.")
         }
@@ -172,7 +244,13 @@ final class ArchiveController: ObservableObject {
         await refreshPresence(row, profile: profile)
         await load(profile)
     }
-    func release(_ row: ArchiveRecord, profile: ConnectionProfile, policy: ArchivePolicy) async {
+    func clearPreview(_ row: ArchiveRecord, profile: ConnectionProfile, policy: ArchivePolicy) async {
+        await run(profile.id) { store in
+            let cleared = try await store.removeCachedPreview(row, policy: policy, profile: profile)
+            return cleared ? self.label("已清除临时预览副本。", "Temporary preview cleared.") : self.label("没有可清除的未修改预览副本。", "No unchanged temporary preview to clear.")
+        }
+    }
+    func release(_ row: ArchiveRecord, profile: ConnectionProfile, policy: ArchivePolicy, serverOnly: Bool = false) async {
         guard !row.source.isSessionSource else { return }
         let isClosed: @Sendable () async -> Bool = {
             await MainActor.run { NSRunningApplication.runningApplications(withBundleIdentifier: row.source.bundleID).isEmpty }
@@ -182,6 +260,14 @@ final class ArchiveController: ObservableObject {
                 $0.message = self.label("请先退出 \(row.source.title)，再移出原件。", "Quit \(row.source.title) before releasing the original.")
                 $0.problem = true
             }
+            return
+        }
+        if serverOnly {
+            await run(profile.id, activity: label("正在回读服务器文件并核验原件…", "Reading back the server copy and checking the original…")) { store in
+                _ = try await store.releaseKeepingServerOnly(row, policy: policy, profile: profile, secret: self.credential(profile), canRelease: isClosed)
+                return self.label("已移出本机原件，仍可从服务器放回原位。", "Local original removed. You can restore it from the server.")
+            }
+            await refreshPresence(row, profile: profile)
             return
         }
         let panel = NSOpenPanel()
@@ -216,14 +302,23 @@ final class ArchiveController: ObservableObject {
         var current = snapshots[id] ?? Snapshot()
         body(&current); snapshots[id] = current
     }
-    private func run(_ id: UUID, retrieving: UUID? = nil, _ operation: (ArchiveLibrary) async throws -> String?) async {
-        guard snapshots[id]?.busy != true else { return }
-        edit(id) { $0.busy = true; $0.retrieving = retrieving; $0.message = nil; $0.problem = false }
+    private func run(_ id: UUID, retrieving: UUID? = nil, activity: String? = nil, reserved: Bool = false,
+                     _ operation: (ArchiveLibrary) async throws -> String?) async {
+        guard reserved || snapshots[id]?.busy != true else { return }
+        edit(id) {
+            $0.busy = true; $0.retrieving = retrieving; $0.message = nil; $0.problem = false
+            $0.activity = activity ?? label("正在处理归档文件…", "Working on archive files…")
+        }
         thumbnailWork?.task.cancel()
-        defer { edit(id) { $0.busy = false; $0.retrieving = nil } }
+        defer {
+            edit(id) { $0.busy = false; $0.retrieving = nil; $0.activity = nil; $0.progress = nil }
+            if let profile = queuedBackups.removeValue(forKey: id) { backupNow(profile) }
+        }
         do {
             let result = try await operation(worker(id))
             edit(id) { $0.message = result }
+        } catch is CancellationError {
+            edit(id) { $0.message = label("已停止。已经归档的文件仍可在图库查看。", "Stopped. Completed backups are still in the gallery.") }
         } catch { edit(id) { $0.message = error.localizedDescription; $0.problem = true } }
     }
 }
@@ -249,7 +344,6 @@ struct AttachmentArchivePanel: View {
             HStack {
                 Label(text("附件归档", "Attachment Archive"), systemImage: "archivebox").font(.headline)
                 Spacer()
-                if view.busy { ProgressView().controlSize(.small) }
                 Button(view.policy == nil ? text("设置归档…", "Set Up Archive…") : text("归档设置…", "Archive Settings…")) {
                     draft = view.policy ?? ArchivePolicy()
                     settings = true
@@ -263,10 +357,30 @@ struct AttachmentArchivePanel: View {
                     Text(text("最近尝试：", "Last attempt: ") + date.formatted(date: .abbreviated, time: .shortened))
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                if view.busy {
+                    if case .fileBytes(_, _, _, _, let done, let size) = view.progress, size > 0 {
+                        ProgressView(value: Double(done), total: Double(size))
+                            .progressViewStyle(.linear)
+                            .accessibilityLabel(text("当前文件进度", "Current file progress"))
+                    }
+                    HStack(alignment: .top, spacing: 8) {
+                        if case .fileBytes = view.progress { EmptyView() } else { ProgressView().controlSize(.small) }
+                        Text(progressDescription).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if view.backupQueued {
+                    Text(text("已排队：当前归档操作结束后会开始手动备份。", "Queued: backup will start after the current archive operation."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Text(text("图库已有 \(view.rows.count) 条归档记录", "\(view.rows.count) records in the archive gallery"))
+                    .font(.caption).foregroundStyle(.secondary)
                 ViewThatFits(in: .horizontal) {
                     HStack { archiveActions(policy) }
                     VStack(alignment: .leading) { archiveActions(policy) }
                 }
+                Text(text("预览候选：按归档规则扫描这台 Mac，列出匹配文件，不上传。重建索引：从服务器读取归档清单，补回此图库缺失的记录，不改动原件或服务器文件。",
+                          "Preview Candidates scans this Mac for matching files without uploading. Rebuild Index reads the server manifests and adds missing gallery entries; it does not change originals or server files."))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 ForEach(view.interrupted) { row in
                     HStack {
                         Label(text("移出中断：", "Interrupted release: ") + row.filename, systemImage: "exclamationmark.triangle")
@@ -309,11 +423,44 @@ struct AttachmentArchivePanel: View {
         }
     }
 
+    private var progressDescription: String {
+        switch view.progress {
+        case .scanning(let source, let checked):
+            return text("正在扫描 \(source.title) · 已检查 \(checked) 项", "Scanning \(source.title) · \(checked) entries checked")
+        case .readingSessions(let source, let files):
+            return text("正在读取 \(source.title) 的 \(files) 个候选文件", "Reading \(files) candidate files from \(source.title)")
+        case .indexing(let count):
+            return text("找到 \(count) 项候选，正在检查哪些需要备份", "Found \(count) candidates; checking which need backup")
+        case .preparing:
+            return text("正在连接服务器并检查归档目录", "Connecting and checking the archive folder")
+        case .copying(let index, let total, let name, let bytes):
+            return text("正在读取 \(index)/\(total) · \(name)（\(DisplayFormat.bytes(bytes))）",
+                        "Reading \(index)/\(total) · \(name) (\(DisplayFormat.bytes(bytes)))")
+        case .sending(let index, let total, let name, let bytes):
+            return text("正在上传或核验 \(index)/\(total) · \(name)（\(DisplayFormat.bytes(bytes))）",
+                        "Uploading or verifying \(index)/\(total) · \(name) (\(DisplayFormat.bytes(bytes)))")
+        case .fileBytes(let index, let total, let name, let phase, let done, let size):
+            let verb: String
+            switch phase {
+            case .upload: verb = text("上传", "Uploading")
+            case .verify: verb = text("核验服务器副本", "Verifying server copy")
+            case .verifyStaged: verb = text("核验上传内容", "Verifying upload")
+            case .verifyFinal: verb = text("核验最终副本", "Verifying final copy")
+            }
+            let percent = Int(100 * Double(done) / Double(max(1, size)))
+            return "\(verb) · \(index)/\(total) · \(name) · \(DisplayFormat.bytes(done)) / \(DisplayFormat.bytes(size))（\(percent)%）"
+        default: return view.activity ?? text("正在处理归档文件…", "Working on archive files…")
+        }
+    }
+
     @ViewBuilder
     private func archiveActions(_ policy: ArchivePolicy) -> some View {
         Button { gallery = true } label: { Label(text("打开归档图库", "Open Archive Gallery"), systemImage: "square.grid.2x2") }
         Button(text("预览候选", "Preview Candidates")) { Task { await controller.inspect(profile) } }.disabled(view.busy)
-        Button(text("立即备份", "Back Up Now")) { Task { await controller.backup(profile, policy: policy) } }.disabled(view.busy)
+        Button(text("立即备份", "Back Up Now")) { controller.backupNow(profile) }.disabled(view.manualBackup || view.backupQueued)
+        if view.manualBackup || view.backupQueued {
+            Button(text("取消备份", "Cancel Backup")) { controller.cancelBackup(profile.id) }
+        }
         Button(text("重建索引", "Rebuild Index")) { Task { await controller.rebuild(profile, policy: policy) } }.disabled(view.busy)
     }
 

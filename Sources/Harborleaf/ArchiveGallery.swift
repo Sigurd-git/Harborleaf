@@ -108,13 +108,16 @@ struct ArchiveGallery: View {
         .alert(text("移出本机原件？", "Release the local original?"), isPresented: Binding(
             get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }
         ), presenting: confirmation) { row in
+            Button(text("移出原件，只留服务器副本", "Remove Original and Keep Server Copy"), role: .destructive) {
+                Task { await controller.release(row, profile: profile, policy: policy, serverOnly: true) }
+            }
             Button(text("选择另一块硬盘…", "Choose a Separate Disk…"), role: .destructive) {
                 Task { await controller.release(row, profile: profile, policy: policy) }
             }
             Button(text("取消", "Cancel"), role: .cancel) {}
         } message: { row in
-            Text(row.filename + "\n" + text("验证服务器和另一块硬盘上的副本后才会移出。之后可用「放回原位」恢复。",
-                                               "Harborleaf releases the original after verifying the server and separate-disk copies. You can restore it later."))
+            Text(row.filename + "\n" + text("将回读服务器文件并核对本机原件。只留服务器副本时，原聊天将无法直接打开附件；服务器副本丢失后无法恢复。也可先备份到另一块硬盘。",
+                                               "Harborleaf verifies the server copy and local original first. Keeping only the server copy removes access from the original chat until restored. Losing the server copy means losing the file. You can also back up to a separate disk first."))
         }
     }
 
@@ -202,6 +205,10 @@ struct ArchiveGallery: View {
             let date = (row.session?.started ?? row.modified).formatted(date: .abbreviated, time: .omitted)
             Text("\(row.source.title) · \(DisplayFormat.bytes(row.bytes)) · \(date)")
                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Text(row.source.isSessionSource
+                 ? text("会话原件不会自动移出。此处可清除临时预览，不删除会话历史。", "Session originals stay in their app. Clear a temporary preview without removing session history.")
+                 : text("缓存到期只清除临时预览。聊天原件会保留，直到你选择移出。", "Only temporary previews expire. The chat original stays until you remove it."))
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let session = row.session {
                 Text([session.project, session.sessionID].compactMap { $0 }.joined(separator: " · "))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
@@ -218,12 +225,15 @@ struct ArchiveGallery: View {
             Button(text("放回原位", "Restore to Original Location")) {
                 Task { await controller.restore(row, profile: profile, policy: policy) }
             }
+            if !row.source.isSessionSource, snapshot.presence[row.id] == .original || snapshot.presence[row.id] == .restored {
+                Button(text("移出本机原件…", "Remove Local Original…")) { confirmation = row }
+            }
             Menu {
                 Button(text("临时打开", "Open Temporary Copy")) {
                     Task { await controller.open(row, profile: profile, policy: policy) }
                 }
-                if !row.source.isSessionSource {
-                    Button(text("移出本机…", "Release Local Original…"), role: .destructive) { confirmation = row }
+                Button(text("清除临时预览副本", "Clear Temporary Preview")) {
+                    Task { await controller.clearPreview(row, profile: profile, policy: policy) }
                 }
             } label: {
                 Image(systemName: "ellipsis.circle").accessibilityLabel(text("归档操作", "Archive Actions"))
@@ -270,7 +280,7 @@ struct ArchiveGallery: View {
         if snapshot.retrieving == row.id { return text("正在取回", "Retrieving") }
         switch snapshot.presence[row.id] {
         case .restored: return text("已放回", "Restored")
-        case .original: return text("本机有副本", "Local copy")
+        case .original: return text("原件在本机", "Original on this Mac")
         case .changed: return text("本机有变化", "Local changes")
         case .inaccessible: return text("本机未验证", "Local copy unverified")
         case .missing, nil: return text("已归档", "Archived")

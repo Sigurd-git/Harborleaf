@@ -18,6 +18,10 @@ enum UIPreviewRenderer {
         application.setActivationPolicy(.accessory)
         do {
             try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+            if CommandLine.arguments.contains("--check-repairs") {
+                try renderRepairs(output: output)
+                exit(0)
+            }
             let profile = ConnectionProfile(id: UUID(), name: sample("项目文件", "Project Files"), kind: .sftp, remotePath: "/shared/project/",
                                             openSSH: OpenSSHOptions(host: "team-server"))
             for scene in scenes(profile) {
@@ -52,6 +56,35 @@ enum UIPreviewRenderer {
             FileHandle.standardError.write(Data("UI preview failed: \(error.localizedDescription)\n".utf8))
             exit(1)
         }
+    }
+
+    private static func renderRepairs(output: URL) throws {
+        let profile = ConnectionProfile(name: "WebDAV Fixture", kind: .webdav, endpoint: "http://127.0.0.1:9/")
+        let folder = OfflineTransfer(id: UUID().uuidString, path: "Workshop/attachments", kind: "delete",
+                                     state: "conflict", isDirectory: true)
+        let note = conflict(UUID().uuidString, "Workshop/notes.md", serverSize: 100, mineSize: 102,
+                            serverTime: 1_795_390_000, mineTime: 1_795_410_000)
+        let snapshot = MountSnapshot(phase: .mounted, mountPath: "/tmp/harborleaf-ui-fixture", conflicts: 2,
+                                     transferItems: [folder, note], engineVersion: 2)
+        let model = AppModel(previewProfiles: [profile], snapshots: [profile.id: snapshot])
+        let previous = model.settings.aiAdvice
+        model.settings.setAIAdvice(true)
+        defer { model.settings.setAIAdvice(previous) }
+        model.previewSet(advice: [folder.id: .failed(sample("当前账号不能用所选的 ChatGPT 模型。", "The selected ChatGPT model is unavailable to this account."))])
+        try render(RecoveryPanel(model: model, profile: profile), size: CGSize(width: 720, height: 630),
+                   to: output.appendingPathComponent("repair-conflict.png"))
+        try render(ConflictGuidanceSheet(scope: sample("此连接的 2 项冲突", "2 conflicts on this connection")) { _ in },
+                   size: CGSize(width: 490, height: 357), to: output.appendingPathComponent("repair-prompt.png"))
+        var policy = ArchivePolicy()
+        policy.scheduled = true
+        policy.connectionID = profile.id
+        var archive = ArchiveController.Snapshot()
+        archive.policy = policy
+        archive.busy = true
+        archive.progress = .fileBytes(index: 8, total: 19, name: "Workshop notes.pdf", phase: .verifyFinal, done: 1_731_000, size: 2_910_000)
+        let controller = ArchiveController(preview: profile, snapshot: archive, root: output.appendingPathComponent("archive-fixture"))
+        try render(AttachmentArchivePanel(controller: controller, profile: profile).padding(14),
+                   size: CGSize(width: 700, height: 288), to: output.appendingPathComponent("repair-archive.png"))
     }
 
     private static func renderArchiveGallery(output: URL) throws {

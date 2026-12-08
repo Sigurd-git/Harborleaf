@@ -1,10 +1,15 @@
 import Foundation
 
 protocol ArchiveRemote: Sendable {
+    func tracking(_ sink: @escaping ArchiveByteSink) -> any ArchiveRemote
     func prepare() async throws
     func put(_ source: URL, at path: String, sha: String, size: Int64) async throws
     func fetch(_ path: String, into directory: URL) async throws -> URL
     func manifestIDs() async throws -> [UUID]
+}
+
+extension ArchiveRemote {
+    func tracking(_ sink: @escaping ArchiveByteSink) -> any ArchiveRemote { self }
 }
 
 public struct ArchiveRemoteLocation: Sendable {
@@ -76,7 +81,23 @@ public struct ArchiveRemoteLocation: Sendable {
 
 }
 
-private final class ArchiveRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+private class ArchiveRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    let phase: ArchiveBytePhase
+    let sink: ArchiveByteSink?
+    private var last = -Double.infinity
+    init(_ phase: ArchiveBytePhase = .verify, _ sink: ArchiveByteSink? = nil) {
+        self.phase = phase; self.sink = sink
+    }
+    // URLSession serializes delegate callbacks. Limit the UI to four updates per second.
+    fileprivate func report(_ count: Int64, total: Int64) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - last >= 0.25 || count == total { last = now; sink?(phase, count) }
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytes: Int64,
+                    totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        guard phase == .upload else { return }
+        report(totalBytesSent, total: totalBytesExpectedToSend)
+    }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         // Never send a credential or an upload body to a second endpoint.
@@ -90,10 +111,66 @@ private final class ArchiveRedirects: NSObject, URLSessionTaskDelegate, @uncheck
     }
 }
 
+private final class ArchiveTrackedDownload: ArchiveRedirects, URLSessionDownloadDelegate, @unchecked Sendable {
+    private let destination: URL
+    private let finished: CheckedContinuation<URL, Error>
+    private var saved: Result<URL, Error>?
+
+    init(_ destination: URL, _ phase: ArchiveBytePhase, _ sink: @escaping ArchiveByteSink,
+         _ finished: CheckedContinuation<URL, Error>) {
+        self.destination = destination
+        self.finished = finished
+        super.init(phase, sink)
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytes: Int64,
+                    totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        guard (downloadTask.response as? HTTPURLResponse)?.statusCode == 200 else { return }
+        report(totalBytesWritten, total: totalBytesExpectedToWrite)
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        saved = Result {
+            let status = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
+            guard status == 200 else { throw ArchiveError.response("GET", status) }
+            return try ArchiveWebDAV.saveDownload(location, to: destination)
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error {
+            if case .success = saved { try? FileManager.default.removeItem(at: destination) }
+            finished.resume(throwing: error)
+        } else {
+            finished.resume(with: saved ?? .failure(ArchiveError.invalid))
+        }
+        session.finishTasksAndInvalidate()
+    }
+}
+
+private final class ArchiveDownloadCancellation: @unchecked Sendable {
+    private let lock = NSLock()
+    private weak var task: URLSessionTask?
+    private var cancelled = false
+    func start(_ task: URLSessionTask) {
+        lock.withLock {
+            self.task = task
+            if cancelled { task.cancel() } else { task.resume() }
+        }
+    }
+    func cancel() {
+        lock.withLock { cancelled = true; task?.cancel() }
+    }
+}
+
 struct ArchiveWebDAV: ArchiveRemote {
     private let location: ArchiveRemoteLocation.DAVAddress
     let authorization: String?
     private let session: URLSession
+    private var byteSink: ArchiveByteSink?
+    func tracking(_ sink: @escaping ArchiveByteSink) -> any ArchiveRemote {
+        var copy = self; copy.byteSink = sink; return copy
+    }
     fileprivate init(_ location: ArchiveRemoteLocation.DAVAddress, profile: ConnectionProfile, secret: ConnectionSecret) {
         self.location = location
         authorization = profile.username.isEmpty && secret.password.isEmpty ? nil :
@@ -204,8 +281,8 @@ struct ArchiveWebDAV: ArchiveRemote {
         await removeStaging(to)
     }
 
-    private func verify(_ path: String, in directory: URL, sha: String, size: Int64) async throws {
-        let downloaded = try await fetch(path, into: directory)
+    private func verify(_ path: String, in directory: URL, sha: String, size: Int64, phase: ArchiveBytePhase = .verify) async throws {
+        let downloaded = try await fetch(path, into: directory, phase: phase)
         defer { try? FileManager.default.removeItem(at: downloaded) }
         guard try ArchiveFiles.digest(downloaded) == (sha, size) else { throw ArchiveError.checksum }
     }
@@ -220,9 +297,10 @@ struct ArchiveWebDAV: ArchiveRemote {
         let folder = (path as NSString).deletingLastPathComponent
         let stage = folder + "/pending-" + UUID().uuidString
         do {
-            let (_, response) = try await session.upload(for: uploadRequest(stage), fromFile: source)
+            byteSink?(.upload, 0)
+            let (_, response) = try await session.upload(for: uploadRequest(stage), fromFile: source, delegate: ArchiveRedirects(.upload, byteSink))
             guard [200, 201, 204].contains(code(response)) else { throw ArchiveError.response("PUT", code(response)) }
-            try await verify(stage, in: dir, sha: sha, size: size)
+            try await verify(stage, in: dir, sha: sha, size: size, phase: .verifyStaged)
             do {
                 let status = try await move(stage, to: path)
                 guard [200, 201, 204].contains(status) else { throw ArchiveError.response("MOVE", status) }
@@ -230,22 +308,40 @@ struct ArchiveWebDAV: ArchiveRemote {
                 let moveError = error
                 try Task.checkCancellation()
                 // A lost reply or a concurrent backup may have committed the bytes.
-                do { try await verify(path, in: dir, sha: sha, size: size) }
+                do { try await verify(path, in: dir, sha: sha, size: size, phase: .verifyFinal) }
                 catch ArchiveError.response(_, 404) { throw moveError }
                 await removeStaging(stage)
                 return
             }
-            try await verify(path, in: dir, sha: sha, size: size)
+            try await verify(path, in: dir, sha: sha, size: size, phase: .verifyFinal)
         } catch {
             await removeStaging(stage)
             throw error
         }
     }
     func fetch(_ path: String, into dir: URL) async throws -> URL {
-        let (download, response) = try await session.download(for: request("GET", address(path)))
+        try await fetch(path, into: dir, phase: .verify)
+    }
+    private func fetch(_ path: String, into dir: URL, phase: ArchiveBytePhase) async throws -> URL {
+        let destination = dir.appendingPathComponent("download-" + UUID().uuidString)
+        let request = request("GET", address(path))
+        if let sink = byteSink {
+            sink(phase, 0)
+            let cancellation = ArchiveDownloadCancellation()
+            return try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { continuation in
+                    let delegate = ArchiveTrackedDownload(destination, phase, sink, continuation)
+                    let tracked = URLSession(configuration: session.configuration, delegate: delegate, delegateQueue: nil)
+                    cancellation.start(tracked.downloadTask(with: request))
+                }
+            } onCancel: { cancellation.cancel() }
+        }
+        let (download, response) = try await session.download(for: request)
         defer { try? FileManager.default.removeItem(at: download) }
         guard code(response) == 200 else { throw ArchiveError.response("GET", code(response)) }
-        let destination = dir.appendingPathComponent("download-" + UUID().uuidString)
+        return try Self.saveDownload(download, to: destination)
+    }
+    fileprivate static func saveDownload(_ download: URL, to destination: URL) throws -> URL {
         try FileManager.default.moveItem(at: download, to: destination)
         do { try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path) }
         catch { try? FileManager.default.removeItem(at: destination); throw error }

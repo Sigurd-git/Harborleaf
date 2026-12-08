@@ -131,6 +131,10 @@ func (b *memoryBackend) List(ctx context.Context, directory string) ([]remote.En
 	if err := b.availableLocked(ctx); err != nil {
 		return nil, err
 	}
+	if key := "list:" + directory; b.lost[key] > 0 {
+		b.lost[key]--
+		return nil, errors.New("temporary directory listing failure")
+	}
 	entry, exists := b.entries[directory]
 	if !exists {
 		return nil, remote.ErrNotFound

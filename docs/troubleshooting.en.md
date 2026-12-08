@@ -27,7 +27,7 @@ Open the connection and choose **See How to Resume**. Restore the original SSH o
 
 ## AI advice or merge is unavailable
 
-Enable **AI Conflict Suggestions** and check the sign-in status in **Settings → File Conflicts**. Open Terminal and run `claude` or `codex` to finish signing in. Choose a preset or enter a model ID supported by your CLI. Claude and Codex remember separate selections for advice and merges. A text merge reads two complete UTF-8 versions. Long inputs are processed in sections, with shared content retained locally. If Harborleaf reports missing lines, review them before saving. If a source version changes while you’re reviewing, request a new draft.
+Enable **AI Conflict Suggestions** and check the sign-in status in **Settings → File Conflicts**. Install the matching CLI, then sign in inside Harborleaf. Codex supports ChatGPT or an OpenAI API key; Claude Code requires an Anthropic API key. Refresh the account’s model list and choose an entry. Claude and Codex remember separate selections for advice and merges. A text merge reads two complete UTF-8 versions. Long inputs are processed in sections, with shared content retained locally. If Harborleaf reports missing lines, review them before saving. If a source version changes while you’re reviewing, request a new draft.
 
 For static PNG and JPEG conflicts, choose **Compare images and choose…** to view the versions side by side, overlay them or highlight changed pixels. Capture, creation and file modification times are identified separately. The comparison works with AI off. Asking AI sends two metadata-stripped previews and the displayed measurements and times after a separate confirmation. Close the comparison to leave the choice open.
 

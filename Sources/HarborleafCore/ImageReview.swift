@@ -22,7 +22,7 @@ public struct ImageReview: Codable, Sendable {
     public let changedBounds: Bounds?
 }
 
-public struct ImageAdvice: Codable, Sendable {
+public struct ImageAdvice: Codable, Equatable, Sendable {
     public enum Recommendation: String, Codable, Sendable { case keepLocal, keepRemote, undecided }
     public let recommendation: Recommendation
     public let summary: String

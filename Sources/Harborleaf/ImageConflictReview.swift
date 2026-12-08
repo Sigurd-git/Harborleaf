@@ -24,6 +24,7 @@ struct ImageConflictReview: View {
     @State private var mode = 0
     @State private var authorizing = false
     @State private var confirmingLocal = false
+    @State private var showingGuidance = false
     @State private var requestID = UUID()
 
     var body: some View {
@@ -58,6 +59,14 @@ struct ImageConflictReview: View {
         .background(Theme.canvas).tint(Theme.controlAccent)
         .task { load() }
         .onDisappear { requestID = UUID() }
+        .sheet(isPresented: $showingGuidance) {
+            ConflictGuidanceSheet(scope: (item.path as NSString).lastPathComponent) { guidance in
+                if let review {
+                    let provider = model.settings.aiProvider
+                    ask(review, provider: provider, modelID: model.settings.aiModel(provider), guidance: guidance)
+                }
+            }
+        }
         .onChange(of: AppModel.adviceBasis(item)) { _, _ in load() }
         .confirmationDialog(L("发送图片供 AI 分析？"), isPresented: $authorizing, titleVisibility: .visible) {
             Button(L("同意发送并分析")) {
@@ -116,7 +125,11 @@ struct ImageConflictReview: View {
         } else {
             Text(L("尺寸不同，未进行逐像素比较。")).font(.caption)
         }
-        if let advice {
+        let sharedAdvice: ImageAdvice? = {
+            if case .image(let result) = model.currentAdvice(item) { return result }
+            return nil
+        }()
+        if let advice = advice ?? sharedAdvice, !asking {
             let choice = advice.recommendation == .keepLocal ? L("建议保留这台 Mac 的版本") : advice.recommendation == .keepRemote ? L("建议保留服务器版本") : L("无法判断，请自行选择")
             Text(choice).font(.headline)
             Text(advice.summary).textSelection(.enabled)
@@ -131,6 +144,7 @@ struct ImageConflictReview: View {
                 authorizing = true
             } label: { Label(L("请 AI 看看…"), systemImage: "sparkles") }
                 .disabled(asking || !model.settings.aiAdvice)
+            Button(L("用提示词重新判断…")) { showingGuidance = true }.disabled(asking || !model.settings.aiAdvice)
             if asking { ProgressView().controlSize(.small) }
             Spacer()
             Group {
@@ -197,12 +211,12 @@ struct ImageConflictReview: View {
         }
     }
 
-    private func ask(_ review: ImageReview, provider: AIProvider, modelID: String?) {
+    private func ask(_ review: ImageReview, provider: AIProvider, modelID: String?, guidance: String? = nil) {
         let token = requestID
         asking = true; error = nil; advice = nil
         Task {
             do {
-                let result = try await model.imageAdvice(review, provider: provider, modelID: modelID)
+                let result = try await model.imageAdvice(review, provider: provider, modelID: modelID, guidance: guidance)
                 guard requestID == token else { return }
                 advice = result
             } catch {

@@ -52,8 +52,9 @@ public actor ArchiveLibrary {
     public func lastAttempt() throws -> Date? {
         try ArchiveFiles.file(attemptURL).map { _ in try JSONDecoder().decode(Date.self, from: Data(contentsOf: attemptURL)) }
     }
-    public func scan(_ policy: ArchivePolicy, now: Date = Date()) throws -> ArchiveListing {
-        try ArchiveFiles.scan(home, policy, now: now)
+    public func scan(_ policy: ArchivePolicy, now: Date = Date(),
+                     progress: (@Sendable (ArchiveProgress) -> Void)? = nil) throws -> ArchiveListing {
+        try ArchiveFiles.scan(home, policy, now: now, progress: progress)
     }
     public func records() throws -> [ArchiveRecord] {
         guard manager.fileExists(atPath: objects.path) else { return [] }
@@ -97,37 +98,55 @@ public actor ArchiveLibrary {
         return try records().filter { $0.target == identity }
     }
 
-    public func backup(_ policy: ArchivePolicy, profile: ConnectionProfile, secret: ConnectionSecret) async throws -> ArchiveRunReport {
+    public func backup(_ policy: ArchivePolicy, profile: ConnectionProfile, secret: ConnectionSecret,
+                       progress: (@Sendable (ArchiveProgress) -> Void)? = nil) async throws -> ArchiveRunReport {
         let location = try await location(policy, profile)
-        return try await backup(policy, identity: location.identity, remote: location.transport(profile: profile, secret: secret, service: archiveService))
+        return try await backup(policy, identity: location.identity,
+                                remote: location.transport(profile: profile, secret: secret, service: archiveService), progress: progress)
     }
 
-    func backup(_ policy: ArchivePolicy, identity: String, remote: any ArchiveRemote, now: Date = Date()) async throws -> ArchiveRunReport {
+    func backup(_ policy: ArchivePolicy, identity: String, remote: any ArchiveRemote, now: Date = Date(),
+                progress: (@Sendable (ArchiveProgress) -> Void)? = nil) async throws -> ArchiveRunReport {
         let lock = try begin()
         defer { end(lock) }
         try protectedAtomicWrite(encoder.encode(now), to: attemptURL)
-        let listing = try scan(policy, now: now)
+        let listing = try scan(policy, now: now, progress: progress)
         var report = ArchiveRunReport()
         report.issues = listing.issues
         // Nothing is sent if the rule did not match any attachments.
         guard !listing.candidates.isEmpty else { return report }
+        progress?(.indexing(total: listing.candidates.count))
         let versions = try records().filter { $0.target == identity }
         var previous: [String: [ArchiveRecord]] = [:]
         for entry in versions {
             previous[entry.source.rawValue + "/" + entry.paths[0], default: []].append(entry)
         }
         var prepared = false
-        for candidate in listing.candidates {
+        let total = listing.candidates.count
+        for (offset, candidate) in listing.candidates.enumerated() {
             try Task.checkCancellation()
             let prior = previous[candidate.id, default: []].filter { $0.paths == candidate.paths && $0.session == candidate.session }
             if try prior.contains(where: { $0.stamp == candidate.stamp }) || observation(candidate, identity: identity, existing: Set(prior.map(\.id))) {
                 report.unchanged += 1
                 continue
             }
-            if !prepared { try await remote.prepare(); prepared = true }
+            if !prepared {
+                progress?(.preparing)
+                try await remote.prepare()
+                prepared = true
+            }
             do {
-                if try await archive(candidate, target: identity, prior: prior, remote: remote, now: now) { report.uploaded += 1 }
-                else { report.unchanged += 1 }
+                let index = offset + 1
+                progress?(.copying(index: index, total: total, name: candidate.filename, bytes: candidate.bytes))
+                if let row = try await archive(candidate, target: identity, prior: prior, remote: remote, now: now, bytes: { phase, done in
+                    progress?(.fileBytes(index: index, total: total, name: candidate.filename, phase: phase,
+                                         done: min(max(0, done), candidate.bytes), size: candidate.bytes))
+                }, sending: {
+                    progress?(.sending(index: index, total: total, name: candidate.filename, bytes: candidate.bytes))
+                }) {
+                    report.uploaded += 1
+                    progress?(.saved(row))
+                } else { report.unchanged += 1 }
             } catch is CancellationError { throw CancellationError() }
             catch {
                 report.issues.append(candidate.filename + ": " + error.localizedDescription)
@@ -150,7 +169,8 @@ public actor ArchiveLibrary {
         let value = try JSONDecoder().decode(Observation.self, from: Data(contentsOf: file))
         return value.stamp == item.stamp && existing.contains(value.recordID)
     }
-    private func archive(_ item: ArchiveCandidate, target: String, prior: [ArchiveRecord], remote: any ArchiveRemote, now: Date) async throws -> Bool {
+    private func archive(_ item: ArchiveCandidate, target: String, prior: [ArchiveRecord], remote: any ArchiveRemote,
+                         now: Date, bytes: @escaping ArchiveByteSink, sending: () -> Void) async throws -> ArchiveRecord? {
         let stage = try workingDirectory()
         defer { try? manager.removeItem(at: stage) }
         let payload = stage.appendingPathComponent("payload")
@@ -159,19 +179,22 @@ public actor ArchiveLibrary {
         try checkOriginals(locations, stamp: item.stamp)
         let source = locations[0]
         let (sha, size) = try ArchiveFiles.digest(source, expected: item.stamp, copy: payload)
+        try Task.checkCancellation()
+        sending()
+        let tracked = remote.tracking(bytes)
         if let match = prior.first(where: { $0.sha256 == sha && $0.bytes == size }) {
             do {
-                _ = try await verifiedObject(sha, sha: sha, size: size, remote: remote, in: stage)
+                _ = try await verifiedObject(sha, sha: sha, size: size, remote: tracked, in: stage)
                 let manifest = try await remote.fetch(manifestPath(match.id), into: stage)
                 guard try sameVersion(readManifest(manifest), match) else { throw ArchiveError.checksum }
                 try checkOriginals(locations, stamp: item.stamp)
                 let entry = Observation(stamp: item.stamp, recordID: match.id)
                 try protectedAtomicWrite(encoder.encode(entry), to: observationURL(item, identity: target))
-                return false
+                return nil
             } catch ArchiveError.response(_, 404) { /* Re-create a missing remote copy from the unchanged original. */ }
             catch ArchiveError.missing { /* Same recovery for FTP and SFTP. */ }
         }
-        try await remote.put(payload, at: objectPath(sha), sha: sha, size: size)
+        try await tracked.put(payload, at: objectPath(sha), sha: sha, size: size)
         try Task.checkCancellation()
         try checkOriginals(locations, stamp: item.stamp)
         let stamp = item.stamp
@@ -196,8 +219,9 @@ public actor ArchiveLibrary {
             let committed = try readManifest(url)
             guard sameVersion(committed, row) else { throw ArchiveError.checksum }
             try insert(committed)
+            return committed
         }
-        return true
+        return row
     }
 
     public func rebuild(_ policy: ArchivePolicy, profile: ConnectionProfile, secret: ConnectionSecret) async throws -> Int {
@@ -421,7 +445,31 @@ public actor ArchiveLibrary {
         return try await release(row, remote: location.transport(profile: profile, secret: secret, service: archiveService),
                                  external: external, canRelease: canRelease)
     }
-    func release(_ row: ArchiveRecord, remote: any ArchiveRemote, external: URL,
+    public func releaseKeepingServerOnly(_ row: ArchiveRecord, policy: ArchivePolicy, profile: ConnectionProfile,
+                                         secret: ConnectionSecret, canRelease: @Sendable () async -> Bool) async throws -> Int64 {
+        let location = try await location(policy, profile)
+        try row.validate(location.identity)
+        let result = try await release(row, remote: location.transport(profile: profile, secret: secret, service: archiveService),
+                                       external: nil, canRelease: canRelease)
+        // Remove only an unmodified temporary preview of this same archived version.
+        _ = try? removeCachedPreview(row, policy: policy, profile: profile)
+        return result
+    }
+
+    @discardableResult public func removeCachedPreview(_ row: ArchiveRecord, policy: ArchivePolicy, profile: ConnectionProfile) throws -> Bool {
+        let lock = try begin()
+        defer { end(lock) }
+        guard let url = try cachedPreview(row, policy: policy, profile: profile) else { return false }
+        // Refuse edited or replaced files; never recursively remove files introduced by a viewer.
+        guard let stamp = try ArchiveFiles.file(url), try ArchiveFiles.digest(url, expected: stamp) == (row.sha256, row.bytes),
+              try ArchiveFiles.file(url) == stamp else { throw ArchiveError.changed }
+        try manager.removeItem(at: url)
+        checkedPreviews[row.id] = nil
+        _ = rmdir(url.deletingLastPathComponent().path)
+        return true
+    }
+
+    func release(_ row: ArchiveRecord, remote: any ArchiveRemote, external: URL?,
                  canRelease: @Sendable () async -> Bool, checkExternal: Bool = true) async throws -> Int64 {
         guard !row.source.isSessionSource else { throw ArchiveError.invalid }
         let lock = try begin()
@@ -435,33 +483,43 @@ public actor ArchiveLibrary {
               try ArchiveFiles.digest(locations[0], expected: stamp) == (row.sha256, row.bytes)
         else { throw ArchiveError.changed }
 
-        let outside = try ArchiveFiles.directory(external).st_dev
-        if checkExternal { try checkExternalDisk(external, device: outside, original: locations[0], stamp: stamp) }
         let stage = try workingDirectory()
         defer { try? manager.removeItem(at: stage) }
         let download = try await verifiedObject(row.sha256, sha: row.sha256, size: row.bytes, remote: remote, in: stage)
         let remoteManifest = try await remote.fetch(manifestPath(row.id), into: stage)
         guard try sameVersion(readManifest(remoteManifest), row)
         else { throw ArchiveError.checksum }
-        let copyRoot = external.appendingPathComponent("Harborleaf-Archive", isDirectory: true)
-        try manager.createDirectory(at: copyRoot, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        _ = try ArchiveFiles.directory(copyRoot)
-        let copyFolder = copyRoot.appendingPathComponent(row.id.uuidString, isDirectory: true)
-        try manager.createDirectory(at: copyFolder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        _ = try ArchiveFiles.directory(copyFolder)
-        let copyFile = copyFolder.appendingPathComponent("attachment")
-        let copyManifest = copyFolder.appendingPathComponent("record.json")
-        try externalCopy(download, to: copyFile)
-        try externalCopy(remoteManifest, to: copyManifest)
-        guard let copyStamp = try ArchiveFiles.file(copyFile), copyStamp.device == outside,
-              let manifestStamp = try ArchiveFiles.file(copyManifest), manifestStamp.device == outside,
-              try ArchiveFiles.digest(copyFile, expected: copyStamp) == (row.sha256, row.bytes),
-              try sameVersion(readManifest(copyManifest), row), await canRelease()
-        else { throw ArchiveError.changed }
+        // Only an explicit server-only confirmation may omit the second disk.
+        // In either mode both the remote manifest and the full remote payload
+        // have already been checked against the original.
+        var recheckDisk: ((URL) throws -> Void)?
+        if let external {
+            let outside = try ArchiveFiles.directory(external).st_dev
+            if checkExternal { try checkExternalDisk(external, device: outside, original: locations[0], stamp: stamp) }
+            let copyRoot = external.appendingPathComponent("Harborleaf-Archive", isDirectory: true)
+            try manager.createDirectory(at: copyRoot, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            _ = try ArchiveFiles.directory(copyRoot)
+            let copyFolder = copyRoot.appendingPathComponent(row.id.uuidString, isDirectory: true)
+            try manager.createDirectory(at: copyFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            _ = try ArchiveFiles.directory(copyFolder)
+            let copyFile = copyFolder.appendingPathComponent("attachment")
+            let copyManifest = copyFolder.appendingPathComponent("record.json")
+            try externalCopy(download, to: copyFile)
+            try externalCopy(remoteManifest, to: copyManifest)
+            guard let copyStamp = try ArchiveFiles.file(copyFile), copyStamp.device == outside,
+                  let manifestStamp = try ArchiveFiles.file(copyManifest), manifestStamp.device == outside,
+                  try ArchiveFiles.digest(copyFile, expected: copyStamp) == (row.sha256, row.bytes),
+                  try sameVersion(readManifest(copyManifest), row)
+            else { throw ArchiveError.changed }
+            recheckDisk = { [self] original in
+                try checkOriginals([copyFile], stamp: copyStamp)
+                try checkOriginals([copyManifest], stamp: manifestStamp)
+                if checkExternal { try checkExternalDisk(external, device: outside, original: original, stamp: stamp) }
+            }
+        }
+        guard await canRelease() else { throw ArchiveError.changed }
         try Task.checkCancellation()
-        try checkOriginals([copyFile], stamp: copyStamp)
-        try checkOriginals([copyManifest], stamp: manifestStamp)
-        if checkExternal { try checkExternalDisk(external, device: outside, original: locations[0], stamp: stamp) }
+        try recheckDisk?(locations[0])
         try checkOriginals(locations, stamp: stamp)
 
         // Keep a hard link until every source pathname has been removed. When
@@ -487,9 +545,7 @@ public actor ArchiveLibrary {
                   staged.links == stamp.links + 1,
                   try ArchiveFiles.digest(held, expected: staged) == (row.sha256, row.bytes) else { throw ArchiveError.changed }
             try Task.checkCancellation()
-            try checkOriginals([copyFile], stamp: copyStamp)
-            try checkOriginals([copyManifest], stamp: manifestStamp)
-            if checkExternal { try checkExternalDisk(external, device: outside, original: held, stamp: stamp) }
+            try recheckDisk?(held)
             for (index, original) in removed.enumerated() {
                 let temp = URL(fileURLWithPath: held.path + "-" + String(index))
                 guard try ArchiveFiles.file(temp) == staged, try ArchiveFiles.file(original) == nil else { throw ArchiveError.changed }

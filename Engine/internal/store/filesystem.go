@@ -196,6 +196,18 @@ func (s *Store) OpenFile(p string, flag int, perm os.FileMode) (billy.File, erro
 		}
 	}
 	n, e := s.lookup(p)
+	if s.ignoreFinderFile(p, n != nil && n.Dir) && (e == nil || errors.Is(e, os.ErrNotExist)) {
+		// Keep any already cached bytes readable, without asking the server
+		// for missing bytes. Writes are refused before an inode or op is made.
+		if writable || flag&(os.O_CREATE|os.O_TRUNC) != 0 {
+			s.mu.Unlock()
+			return nil, syscall.EROFS
+		}
+		if n == nil || !n.Complete {
+			s.mu.Unlock()
+			return nil, os.ErrNotExist
+		}
+	}
 	created := false
 	if e != nil && errors.Is(e, os.ErrNotExist) && flag&os.O_CREATE != 0 {
 		parentPath := path.Dir(p)
@@ -513,6 +525,11 @@ func (s *Store) renameTx(tx *sql.Tx, old, new string, noReplace bool) error {
 	if !parent.Dir {
 		return syscall.ENOTDIR
 	}
+	// Do not translate a rename across the ignore boundary into a remote
+	// move or into the replacement upload used for atomic saves.
+	if s.ignoreFinderFile(old, n.Dir) || s.ignoreFinderFile(new, n.Dir) {
+		return syscall.EROFS
+	}
 	if target != nil && noReplace {
 		return syscall.EEXIST
 	}
@@ -789,7 +806,14 @@ func (f *File) Truncate(size int64) error {
 	return f.s.truncate(f.id, size)
 }
 
+func (s *Store) ignoreFinderFile(p string, directory bool) bool {
+	return s.opts.IgnoreFinderMetadata && !directory && path.Base(p) == ".DS_Store"
+}
+
 func (s *Store) enqueue(tx *sql.Tx, n *Node, kind, p, dest string, base remote.Version, delay time.Duration) error {
+	if kind == "upload" && s.ignoreFinderFile(p, n.Dir) {
+		return syscall.EROFS
+	}
 	var id string
 	if kind == "upload" {
 		_ = tx.QueryRow(`SELECT id FROM ops WHERE node=? AND kind='upload' AND path=? AND state IN ('queued','retry') ORDER BY rowid DESC LIMIT 1`, n.ID, p).Scan(&id)

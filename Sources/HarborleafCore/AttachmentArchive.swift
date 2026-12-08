@@ -187,6 +187,20 @@ public struct ArchiveRunReport: Sendable {
     public var issues: [String] = []
 }
 
+public enum ArchiveBytePhase: String, Sendable { case upload, verify, verifyStaged, verifyFinal }
+typealias ArchiveByteSink = @Sendable (ArchiveBytePhase, Int64) -> Void
+
+public enum ArchiveProgress: Sendable {
+    case scanning(source: ArchiveSource, checked: Int)
+    case readingSessions(source: ArchiveSource, files: Int)
+    case indexing(total: Int)
+    case preparing
+    case copying(index: Int, total: Int, name: String, bytes: Int64)
+    case sending(index: Int, total: Int, name: String, bytes: Int64)
+    case fileBytes(index: Int, total: Int, name: String, phase: ArchiveBytePhase, done: Int64, size: Int64)
+    case saved(ArchiveRecord)
+}
+
 enum ArchiveFiles {
     static func parts(_ path: String) -> [String]? {
         let parts = path.components(separatedBy: "/")
@@ -247,11 +261,14 @@ enum ArchiveFiles {
     static func hex(_ bytes: some Sequence<UInt8>) -> String { bytes.map { String(format: "%02x", $0) }.joined() }
     static func key(_ data: Data) -> String { hex(SHA256.hash(data: data)) }
 
-    static func scan(_ home: URL, _ policy: ArchivePolicy, now: Date) throws -> ArchiveListing {
+    static func scan(_ home: URL, _ policy: ArchivePolicy, now: Date,
+                     progress: (@Sendable (ArchiveProgress) -> Void)? = nil) throws -> ArchiveListing {
         try policy.validate()
         let age = now.addingTimeInterval(-Double(policy.minimumDays) * 86_400), minimum = Int64(policy.minimumMiB) * 1_048_576
         var groups: [String: ArchiveCandidate] = [:], issues = Set<String>()
         for source in ArchiveSource.allCases where policy.sources.contains(source) {
+            try Task.checkCancellation()
+            progress?(.scanning(source: source, checked: 0))
             let root = source.root(home)
             let issue = source.title + ": " + ArchiveError.unavailable.localizedDescription
             guard (try? directory(root)) != nil,
@@ -260,8 +277,14 @@ enum ArchiveFiles {
             else { issues.insert(issue); continue }
             let prefix = canonicalPath(root) + "/"
             var sessionFiles: [(record: ArchiveSessionPath, path: String, url: URL, stamp: ArchiveStamp)] = []
+            var checked = 0, nextUpdate = ProcessInfo.processInfo.systemUptime + 0.35
             for case let url as URL in entries {
                 try Task.checkCancellation()
+                checked += 1
+                if checked.isMultiple(of: 64), ProcessInfo.processInfo.systemUptime >= nextUpdate {
+                    nextUpdate = ProcessInfo.processInfo.systemUptime + 0.35
+                    progress?(.scanning(source: source, checked: checked))
+                }
                 let full = canonicalPath(url)
                 guard full.hasPrefix(prefix) else { continue }
                 let path = String(full.dropFirst(prefix.count))
@@ -285,6 +308,7 @@ enum ArchiveFiles {
                 let paths = (groups[id]?.paths ?? []) + [path]
                 groups[id] = ArchiveCandidate(source: source, paths: paths.sorted(), stamp: stamp)
             }
+            if !sessionFiles.isEmpty { progress?(.readingSessions(source: source, files: sessionFiles.count)) }
             let sessionGroups = try ArchiveSessions.candidates(sessionFiles, source: source, root: root, media: policy.media)
             groups.merge(sessionGroups) { _, new in new }
         }

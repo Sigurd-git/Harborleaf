@@ -16,8 +16,12 @@ final class AppSettings: ObservableObject {
     /// Off until the user turns it on: asking an AI sends file names and text off this Mac.
     @Published private(set) var aiAdvice = UserDefaults.standard.bool(forKey: "aiAdviceEnabled")
     @Published private(set) var aiProvider = AIProvider(rawValue: UserDefaults.standard.string(forKey: "aiAdviceProvider") ?? "") ?? .claude
-    @Published private(set) var claudeModel = UserDefaults.standard.string(forKey: "aiClaudeModel") ?? "sonnet"
-    @Published private(set) var codexModel = UserDefaults.standard.string(forKey: "aiCodexModel") ?? ""
+    @Published private(set) var codexMode = CodexAccountMode(rawValue: UserDefaults.standard.string(forKey: "aiPrivateCodexMode") ?? "") ?? .subscription
+    @Published private(set) var claudeModel = UserDefaults.standard.string(forKey: "aiPrivateClaudeModel") ?? ""
+    @Published private(set) var codexModel = UserDefaults.standard.string(forKey: "aiPrivateCodexModel." + (CodexAccountMode(rawValue: UserDefaults.standard.string(forKey: "aiPrivateCodexMode") ?? "") ?? .subscription).rawValue) ?? ""
+    @Published private(set) var accountBusy = false
+    @Published private(set) var accountNotice = ""
+    private var accountTask: Task<Void,Never>?
     @Published private(set) var aiAutomatic = UserDefaults.standard.object(forKey: "aiAdviceAutomatic") as? Bool ?? true
     /// Off unless switched on: a conflict copy identical to its original is cleared
     /// without asking. Clearing deletes the uploaded copy on the server too, so
@@ -73,6 +77,8 @@ final class AppSettings: ObservableObject {
     }
 
     func setAIProvider(_ provider: AIProvider) {
+        guard !accountBusy else { return }
+        accountNotice = ""
         aiProvider = provider
         UserDefaults.standard.set(provider.rawValue, forKey: "aiAdviceProvider")
     }
@@ -82,10 +88,77 @@ final class AppSettings: ObservableObject {
         return value.isEmpty ? nil : value
     }
 
+    private func accountText(_ zh: String, _ en: String) -> String {
+        HarborleafLanguage.selected.resolved == .english ? en : zh
+    }
+
+    func setCodexMode(_ mode: CodexAccountMode) {
+        guard !accountBusy else { return }
+        codexMode = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: "aiPrivateCodexMode")
+        codexModel = UserDefaults.standard.string(forKey: "aiPrivateCodexModel." + mode.rawValue) ?? ""
+        catalogRequests[.chatgpt] = nil; aiToolStates[.chatgpt] = nil; modelCatalogs[.chatgpt] = nil
+        accountNotice = ""
+    }
+
     func setAIModel(_ value: String, provider: AIProvider) {
         if provider == .claude { claudeModel = value } else { codexModel = value }
-        UserDefaults.standard.set(value, forKey: provider == .claude ? "aiClaudeModel" : "aiCodexModel")
+        UserDefaults.standard.set(value, forKey: provider == .claude ? "aiPrivateClaudeModel" : "aiPrivateCodexModel." + codexMode.rawValue)
     }
+
+    private func isolatedTool(_ provider: AIProvider) -> AITool? {
+        guard let tool = aiTools[provider] else { return nil }
+        return try? AIAccounts.isolate(tool, provider: provider, mode: codexMode)
+    }
+
+    private func authorized(_ tool: AITool, _ provider: AIProvider) async -> AITool? {
+        if provider == .claude { return try? AIAccounts.authenticatedTool(tool, provider: provider) }
+        guard case .ready = await AIToolLocator.state(.chatgpt, tool: tool) else { return nil }
+        return tool
+    }
+
+    /// The browser, if needed, is opened by Codex itself. Only its exit status
+    /// leaves this task. Neither CLI diagnostics nor a key may reach the UI/logs.
+    func manageAccount(key: String? = nil, signOut: Bool = false) {
+        guard !accountBusy else { return }
+        let provider = aiProvider, mode = codexMode
+        accountBusy = true; accountNotice = ""
+        accountTask = Task {
+            defer { accountBusy = false; accountTask = nil }
+            await locateAITools()
+            guard let tool = isolatedTool(provider) else {
+                accountNotice = accountText("找不到 CLI，或无法打开 Harborleaf 的账号目录。", "The CLI or Harborleaf’s private account folder is unavailable.")
+                return
+            }
+            do {
+                if provider == .claude {
+                    if signOut { try AIAccounts.removeClaude() }
+                    else if let key, !key.isEmpty { try AIAccounts.saveClaude(key) }
+                    else { throw CocoaError(.userCancelled) }
+                } else {
+                    let args: [String]
+                    if signOut { args = ["logout"] }
+                    else if mode == .api { guard let key, !key.isEmpty else { return }; args = ["login", "--with-api-key"] }
+                    else {
+                        args = ["login"]
+                        accountNotice = accountText("请在浏览器中完成 ChatGPT 登录，再返回 Harborleaf。", "Complete the ChatGPT sign-in in your browser, then return here.")
+                    }
+                    let result = try await AIAccounts.codex(tool, args, key: key, timeout: !signOut && mode == .subscription ? 300 : 30)
+                    guard result.status == 0 else { throw CocoaError(.executableRuntimeMismatch) }
+                }
+                guard !Task.isCancelled else { return }
+                accountNotice = signOut ? accountText("此 Harborleaf 账号已退出。","Signed out of this Harborleaf account.")
+                    : accountText("凭据已保存，正在刷新这个账号的模型。", "Credentials saved. Refreshing this account’s models.")
+                await refreshModelCatalog(for: provider)
+                if !signOut { accountNotice = "" }
+            } catch {
+                accountNotice = Task.isCancelled ? accountText("已取消登录。","Sign-in canceled.")
+                    : accountText("未能完成账号操作。请检查网络、CLI 和凭据后重试。","Could not complete the account action. Check your connection, CLI and credentials, then try again.")
+            }
+        }
+    }
+
+    func cancelAccountLogin() { accountTask?.cancel() }
 
     func setAutoCleanIdentical(_ enabled: Bool) {
         autoCleanIdentical = enabled
@@ -114,10 +187,13 @@ final class AppSettings: ObservableObject {
         await task.value
     }
 
-    func aiTool() async -> AITool? {
+    func aiTool(refresh: Bool = false) async -> AITool? {
         let provider = aiProvider
-        if aiTools[provider] == nil || toolDiscovery != nil { await locateAITools() }
-        return aiTools[provider]
+        if refresh || aiTools[provider] == nil || toolDiscovery != nil { await locateAITools() }
+        let mode = codexMode
+        guard !accountBusy, let tool = isolatedTool(provider), let result = await authorized(tool, provider),
+              aiProvider == provider, provider == .claude || mode == codexMode else { return nil }
+        return result
     }
 
     func refreshModelCatalog(for provider: AIProvider) async {
@@ -130,23 +206,28 @@ final class AppSettings: ObservableObject {
             !Task.isCancelled && aiAdvice && aiProvider == provider && catalogRequests[provider] == token
         }
         guard current() else { return }
-        guard let tool = aiTools[provider] else {
+        guard let base = isolatedTool(provider) else {
             aiToolStates[provider] = .missing
             modelCatalogs[provider] = .failed
             return
         }
-        async let login = AIToolLocator.state(provider, tool: tool)
+        guard let tool = await authorized(base, provider) else {
+            guard current() else { return }
+            aiToolStates[provider] = .signedOut; modelCatalogs[provider] = nil
+            return
+        }
+        guard current() else { return }
         do {
             let service = try AppResources.offlineServiceURL()
             let result = try await AIModelCatalogService.load(service: service, provider: provider, tool: tool)
-            guard current(), aiTools[provider] == tool else { return }
+            guard current() else { return }
             modelCatalogs[provider] = .ready(result)
+            aiToolStates[provider] = .ready(detail: provider == .claude || codexMode == .api ? "API" : "ChatGPT")
         } catch {
-            guard current(), aiTools[provider] == tool else { return }
-            modelCatalogs[provider] = .failed
+            guard current() else { return }
+            modelCatalogs[provider] = .failed; aiToolStates[provider] = .installed
         }
-        let state = await login
-        if current(), aiTools[provider] == tool { aiToolStates[provider] = state }
+
     }
 
     func setLogin(_ enabled: Bool) async {
@@ -229,6 +310,7 @@ struct SettingsView: View {
     private let updater: AppUpdater?
     private let model: AppModel?
     @State private var refreshID = UUID()
+    @State private var apiKey = ""
     @State private var pane: Pane
 
     init(settings: AppSettings, pane: Pane = .general, updater: AppUpdater? = nil, model: AppModel? = nil) {
@@ -257,11 +339,14 @@ struct SettingsView: View {
             case .conflicts: conflicts
             }
         }
+        .onChange(of: settings.aiProvider) { _, _ in apiKey = "" }
+        .onChange(of: settings.codexMode) { _, _ in apiKey = "" }
+        .onDisappear { apiKey = "" }
         .frame(width: 580, height: 540)
         .background(Theme.canvas)
         .tint(Theme.controlAccent)
         .task { await settings.refresh() }
-        .task(id: [String(pane == .conflicts), settings.aiProvider.rawValue, String(settings.aiAdvice), refreshID.uuidString]) {
+        .task(id: [String(pane == .conflicts), settings.aiProvider.rawValue, settings.codexMode.rawValue, String(settings.aiAdvice), refreshID.uuidString]) {
             if pane == .conflicts && settings.aiAdvice { await settings.refreshModelCatalog(for: settings.aiProvider) }
         }
     }
@@ -296,6 +381,7 @@ struct SettingsView: View {
             } footer: {
                 note(L("默认关闭。打开后，设了“启动时自动连接”的连接会在开机登录后自己连上。"))
             }
+            FinderMetadataSettings()
             if let model { SettingsStorage(model: model) }
             Section {
                 Toggle(L("显示批次完成、失败与冲突通知"), isOn: Binding(get: { settings.notifications }, set: { enabled in Task { await settings.setNotifications(enabled) } }))
@@ -330,25 +416,23 @@ struct SettingsView: View {
                 if settings.aiAdvice {
                     Picker(L("使用哪个 AI"), selection: Binding(get: { settings.aiProvider }, set: { settings.setAIProvider($0) })) {
                         ForEach(AIProvider.allCases) { Text($0 == .claude ? "Claude" : "ChatGPT / Codex").tag($0) }
-                    }.pickerStyle(.segmented)
+                    }.pickerStyle(.segmented).disabled(settings.accountBusy)
+                    accountControls
                     HStack {
                         Text(L("模型 ID"))
-                        TextField(settings.aiProvider == .claude ? L("留空使用 Sonnet") : L("留空使用 Codex 默认模型"), text: Binding(get: { settings.aiProvider == .claude ? settings.claudeModel : settings.codexModel }, set: { settings.setAIModel($0, provider: settings.aiProvider) }))
-                            .frame(minWidth: 120)
-                        Menu(L("模型列表")) {
+                        Menu {
                             Button(L("使用 Harborleaf 默认值")) { settings.setAIModel("", provider: settings.aiProvider) }
                             if case .ready(let catalog) = settings.modelCatalogs[settings.aiProvider] {
-                                if !catalog.models.isEmpty { Divider() }
                                 ForEach(catalog.models) { model in
-                                    Button {
+                                    Button(model.name == model.id ? model.id : model.name + " — " + model.id) {
                                         settings.setAIModel(model.id, provider: settings.aiProvider)
-                                    } label: {
-                                        Text((model.name == model.id ? model.id : model.name + " — " + model.id)
-                                             + (model.isDefault == true ? L("（CLI 推荐默认）") : ""))
-                                    }.help(model.description ?? model.id)
+                                    }
                                 }
                             }
-                        }.fixedSize()
+                        } label: {
+                            Text(settings.aiModel(settings.aiProvider) ?? (settings.aiProvider == .claude
+                                ? ui("Sonnet（默认）", "Sonnet (default)") : ui("CLI 默认模型", "CLI default model")))
+                        }.disabled(settings.accountBusy)
                     }
                     catalogStatus(settings.aiProvider)
                     aiStatus(settings.aiProvider)
@@ -358,11 +442,12 @@ struct SettingsView: View {
                 Text(L("AI 冲突建议"))
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
-                    note(L("AI 只给建议，也可以帮你把两个版本的文字合在一起；做不做都由你点按钮决定，它不会自己改动或删除任何文件。使用你已经登录的 Claude 或 ChatGPT 订阅，不需要另外付费或填写密钥。"))
+                    note(ui("AI 只给建议或草拟合并文字，文件改动由你确认。Harborleaf 使用独立账号；API 调用按所填密钥计费。","AI suggests actions or drafts a merge; you approve file changes. Harborleaf uses separate accounts. API usage is billed to your key."))
                     if settings.aiAdvice {
                         note(L("关闭“自动给出建议”后，需要你在每个冲突上点“让 AI 看看”才会发送。"))
                         Label {
-                            note(L("会发送给 \(settings.aiProvider.title) 的内容：这个文件的名称、大小、修改时间，以及两个版本里的文字（自动建议可能只发送节选；短文本合并会发送全文，长文本会分段发送差异和附近的文字）。在图片比较窗口单独同意后，会发送两张去除嵌入元数据的预览图、尺寸、像素差异和可用的修改、拍摄、生成时间。"))
+                            let destination = settings.aiProvider.title
+                            note(L("发送给 \(destination) 的信息包括文件名称、大小、修改时间和比较所需的文字。提交提示词时也会发送提示词。确认图片分析后，会发送去除元数据的缩略图、尺寸、差异和可用的时间。"))
                         } icon: { Image(systemName: "hand.raised.fill").font(.caption).foregroundStyle(.secondary) }
                     }
                 }
@@ -370,6 +455,39 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
+    }
+
+    private func ui(_ zh: String, _ en: String) -> String { L.language == .english ? en : zh }
+
+    @ViewBuilder private var accountControls: some View {
+        if settings.aiProvider == .chatgpt {
+            Picker(ui("Codex 登录方式","Codex sign-in"), selection: Binding(get: { settings.codexMode }, set: { settings.setCodexMode($0) })) {
+                Text(ui("ChatGPT 订阅","ChatGPT subscription")).tag(CodexAccountMode.subscription)
+                Text("OpenAI API").tag(CodexAccountMode.api)
+            }.disabled(settings.accountBusy)
+        }
+        if settings.aiProvider == .claude || settings.codexMode == .api {
+            HStack {
+                SecureField(settings.aiProvider == .claude ? "Anthropic API Key" : "OpenAI API Key", text: $apiKey)
+                Button(ui("保存密钥","Save key")) {
+                    let value = apiKey.trimmingCharacters(in: .whitespacesAndNewlines); apiKey = ""
+                    settings.manageAccount(key: value)
+                }.disabled(settings.accountBusy || apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        } else if settings.accountBusy {
+            Button(ui("取消登录","Cancel sign-in")) { settings.cancelAccountLogin() }
+        } else {
+            Button(ui("用浏览器登录 ChatGPT","Sign in to ChatGPT in browser")) { settings.manageAccount() }
+        }
+        if case .ready = settings.aiToolStates[settings.aiProvider] {
+            Button(ui("退出此 Harborleaf 账号","Sign out of this Harborleaf account")) { settings.manageAccount(signOut: true) }
+                .disabled(settings.accountBusy)
+        } else if case .installed = settings.aiToolStates[settings.aiProvider] {
+            Button(ui("清除此 Harborleaf 凭据","Clear this Harborleaf credential")) { settings.manageAccount(signOut: true) }
+                .disabled(settings.accountBusy)
+        }
+        note(ui("只复用这台 Mac 的 CLI 程序。登录仅用于 Harborleaf，不会读取或更改终端里的账号。","Only the installed CLI is shared. Signing in here does not read or change your terminal account."))
+        if !settings.accountNotice.isEmpty { note(settings.accountNotice) }
     }
 
     @ViewBuilder private func catalogStatus(_ provider: AIProvider) -> some View {
@@ -381,11 +499,11 @@ struct SettingsView: View {
                     if let recommended = catalog.models.first(where: { $0.isDefault == true }) {
                         Text(L("CLI 推荐模型：\(recommended.id)")).textSelection(.enabled)
                     } else if catalog.models.isEmpty {
-                        Text(L("CLI 未返回可选模型，可手动输入模型 ID。"))
+                        Text(ui("这个账号没有返回可用的 CLI 模型。","No available CLI models were returned for this account."))
                     } else {
                         Text(L("模型列表来自当前 CLI。"))
                     }
-                case .failed: Text(L("无法读取模型列表；请检查 CLI 或手动输入模型 ID。"))
+                case .failed: Text(ui("无法核实账号的模型列表。请检查密钥或登录状态、网络和 CLI 后刷新。","Could not verify the account’s model list. Check your key or login, network and CLI, then refresh."))
                 case nil: Text(L("尚未读取模型列表。"))
                 }
                 Spacer()
@@ -410,9 +528,9 @@ struct SettingsView: View {
             case .ready(let detail):
                 Label(L("已登录 \(provider.title)") + (detail.isEmpty ? "" : "（\(detail)）") + L("，可以使用"), systemImage: "checkmark.circle.fill").foregroundStyle(Theme.accent)
             case .installed:
-                Label(L("已找到 \(provider.toolName)，第一次请求时会确认登录状态"), systemImage: "checkmark.circle").foregroundStyle(.secondary)
+                Label(ui("未能核实登录状态或模型目录。","The sign-in status or model catalog could not be verified."), systemImage: "checkmark.circle").foregroundStyle(.secondary)
             case .signedOut:
-                Label(L("\(provider.title) 还没有登录。\(provider.setupHint)"), systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                Label(ui("尚未在 Harborleaf 配置此账号。","This account is not configured in Harborleaf."), systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             case .missing:
                 Label(L("这台 Mac 上没有找到 \(provider.toolName)。\(provider.setupHint)"), systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             case nil:

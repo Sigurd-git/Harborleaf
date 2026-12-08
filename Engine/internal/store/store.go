@@ -30,6 +30,7 @@ type Options struct {
 	Path, Volume, Identity   string
 	RemoteKind               string
 	ReadOnly                 bool
+	IgnoreFinderMetadata     bool // Mac mount preference; fixed for the life of this service.
 	CacheBytes, MinFreeBytes int64
 	DirectoryTTL             time.Duration
 	Transfers                int
@@ -348,6 +349,19 @@ func Open(opts Options) (*Store, error) {
 	if err != nil {
 		s.Close()
 		return nil, err
+	}
+	// No dispatch or remote work has started. Drop only regular Finder uploads
+	// left by an older service (including uncertain uploads just recovered as
+	// verify). Keep cached bytes, existing remote files, and conflict choices.
+	if opts.IgnoreFinderMetadata && !s.blocked.Load() {
+		_, err = db.Exec(`UPDATE ops SET state='cancelled',error='',reason_code='' WHERE kind='upload' AND dest=''
+			AND state IN ('queued','retry','verify') AND (path='.DS_Store' OR path GLOB '*/.DS_Store')
+			AND CASE WHEN json_valid(base) THEN COALESCE(json_extract(base,'$.isDir'),0)=0 ELSE 0 END
+			AND EXISTS(SELECT 1 FROM nodes WHERE nodes.id=ops.node AND nodes.dir=0 AND nodes.name='.DS_Store')`)
+		if err != nil {
+			s.Close()
+			return nil, err
+		}
 	}
 	// Trash references are separate from user pin rules and survive restart.
 	if err = s.loadTrashProtection(); err != nil {

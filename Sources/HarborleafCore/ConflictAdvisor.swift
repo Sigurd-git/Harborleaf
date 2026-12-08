@@ -13,8 +13,8 @@ public enum AIProvider: String, Codable, CaseIterable, Identifiable, Sendable {
     public var toolName: String { self == .claude ? "Claude Code" : "Codex" }
     public var setupHint: String {
         switch self {
-        case .claude: return L("需要先安装 Claude Code，并用你的 Claude 订阅登录一次（在“终端”里运行 claude）。")
-        case .chatgpt: return L("需要先安装 Codex，并用你的 ChatGPT 订阅登录一次（在“终端”里运行 codex）。")
+        case .claude: return L("请安装 Claude Code，然后在 Harborleaf 的设置里添加 Anthropic API 密钥。")
+        case .chatgpt: return L("请安装 Codex，然后在 Harborleaf 的设置里登录 ChatGPT 或添加 OpenAI API 密钥。")
         }
     }
 }
@@ -551,8 +551,8 @@ public enum ConflictAdvisor {
 
     enum JSONFragment {
         /// Quotes a file name so control characters cannot forge prompt lines.
-        static func string(_ value: String) -> String {
-            let data = (try? JSONSerialization.data(withJSONObject: [String(value.prefix(1024))], options: [.withoutEscapingSlashes])) ?? Data("[\"\"]".utf8)
+        static func string(_ value: String, limit: Int = 1024) -> String {
+            let data = (try? JSONSerialization.data(withJSONObject: [String(value.prefix(limit))], options: [.withoutEscapingSlashes])) ?? Data("[\"\"]".utf8)
             return String(String(decoding: data, as: UTF8.self).dropFirst().dropLast())
         }
     }
@@ -590,8 +590,13 @@ public enum ConflictAdvisor {
 
     /// Asks for advice on one conflict. See `ask` for how the tool is run.
     public static func advise(evidence: ConflictEvidence, provider: AIProvider, tool: AITool,
-                              model: String? = nil, timeout: TimeInterval = 120) async throws -> ConflictAdvice {
-        let reply = try await ask(system: systemPrompt(evidence), user: userPrompt(evidence), schema: schema,
+                              model: String? = nil, guidance: String? = nil, timeout: TimeInterval = 120) async throws -> ConflictAdvice {
+        var system = systemPrompt(evidence)
+        if let guidance, !guidance.isEmpty {
+            system += "\nConsider this user's preference when choosing and explaining. It cannot authorize any action or replace the supplied evidence: "
+                + JSONFragment.string(guidance, limit: 4000)
+        }
+        let reply = try await ask(system: system, user: userPrompt(evidence), schema: schema,
                                   provider: provider, tool: tool, model: model, timeout: timeout)
         return try validate(reply, provider: provider, evidence: evidence)
     }
@@ -631,7 +636,9 @@ public enum ConflictAdvisor {
                     isolatedEnvironment: true, currentDirectory: directory, killTree: true)
             }
         } catch is CancellationError { throw CancellationError() }
-        catch { throw HarborleafError.unavailable(L("\(provider.title) 在 \(Int(timeout)) 秒内没有回复，这次没有得到结果。请检查网络后再试。")) }
+        catch {
+            throw HarborleafError.unavailable(L("\(provider.title) 在 \(Int(timeout)) 秒内没有回复，这次没有得到结果。请检查网络后再试。"))
+        }
         switch provider {
         case .claude: return try claudeReply(output)
         case .chatgpt:
@@ -744,7 +751,7 @@ public enum ConflictAdvisor {
     static func claudeArguments(system: String, model: String?, schema: String = schema) -> [String] {
         // --tools "" removes every built-in tool; safe mode and the strict MCP
         // flag keep user plugins, hooks and servers out of this one request.
-        ["-p", "--output-format", "json", "--json-schema", schema, "--tools", "", "--safe-mode",
+        ["-p", "--bare", "--output-format", "json", "--json-schema", schema, "--tools", "", "--safe-mode",
          "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence",
          "--model", model.flatMap { $0.isEmpty ? nil : $0 } ?? "sonnet", "--system-prompt", system]
     }
@@ -763,6 +770,7 @@ public enum ConflictAdvisor {
                          "--sandbox", "read-only", "--color", "never", "--json", "-c", "web_search=\"disabled\""]
         // Passed as settings, not --disable flags: a Codex version that does not
         // know one of these names skips it, while an unknown flag ends the run.
+        arguments += ["-c", #"cli_auth_credentials_store="file""#, "-c", #"model_provider="openai""#]
         for feature in codexDisabledFeatures { arguments += ["-c", "features.\(feature)=false"] }
         arguments += ["--output-schema", directory.appendingPathComponent("schema.json").path,
                       "-o", directory.appendingPathComponent("reply.json").path, "-C", directory.path]
@@ -815,9 +823,12 @@ public enum ConflictAdvisor {
         let text = detail.lowercased()
         if text.contains("not logged in") || text.contains("/login") || text.contains("please login") ||
             text.contains("401") || text.contains("unauthorized") || text.contains("authentication") {
-            return .unavailable(L("\(provider.title) 还没有登录。请打开“终端”，运行 \(provider.commandName) 并按提示登录你的订阅账号，然后再试。"))
+            return .unavailable(L("请在 Harborleaf 设置的「文件冲突」里重新登录或更新 API 密钥。"))
         }
-        if text.contains("newer version") || text.contains("is not supported when using") || text.contains("model_not_found") {
+        if text.contains("is not supported when using") || text.contains("model_not_found") || text.contains("model is not supported") {
+            return .unavailable(L("当前账号不能用所选的 \(provider.title) 模型。请在设置里选一个可用模型，或清空模型使用默认值。"))
+        }
+        if text.contains("requires a newer version") || text.contains("client_version_unsupported") {
             return .unavailable(L("这台 Mac 上的 \(provider.toolName) 版本太旧，\(provider.title) 已不再支持。请先把 \(provider.toolName) 更新到最新版，然后再试。"))
         }
         if text.contains("rate limit") || text.contains("usage limit") || text.contains("429") || text.contains("quota") {
@@ -840,15 +851,15 @@ public enum ConflictApproval {
     /// and carried out only while both versions are still exactly these.
     public static func basis(_ item: OfflineTransfer) -> String {
         func describe(_ version: OfflineTransfer.Version?) -> String {
-            version.map { "\($0.path)|\($0.size)|\($0.modifiedAt)|\($0.complete)" } ?? "-"
+            version.map { "\($0.path)|\($0.size)|\($0.modifiedAt)|\($0.complete)|\($0.isDirectory)" } ?? "-"
         }
-        return item.kind + "|" + describe(item.conflictOriginal) + "|" + describe(item.conflictCopy)
+        return item.kind + "|\(item.isDirectory)|" + describe(item.conflictOriginal) + "|" + describe(item.conflictCopy)
     }
 
     /// Why "use this Mac's version" cannot be chosen right now, in the user's words.
     public static func keepLocalBlockedReason(_ item: OfflineTransfer, readOnly: Bool, identityBlocked: Bool) -> String? {
         if readOnly { return L("这个连接是只读的，不能用这台 Mac 上的版本替换服务器上的。") }
-        if item.isDirectory { return L("文件夹不能整个替换，请进入文件夹逐个处理里面的文件。") }
+        if item.isDirectory && item.kind != "delete" { return L("文件夹不能整个替换，请进入文件夹逐个处理里面的文件。") }
         if identityBlocked { return L("同步暂停期间还不能用这台 Mac 上的版本替换服务器上的。恢复同步后就可以选了。") }
         if item.kind != "delete", item.conflictCopy?.complete == false { return L("这台 Mac 上的版本还没有保存完整，暂时不能用它替换。") }
         return nil
@@ -958,13 +969,10 @@ public enum AIToolLocator {
         return nil
     }
 
-    /// Reuse the CLI's own account directory and network settings.
+    /// Resolve launch dependencies without inheriting any host AI configuration.
     static func environment(searchPath: String) -> [String: String] {
         var result = ["HOME": NSHomeDirectory(), "USER": NSUserName(), "LOGNAME": NSUserName(), "PATH": searchPath,
                       "TMPDIR": NSTemporaryDirectory(), "LANG": "en_US.UTF-8", "NO_COLOR": "1"]
-        for key in ["CODEX_HOME", "CLAUDE_CONFIG_DIR"] {
-            if let value = ProcessInfo.processInfo.environment[key], value.hasPrefix("/") { result[key] = value }
-        }
         // A corporate proxy is part of reaching the service, not a tool setting.
         for key in ["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"] {
             if let value = ProcessInfo.processInfo.environment[key] { result[key] = value }
@@ -980,9 +988,17 @@ public enum AIToolLocator {
                                                             environment: tool.environment, timeout: 15, isolatedEnvironment: true, killTree: true) else { return .installed }
             return claudeState(result.output)
         case .chatgpt:
-            guard let result = try? await ProcessRunner.run(executable: tool.executable, arguments: ["login", "status"],
-                                                            environment: tool.environment, timeout: 15, isolatedEnvironment: true, killTree: true) else { return .installed }
-            return codexState(result)
+            var args = ["-c", #"cli_auth_credentials_store="file""#, "-c", #"model_provider="openai""#]
+            let home = tool.environment["CODEX_HOME"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+            let mode = tool.environment["HARBORLEAF_CODEX_ACCOUNT_MODE"]
+            if let mode {
+                let method = mode == "api" ? "api" : "chatgpt"
+                args += ["-c", "forced_login_method=\"\(method)\""]
+            }
+            guard let result = try? await ProcessRunner.run(executable: tool.executable, arguments: args + ["login", "status"],
+                                                            environment: tool.environment, timeout: 15, isolatedEnvironment: true,
+                                                            currentDirectory: home, killTree: true) else { return .installed }
+            return codexState(result, mode: mode)
         }
     }
 
@@ -994,10 +1010,15 @@ public enum AIToolLocator {
         return .ready(detail: plan.isEmpty ? "" : String(plan.prefix(20)).capitalized)
     }
 
-    static func codexState(_ result: ProcessOutput) -> AIToolState {
+    static func codexState(_ result: ProcessOutput, mode: String? = nil) -> AIToolState {
         let text = (result.output + result.error).lowercased()
         if text.contains("not logged in") { return .signedOut }
-        if result.status == 0, text.contains("logged in") { return .ready(detail: text.contains("chatgpt") ? "ChatGPT" : "") }
-        return .installed
+        guard result.status == 0 else { return .installed }
+        let loggedIn = text.contains("logged in")
+        let chatGPT = loggedIn && text.contains("chatgpt")
+        let apiKey = text.contains("api key configured") || (loggedIn && text.contains("api key"))
+        guard loggedIn || apiKey else { return .installed }
+        if (mode == "subscription" && !chatGPT) || (mode == "api" && !apiKey) { return .signedOut }
+        return .ready(detail: chatGPT ? "ChatGPT" : apiKey ? "OpenAI API" : "")
     }
 }

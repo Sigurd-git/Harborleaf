@@ -172,9 +172,10 @@ struct RecoveryPanel: View {
     private func conflicts(_ snapshot: MountSnapshot) -> some View {
         let items = snapshot.transferItems.filter { $0.state == "conflict" }
         return VStack(alignment: .leading, spacing: 10) {
-            Text(L("两边都改过的文件")).font(.headline)
-            Text(L("同一个文件在服务器上和这台 Mac 上都被改过。两个版本都还在，请为每个文件选一个处理方式。"))
+            Text(L("需要你选择的项目")).font(.headline)
+            Text(L("请查看每项冲突的原因，再选择保留哪个版本，或是否继续删除。"))
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            ConflictGuidanceButton(model: model, profile: profile, snapshot: snapshot, items: items)
             let ready = model.adviceBatch(profile.id)
             if ready.entries.count > 1 {
                 HStack {
@@ -247,6 +248,7 @@ struct ConflictDetails: View {
     @State private var overwriteBasis = ""
     @State private var showingMerge = false
     @State private var showingImages = false
+    @State private var showingGuidance = false
 
     init(model: AppModel, profile: ConnectionProfile, snapshot: MountSnapshot, item: OfflineTransfer) {
         self.model = model; self.profile = profile; self.snapshot = snapshot; self.item = item
@@ -273,7 +275,8 @@ struct ConflictDetails: View {
                     Text(folder.isEmpty ? L("在这个连接的最外层") : L("在“\(folder)”文件夹里")).font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     if isDelete {
-                        Text(L("你在这台 Mac 上删除了它，但服务器上的它之后又被改过。")).font(.caption).foregroundStyle(.orange)
+                        Text(item.isDirectory ? L("服务器上的文件夹还没删除，请选择保留或重试删除。")
+                             : L("你在这台 Mac 上删除了它，但服务器上的它之后又被改过。")).font(.caption).foregroundStyle(.orange)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -291,8 +294,16 @@ struct ConflictDetails: View {
             if AppModel.isImageConflict(item) {
                 Button { showingImages = true } label: { Label(L("比较图片并选择…"), systemImage: "photo.on.rectangle") }
                     .disabled(snapshot.phase != .mounted || model.isBusy(profile.id))
-            } else if !AppModel.isImageFile(item) {
+                switch advice {
+                case .image, .failed, .loading(usingAI: true): adviceView
+                default: EmptyView()
+                }
+            } else {
                 adviceView
+            }
+            if settings.aiAdvice {
+                Button { showingGuidance = true } label: { Label(L("用提示词重新判断…"), systemImage: "sparkles") }
+                    .controlSize(.small).disabled(unavailable != nil)
             }
             HStack(spacing: 8) {
                 Button(isDelete ? L("保留服务器上的文件") : L("用服务器上的版本")) { resolve("keepRemote") }
@@ -320,6 +331,9 @@ struct ConflictDetails: View {
                 }
             }
         }
+        .sheet(isPresented: $showingGuidance) {
+            ConflictGuidanceSheet(scope: fileName) { model.reconsiderConflicts([item], connectionID: profile.id, guidance: $0) }
+        }
         .sheet(isPresented: $showingImages) {
             ImageConflictReview(model: model, profile: profile, snapshot: snapshot, item: item) { showingImages = false }
         }
@@ -328,13 +342,14 @@ struct ConflictDetails: View {
         }
         // Asked again whenever either version changes, so advice never describes older files.
         .task(id: AppModel.adviceBasis(item) + item.id) { model.requestAdvice(item, connectionID: profile.id, automatic: true) }
-        .confirmationDialog(isDelete ? L("仍然删除服务器上的这个文件？") : L("用这台 Mac 上的版本替换服务器上的版本？"),
+        .confirmationDialog(isDelete ? (item.isDirectory ? L("仍然删除服务器上的这个文件夹？") : L("仍然删除服务器上的这个文件？")) : L("用这台 Mac 上的版本替换服务器上的版本？"),
                             isPresented: $confirmingOverwrite, titleVisibility: .visible) {
             // Carried out only if both versions are still the ones this dialog was opened for.
             Button(isDelete ? L("删除") : L("替换"), role: .destructive) { resolve("keepLocal", basis: overwriteBasis) }
             Button(L("取消"), role: .cancel) {}
         } message: {
-            Text(isDelete ? L("服务器上的这个文件会被删除，之后无法通过 Harborleaf 找回。")
+            Text(isDelete ? (item.isDirectory ? L("Harborleaf 会重新检查这个文件夹；只有服务器上确认是空的才会删除。如果还有内容，会保留并再次提示。")
+                  : L("服务器上的这个文件会被删除，之后无法通过 Harborleaf 找回。"))
                  : L("服务器上现在的版本会被这台 Mac 上的版本替换。如果服务器上的文件在上传前又变了，Harborleaf 会再来问你。"))
         }
     }
@@ -390,12 +405,21 @@ struct ConflictDetails: View {
             }
         case .ready(let advice):
             adviceCard(advice)
+        case .image(let advice):
+            VStack(alignment: .leading, spacing: 4) {
+                Text(advice.summary).font(.callout).textSelection(.enabled)
+                ForEach(Array(advice.reasons.enumerated()), id: \.offset) { _, reason in
+                    Text(reason).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+            }
         case .failed(let message):
             HStack(alignment: .firstTextBaseline) {
                 Label(message, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
-                Button(L("再试一次")) { model.requestAdvice(item, connectionID: profile.id, automatic: false) }.controlSize(.small)
+                if !AppModel.isImageConflict(item) {
+                    Button(L("再试一次")) { model.requestAdvice(item, connectionID: profile.id, automatic: false) }.controlSize(.small)
+                }
             }
         case .compared(let comparison):
             askRow(comparison)
@@ -471,6 +495,63 @@ struct ConflictDetails: View {
 
     private func resolve(_ resolution: String, basis: String? = nil) {
         Task { await model.resolveConflict(profile.id, operationID: item.id, resolution: resolution, basis: basis) }
+    }
+}
+
+struct ConflictGuidanceButton: View {
+    @Environment(\.harborleafLocalizer) private var L
+    @ObservedObject var model: AppModel
+    let profile: ConnectionProfile
+    let snapshot: MountSnapshot
+    let items: [OfflineTransfer]
+    @State private var showing = false
+
+    var body: some View {
+        if model.settings.aiAdvice, !items.isEmpty {
+            Button { showing = true } label: {
+                Label(items.count == snapshot.conflicts ? L("用提示词重新判断全部…") : L("用提示词重新判断已列出的项目…"), systemImage: "sparkles")
+            }
+            .disabled(snapshot.phase != .mounted || profile.readOnly)
+            .sheet(isPresented: $showing) {
+                ConflictGuidanceSheet(scope: L("此连接的 \(items.count) 项冲突")) {
+                    model.reconsiderConflicts(items, connectionID: profile.id, guidance: $0)
+                }
+            }
+        }
+    }
+}
+
+struct ConflictGuidanceSheet: View {
+    @Environment(\.harborleafLocalizer) private var L
+    @Environment(\.dismiss) private var dismiss
+    let scope: String
+    let submit: (String) -> Void
+    @State private var guidance = ""
+    @FocusState private var editing: Bool
+
+    var body: some View {
+        let trimmed = guidance.trimmingCharacters(in: .whitespacesAndNewlines)
+        VStack(alignment: .leading, spacing: 12) {
+            Text(L("让 AI 重新判断")).font(.title2).accessibilityAddTraits(.isHeader)
+            Text(scope).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+            Text(L("告诉 AI 你在意什么。例如：优先保留批注；如果两个版本各有新增，就建议都留。"))
+                .font(.callout)
+            TextEditor(text: $guidance).font(.body).focused($editing)
+                .frame(minHeight: 105, maxHeight: 160)
+                .accessibilityLabel(Text(L("给 AI 的提示词")))
+            Text(L("提示词和比较所需的内容将发送给所选 AI（图片只发送缩略图和比较数据）。AI 只给建议，不会改动文件。"))
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Text("\(trimmed.count) / 4000").font(.caption).monospacedDigit()
+                    .foregroundStyle(trimmed.count > 4000 ? Color.orange : Color.secondary)
+                Spacer()
+                Button(L("取消")) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L("重新判断")) { submit(trimmed); dismiss() }.keyboardShortcut(.defaultAction)
+                    .disabled(trimmed.isEmpty || trimmed.count > 4000)
+            }
+        }
+        .padding(22).frame(width: 490)
+        .onAppear { editing = true }
     }
 }
 

@@ -262,7 +262,7 @@ final class ConflictAdvisorTests: XCTestCase {
 
         let secret = "SECRET-FILE-TEXT"
         for (output, expected) in [
-            (ProcessOutput(output: #"{"is_error":true,"result":"Not logged in · Please run /login \#(secret)"}"#, error: "", status: 0), "还没有登录"),
+            (ProcessOutput(output: #"{"is_error":true,"result":"Not logged in · Please run /login \#(secret)"}"#, error: "", status: 0), "重新登录或更新 API 密钥"),
             (ProcessOutput(output: "", error: "API Error: rate limit exceeded \(secret)", status: 1), "额度"),
             (ProcessOutput(output: "garbage \(secret)", error: "", status: 1), "没有给出可用的建议"),
             (ProcessOutput(output: #"{"is_error":false,"result":"no json here \#(secret)"}"#, error: "", status: 0), "没有给出可用的建议")
@@ -280,8 +280,8 @@ final class ConflictAdvisorTests: XCTestCase {
         let prompt = "user\nSECRET-FILE-TEXT"
         for (stderr, expected) in [
             (#"ERROR: {"error":{"message":"The 'gpt-x' model requires a newer version of Codex. Please upgrade"}}"#, "版本太旧"),
-            (#"ERROR: {"error":{"message":"The 'gpt-x' model is not supported when using Codex with a ChatGPT account.","code":"model_not_found"}}"#, "版本太旧"),
-            ("Not logged in. Run codex login", "还没有登录"),
+            (#"ERROR: {"error":{"message":"The 'gpt-x' model is not supported when using Codex with a ChatGPT account.","code":"model_not_found"}}"#, "不能用所选的"),
+            ("Not logged in. Run codex login", "重新登录或更新 API 密钥"),
             ("stream error: connection refused", "连不上")
         ] {
             XCTAssertThrowsError(try ConflictAdvisor.codexReply(.init(output: "", error: prompt + "\n" + stderr, status: 1), lastMessage: nil)) { error in
@@ -350,6 +350,10 @@ final class ConflictAdvisorTests: XCTestCase {
         XCTAssertEqual(AIToolLocator.claudeState(#"{"loggedIn":false,"authMethod":"none"}"#), .signedOut)
         XCTAssertEqual(AIToolLocator.claudeState("Error: something else"), .installed)
         XCTAssertEqual(AIToolLocator.codexState(.init(output: "Logged in using ChatGPT\n", error: "", status: 0)), .ready(detail: "ChatGPT"))
+        let api = ProcessOutput(output: "", error: "API key configured - synthetic-test-only", status: 0)
+        XCTAssertEqual(AIToolLocator.codexState(api, mode: "api"), .ready(detail: "OpenAI API"))
+        XCTAssertEqual(AIToolLocator.codexState(api, mode: "subscription"), .signedOut)
+        XCTAssertEqual(AIToolLocator.codexState(.init(output: "Logged in using ChatGPT", error: "", status: 0), mode: "api"), .signedOut)
         XCTAssertEqual(AIToolLocator.codexState(.init(output: "", error: "Not logged in\n", status: 1)), .signedOut)
         XCTAssertEqual(AIToolLocator.codexState(.init(output: "", error: "Error loading configuration", status: 1)), .installed)
     }
@@ -399,7 +403,7 @@ final class ConflictAdvisorTests: XCTestCase {
         while [ $# -gt 1 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done
         echo '{"recommendation":"keepBoth","confidence":"medium","summary":"两个都留着。","reasons":[]}' > "$out"
         """)
-        let second = try await ConflictAdvisor.advise(evidence: evidence(), provider: .chatgpt, tool: codex, timeout: 20)
+        let second = try await ConflictAdvisor.advise(evidence: evidence(), provider: .chatgpt, tool: codex, guidance: "优先保留批注", timeout: 20)
         XCTAssertEqual(second.recommendation, .keepBoth)
         XCTAssertEqual(second.source, .ai(.chatgpt))
         recorded = try String(contentsOf: record, encoding: .utf8)
@@ -407,6 +411,9 @@ final class ConflictAdvisorTests: XCTestCase {
         XCTAssertTrue(recorded.contains("--sandbox read-only"), recorded)
         XCTAssertTrue(recorded.contains("-c features.shell_tool=false"), recorded)
         XCTAssertTrue(recorded.contains("You help a person with no computer background"), "codex gets the rules in its prompt")
+        let preference = try XCTUnwrap(recorded.range(of: "优先保留批注"))
+        let fileData = try XCTUnwrap(recorded.range(of: "BEGIN SERVER VERSION"))
+        XCTAssertLessThan(preference.lowerBound, fileData.lowerBound)
 
         // A reply written after the agent ran a command is not trusted, whatever it says.
         let acting = try tool("codex", """
@@ -428,7 +435,7 @@ final class ConflictAdvisorTests: XCTestCase {
     }
 
     /// Opt-in: asks the real service through the tool the user is signed in to.
-    /// HARBORLEAF_LIVE_AI=claude or chatgpt; HARBORLEAF_LIVE_AI_TOOL overrides the executable.
+    /// HARBORLEAF_LIVE_AI=claude or chatgpt; HARBORLEAF_LIVE_AI_TOOL and HARBORLEAF_LIVE_AI_MODEL are optional.
     func testLiveAdviceFromSignedInTool() async throws {
         guard let name = ProcessInfo.processInfo.environment["HARBORLEAF_LIVE_AI"], let provider = AIProvider(rawValue: name) else {
             throw XCTSkip("Set HARBORLEAF_LIVE_AI=claude or chatgpt to ask the real service once.")
@@ -441,12 +448,21 @@ final class ConflictAdvisorTests: XCTestCase {
         let gathered = ConflictEvidence.gather(item: conflict(path: "shopping.txt", copy: "shopping (Harborleaf 冲突 0123456789ab).txt",
                                                               serverSize: server, mineSize: mine),
                                                mountPath: root.path, allowsKeepLocal: true)
-        let advice = try await ConflictAdvisor.advise(evidence: gathered, provider: provider, tool: tool)
+        let advice = try await ConflictAdvisor.advise(evidence: gathered, provider: provider, tool: tool,
+                                                        model: ProcessInfo.processInfo.environment["HARBORLEAF_LIVE_AI_MODEL"])
         print("LIVE ADVICE", advice.recommendation.rawValue, advice.confidence.rawValue, advice.summary, advice.reasons)
         // The server's version contains everything this Mac's version has, plus one line.
         XCTAssertEqual(advice.recommendation, .keepRemote)
         XCTAssertEqual(advice.source, .ai(provider))
         XCTAssertFalse(advice.summary.isEmpty)
+    }
+
+    func testPrivateAccountsDoNotUseHostKeychainOrRoutingConfiguration() {
+        let args = ConflictAdvisor.codexArguments(directory: root, model: "gpt-test")
+        XCTAssertTrue(args.contains(#"cli_auth_credentials_store="file""#))
+        XCTAssertTrue(args.contains(#"model_provider="openai""#))
+        XCTAssertFalse(args.contains(where: { $0.contains("base_url") }))
+        XCTAssertTrue(ConflictAdvisor.claudeArguments(system: "Compare", model: nil).contains("--bare"))
     }
 
     /// Opt-in like the advice test: asks the real service to merge two short lists.

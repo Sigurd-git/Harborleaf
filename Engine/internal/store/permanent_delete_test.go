@@ -133,6 +133,70 @@ func TestPermanentDeleteProtectsRemoteAdditionsAndChangedFiles(t *testing.T) {
 	}
 }
 
+func TestPermanentDeleteRetriesReadOnlyPreflight(t *testing.T) {
+	b := newMemoryBackend(false)
+	b.seed("bundle/nested/example", "original", false)
+	h := newStoreHarness(t, b)
+	for _, pathname := range []string{"bundle", "bundle/nested"} {
+		if _, err := h.store.ReadDir(pathname); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.offline()
+	if _, err := h.store.DeleteWithID("bundle", deleteTestID); err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Lock()
+	b.lost["list:bundle/nested"] = 1
+	b.mu.Unlock()
+	h.replay()
+	waitStatus(t, h.store, "retry of read-only preflight", func(s store.Status) bool {
+		return s.Conflicts > 0 || s.Queued+s.Uploading == 0
+	})
+	requireSettled(t, h.store)
+	if _, exists := b.contents("bundle"); exists {
+		t.Fatal("parent survived a temporary read-only failure")
+	}
+}
+
+func TestConfirmEmptyFolderDeletionRetainsParentDependency(t *testing.T) {
+	b := newMemoryBackend(false)
+	b.seed("bundle/nested/example", "original", false)
+	h := newStoreHarness(t, b)
+	for _, pathname := range []string{"bundle", "bundle/nested"} {
+		if _, err := h.store.ReadDir(pathname); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.offline()
+	if _, err := h.store.DeleteWithID("bundle", deleteTestID); err != nil {
+		t.Fatal(err)
+	}
+	b.seed("bundle/nested/new", "new server content", false)
+	h.replay()
+	status := waitStatus(t, h.store, "folder held for a new child", func(s store.Status) bool { return s.Conflicts != 0 })
+	var folder string
+	for _, item := range status.Transfers {
+		if item.Path == "bundle/nested" && item.State == "conflict" {
+			folder = item.ID
+		}
+	}
+	if folder == "" {
+		t.Fatalf("expected a nested folder conflict: %+v", status.Transfers)
+	}
+	requireRemote(t, b, "bundle/nested/new", "new server content")
+	if err := b.Delete(context.Background(), "bundle/nested/new", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.store.Resolve(folder, "keepLocal"); err != nil {
+		t.Fatal(err)
+	}
+	requireSettled(t, h.store)
+	if _, exists := b.contents("bundle"); exists {
+		t.Fatal("parent ran before the replacement deletion had removed its child")
+	}
+}
+
 func TestPermanentDeleteLostResultReopenPreservesIndistinguishableReplacement(t *testing.T) {
 	for _, directory := range []bool{false, true} {
 		t.Run(fmt.Sprint(directory), func(t *testing.T) {

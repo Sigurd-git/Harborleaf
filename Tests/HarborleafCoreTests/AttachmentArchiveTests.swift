@@ -299,6 +299,28 @@ final class AttachmentArchiveTests: XCTestCase {
         XCTAssertEqual(try ArchiveFiles.file(source)?.links, 2)
     }
 
+    func testServerOnlyReleaseReadsBackThenRestoresAndRefusesCorruption() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        try f.make(.whatsapp, f.video, "original")
+        let remote = FixtureArchiveRemote(root: f.root.appendingPathComponent("remote"))
+        let lib = ArchiveLibrary(root: f.rootStore, home: f.home)
+        _ = try await lib.backup(f.rule(), identity: "test-target", remote: remote, now: f.now)
+        let rows = try await lib.records()
+        let row = try XCTUnwrap(rows.first)
+        let original = f.file(.whatsapp, f.video)
+        _ = try await lib.release(row, remote: remote, external: nil, canRelease: { true })
+        XCTAssertFalse(FileManager.default.fileExists(atPath: original.path))
+        try await lib.restore(row, remote: remote)
+        XCTAssertEqual(try Data(contentsOf: original), Data("original".utf8))
+        await remote.corruptObject(row.sha256)
+        do {
+            _ = try await lib.release(row, remote: remote, external: nil, canRelease: { true })
+            XCTFail("must refuse a corrupt server copy")
+        } catch ArchiveError.checksum {}
+        XCTAssertEqual(try Data(contentsOf: original), Data("original".utf8))
+    }
+
     func testScheduleIsOptInAndCatchUpChecksLastAttempt() throws {
         let f = try Fixture()
         defer { f.cleanup() }
@@ -326,13 +348,25 @@ final class AttachmentArchiveTests: XCTestCase {
         let f = try Fixture()
         defer { f.cleanup() }
         let path = "test-account/msg/file/2026-01/归档 smoke #1.pdf"
-        try f.make(.wechat, path, "%PDF-1.4 synthetic archive fixture")
+        let payload = "%PDF-1.4 synthetic archive fixture" + String(repeating: "x", count: 2 * 1024 * 1024)
+        try f.make(.wechat, path, payload)
         var rule = f.rule()
         rule.connectionID = profile.id
         rule.sources = [.wechat]
         rule.directory = "Harborleaf-Archive-Smoke-" + UUID().uuidString
         let lib = ArchiveLibrary(root: f.rootStore, home: f.home)
-        let report = try await lib.backup(rule, profile: profile, secret: secret)
+        final class Phases: @unchecked Sendable {
+            let lock = NSLock()
+            var values = Set<String>()
+            func record(_ event: ArchiveProgress) {
+                if case .fileBytes(_, _, _, let phase, let done, _) = event, done > 0 {
+                    lock.withLock { _ = values.insert(phase.rawValue) }
+                }
+            }
+        }
+        let phases = Phases()
+        let report = try await lib.backup(rule, profile: profile, secret: secret, progress: { phases.record($0) })
+        XCTAssertTrue(["upload", "verifyStaged", "verifyFinal"].allSatisfy(phases.values.contains), "\(phases.values)")
         XCTAssertEqual(report.uploaded, 1, report.issues.joined(separator: "; "))
         let fresh = ArchiveLibrary(root: f.root.appendingPathComponent("fresh"), home: f.home)
         let rebuilt = try await fresh.rebuild(rule, profile: profile, secret: secret)
@@ -341,7 +375,7 @@ final class AttachmentArchiveTests: XCTestCase {
         let record = try XCTUnwrap(rows.first)
         try FileManager.default.removeItem(at: f.file(.wechat, path))
         try await fresh.restore(record, policy: rule, profile: profile, secret: secret)
-        XCTAssertEqual(try Data(contentsOf: f.file(.wechat, path)), Data("%PDF-1.4 synthetic archive fixture".utf8))
+        XCTAssertEqual(try Data(contentsOf: f.file(.wechat, path)), Data(payload.utf8))
         let repeatRun = try await lib.backup(rule, profile: profile, secret: secret)
         XCTAssertTrue(repeatRun.issues.isEmpty, repeatRun.issues.joined(separator: "; "))
         XCTAssertEqual(repeatRun.uploaded, 0)

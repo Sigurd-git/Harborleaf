@@ -124,7 +124,7 @@ func (s *Store) WatchedStatus(paths []string) (Status, error) {
 			return status, err
 		}
 		badge := "online"
-		if pin {
+		if pin && !s.ignoreFinderFile(n.Name, n.Dir) {
 			available, ok := ready[n.ID]
 			if !ok {
 				available = n.Complete
@@ -134,8 +134,8 @@ func (s *Store) WatchedStatus(paths []string) (Status, error) {
 						SELECT id,dir,complete,enumerated FROM nodes WHERE id=? AND deleted=0
 						UNION ALL
 						SELECT n.id,n.dir,n.complete,n.enumerated FROM nodes n JOIN tree t ON n.parent=t.id
-						WHERE n.deleted=0 AND NOT EXISTS(SELECT 1 FROM pin_exclusions WHERE node=n.id)
-					) SELECT EXISTS(SELECT 1 FROM tree WHERE (dir=1 AND enumerated=0) OR (dir=0 AND complete=0))`, n.ID).Scan(&missing)
+						WHERE n.deleted=0 AND (?=0 OR n.dir=1 OR n.name<>'.DS_Store') AND NOT EXISTS(SELECT 1 FROM pin_exclusions WHERE node=n.id)
+					) SELECT EXISTS(SELECT 1 FROM tree WHERE (dir=1 AND enumerated=0) OR (dir=0 AND complete=0))`, n.ID, s.opts.IgnoreFinderMetadata).Scan(&missing)
 					if err != nil {
 						return status, err
 					}

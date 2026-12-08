@@ -97,6 +97,10 @@ func contextAfter(s string) string {
 // Text walks the entire two UTF-8 inputs. Only an individual model turn is
 // size-bounded or timed. A failed turn discards the entire in-memory draft.
 func Text(ctx context.Context, provider, tool, language, model, server, local string, merge bool) (*TextReply, error) {
+	return TextWithGuidance(ctx, provider, tool, language, model, server, local, merge, "")
+}
+
+func TextWithGuidance(ctx context.Context, provider, tool, language, model, server, local string, merge bool, guidance string) (*TextReply, error) {
 	if !filepath.IsAbs(tool) || (provider != "codex" && provider != "claude") || (language != "en" && language != "zh") || !utf8.ValidString(server) || !utf8.ValidString(local) || strings.IndexByte(server, 0) >= 0 || strings.IndexByte(local, 0) >= 0 {
 		return nil, errInvalid
 	}
@@ -119,6 +123,13 @@ func Text(ctx context.Context, provider, tool, language, model, server, local st
 		rules, responseSchema = textRules+mergeRules, mergeSchema
 	}
 	rules += " Write the summary and reasons in " + localize("English.", "Simplified Chinese.")
+	if !merge {
+		var err error
+		rules, err = withGuidance(rules, guidance)
+		if err != nil {
+			return nil, err
+		}
+	}
 	count := 0
 	var missing, shortened bool
 	for parts := range textSections(a, b, before, after) {

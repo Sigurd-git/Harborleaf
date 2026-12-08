@@ -18,6 +18,10 @@ type DirectoryDeleter interface {
 
 const directoryDeletePrefix = ".harborleaf-delete-"
 
+// The caller may repeat a failed preflight when neither the source nor the
+// reserved name was mutated. Once MOVE starts, normal recovery rules apply.
+var ErrDirectoryDeleteNotStarted = errors.New("directory removal did not start")
+
 type directoryDeleteOperation struct {
 	gate chan struct{}
 
@@ -27,6 +31,7 @@ type directoryDeleteOperation struct {
 	versionKnown bool
 
 	isolated         bool
+	moveAttempted    bool
 	deleteAttempted  bool
 	restoreAttempted bool
 	abort            bool
@@ -108,10 +113,16 @@ func (b *webDAV) DeleteDirectory(ctx context.Context, name string, expected *Ver
 	}
 	protected, err := b.directoryState(ctx, guard)
 	if err != nil {
+		if stored == candidate {
+			return errors.Join(ErrDirectoryDeleteNotStarted, err)
+		}
 		return err
 	}
 	original, err := b.directoryState(ctx, name)
 	if err != nil {
+		if !protected.Exists && !operation.isolated && !operation.moveAttempted {
+			return errors.Join(ErrDirectoryDeleteNotStarted, err)
+		}
 		return err
 	}
 	if protected.Exists {
@@ -144,7 +155,7 @@ func (b *webDAV) DeleteDirectory(ctx context.Context, name string, expected *Ver
 	}
 	entries, err := b.list(ctx, name, true)
 	if err != nil {
-		return err
+		return errors.Join(ErrDirectoryDeleteNotStarted, err)
 	}
 	if len(entries) != 0 {
 		operation.abort = true
@@ -152,11 +163,12 @@ func (b *webDAV) DeleteDirectory(ctx context.Context, name string, expected *Ver
 	}
 	current, err := b.directoryState(ctx, name)
 	if err != nil {
-		return err
+		return errors.Join(ErrDirectoryDeleteNotStarted, err)
 	}
 	if !directoryVersionMatches(current, original) {
 		return ErrConflict
 	}
+	operation.moveAttempted = true
 	if err := b.moveProtectedDirectory(ctx, name, guard, current); err != nil {
 		if errors.Is(err, ErrConflict) || errors.Is(err, ErrNotFound) || errors.Is(err, ErrUnsupported) {
 			operation.abort = true

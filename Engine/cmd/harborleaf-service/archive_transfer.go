@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net/textproto"
@@ -28,7 +29,36 @@ var archiveUUID = regexp.MustCompile(`^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A
 
 const archiveManifestLimit = 1 << 20
 
+type archiveProgressKey struct{}
+type archivePhaseKey struct{}
+
+// A bounded-rate, numeric-only stream for the native UI. No paths or command output.
+type archiveBytes struct {
+	phase        string
+	out          io.Writer
+	count, total int64
+	last         time.Time
+}
+
+func (p *archiveBytes) Write(b []byte) (int, error) {
+	p.count += int64(len(b))
+	if time.Since(p.last) >= 250*time.Millisecond || p.count == p.total {
+		fmt.Fprintf(p.out, "HLBYTES %s %d\n", p.phase, p.count)
+		p.last = time.Now()
+	}
+	return len(b), nil
+}
+func archiveReader(ctx context.Context, r io.Reader, phase string, size int64) io.Reader {
+	w, ok := ctx.Value(archiveProgressKey{}).(io.Writer)
+	if !ok {
+		return r
+	}
+	fmt.Fprintf(w, "HLBYTES %s 0\n", phase)
+	return io.TeeReader(r, &archiveBytes{phase: phase, out: w, total: size})
+}
+
 type archiveTransferRequest struct {
+	Progress   bool          `json:"progress,omitempty"`
 	Operation  string        `json:"operation"`
 	Remote     remote.Config `json:"remote"`
 	Directory  string        `json:"directory"`
@@ -51,6 +81,9 @@ func archiveTransferCommand(ctx context.Context, input io.Reader, output io.Writ
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&request); err != nil {
 		return json.NewEncoder(output).Encode(archiveTransferReply{Code: "invalid"})
+	}
+	if request.Progress {
+		ctx = context.WithValue(ctx, archiveProgressKey{}, io.Writer(os.Stderr))
 	}
 	ids, err := runArchiveTransfer(ctx, request)
 	reply := archiveTransferReply{Code: "ok", IDs: ids}
@@ -351,7 +384,7 @@ func putArchiveFile(ctx context.Context, backend remote.Backend, slot, objectHas
 	}
 	nonce := hex.EncodeToString(random[:])
 	staging := path.Join(slot, "pending-"+nonce)
-	version, err := remote.StageArchiveUpload(ctx, backend, staging, file, request.Size)
+	version, err := remote.StageArchiveUpload(ctx, backend, staging, archiveReader(ctx, file, "upload", request.Size), request.Size)
 	if err != nil {
 		return err
 	}
@@ -363,7 +396,7 @@ func putArchiveFile(ctx context.Context, backend remote.Backend, slot, objectHas
 			_ = backend.Delete(cleanup, staging, &version)
 		}
 	}()
-	if err := readArchiveFile(ctx, backend, staging, request.SHA256, request.Size, io.Discard); err != nil {
+	if err := readArchiveFile(context.WithValue(ctx, archivePhaseKey{}, "verifyStaged"), backend, staging, request.SHA256, request.Size, io.Discard); err != nil {
 		return err
 	}
 	if existing, err := readArchiveSlot(ctx, backend, slot, objectHash); err == nil {
@@ -384,7 +417,7 @@ func putArchiveFile(ctx context.Context, backend remote.Backend, slot, objectHas
 		// Swift reconciles a matching logical version with the returned manifest.
 		return errArchiveChecksum
 	}
-	return readArchiveFile(ctx, backend, committed, request.SHA256, request.Size, io.Discard)
+	return readArchiveFile(context.WithValue(ctx, archivePhaseKey{}, "verifyFinal"), backend, committed, request.SHA256, request.Size, io.Discard)
 }
 
 func fetchArchiveFile(ctx context.Context, backend remote.Backend, slot, objectHash, destination string) error {
@@ -411,7 +444,11 @@ func readArchiveFile(ctx context.Context, backend remote.Backend, name, expected
 		return err
 	}
 	hash := sha256.New()
-	n, readErr := io.Copy(io.MultiWriter(output, hash), io.LimitReader(input, size+1))
+	phase, _ := ctx.Value(archivePhaseKey{}).(string)
+	if phase == "" {
+		phase = "verify"
+	}
+	n, readErr := io.Copy(io.MultiWriter(output, hash), archiveReader(ctx, io.LimitReader(input, size+1), phase, size))
 	if err := errors.Join(readErr, input.Close()); err != nil {
 		return err
 	}

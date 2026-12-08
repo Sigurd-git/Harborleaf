@@ -15,6 +15,7 @@ struct AppNotice: Identifiable {
 enum ConflictAdviceState: Equatable {
     case loading(usingAI: Bool)
     case ready(ConflictAdvice)
+    case image(ImageAdvice)
     case failed(String)
     /// Compared on this Mac; no advice, and nothing was sent anywhere.
     case compared(ConflictEvidence.Comparison)
@@ -908,12 +909,17 @@ final class AppModel: ObservableObject {
     /// `automatic` requests come from a card appearing on screen.
     /// `background` requests come from a status update, with no card on screen:
     /// they only compare the two versions on this Mac and never ask an AI.
-    func requestAdvice(_ item: OfflineTransfer, connectionID: UUID, automatic: Bool, background: Bool = false) {
+    func requestAdvice(_ item: OfflineTransfer, connectionID: UUID, automatic: Bool, background: Bool = false, guidance: String? = nil) {
         guard item.state == "conflict", let snapshot = snapshots[connectionID], snapshot.phase == .mounted,
               let profile = profiles.first(where: { $0.id == connectionID }) else { return }
         let basis = Self.adviceBasis(item)
-        let wantsAI = !Self.isImageFile(item) && !background && settings.aiAdvice && (!automatic || (settings.aiAutomatic && automaticAdviceRequests < 40))
-        if adviceBasis[item.id] == basis, let state = conflictAdvice[item.id] {
+        let image = Self.isImageConflict(item)
+        let wantsAI = !background && settings.aiAdvice &&
+            (!automatic || (!Self.isImageFile(item) && settings.aiAutomatic && automaticAdviceRequests < 40))
+        if guidance != nil {
+            guard wantsAI else { return }
+            adviceTasks[item.id]?.cancel()
+        } else if adviceBasis[item.id] == basis, let state = conflictAdvice[item.id] {
             if case .loading = state { return }
             if background { return }
             // A background comparison does not stand in for the advice a visible card asks for.
@@ -931,18 +937,30 @@ final class AppModel: ObservableObject {
             // A result is recorded only for the versions it was asked about: a
             // newer request for the same file owns the entry from then on.
             @MainActor func current() -> Bool { !Task.isCancelled && self?.adviceBasis[item.id] == basis && self?.conflictAdvice[item.id] != nil }
-            guard current() else { return }
-            let evidence = await ConflictEvidence.gather(item: item, mountPath: mountPath, allowsKeepLocal: allowsKeepLocal, fetchLimit: fetchLimit, timeout: 20)
             guard let self, current() else { return }
-            self.conflictEvidence[item.id] = evidence
-            if evidence.comparison == .identical, await self.cleanIdenticalCopy(item, basis: basis, connectionID: connectionID) { return }
+            if image, wantsAI {
+                let provider = self.settings.aiProvider, modelID = self.settings.aiModel(self.settings.aiProvider)
+                do {
+                    let review = try await self.imageReview(connectionID, operationID: item.id)
+                    guard current(), let latest = await self.currentConflict(connectionID, operationID: item.id), Self.adviceBasis(latest) == basis else { return }
+                    let reply = try await self.imageAdvice(review, provider: provider, modelID: modelID, guidance: guidance)
+                    if current() { self.conflictAdvice[item.id] = .image(reply) }
+                } catch {
+                    if current() { self.conflictAdvice[item.id] = .failed(error.localizedDescription) }
+                }
+                return
+            }
+            let evidence = await ConflictEvidence.gather(item: item, mountPath: mountPath, allowsKeepLocal: allowsKeepLocal, fetchLimit: fetchLimit, timeout: 20)
             guard current() else { return }
-            if let local = ConflictAdvisor.localAdvice(evidence) { self.conflictAdvice[item.id] = .ready(local); return }
+            self.conflictEvidence[item.id] = evidence
+            if guidance == nil, evidence.comparison == .identical, await self.cleanIdenticalCopy(item, basis: basis, connectionID: connectionID) { return }
+            guard current() else { return }
+            if guidance == nil, let local = ConflictAdvisor.localAdvice(evidence) { self.conflictAdvice[item.id] = .ready(local); return }
             // Read again when its turn comes: switching advice off also stops requests still waiting.
             guard wantsAI, self.settings.aiAdvice else { self.conflictAdvice[item.id] = .compared(evidence.comparison); return }
             let provider = self.settings.aiProvider
-            guard let tool = await self.settings.aiTool() else {
-                if current() { self.conflictAdvice[item.id] = .failed(L("这台 Mac 上没有找到 \(provider.toolName)。\(provider.setupHint)")) }
+            guard let tool = await self.settings.aiTool(refresh: !automatic && guidance == nil) else {
+                if current() { self.conflictAdvice[item.id] = .failed(L("无法使用此 AI 账号。请在 Harborleaf 设置的「文件冲突」中检查 CLI 和登录状态。")) }
                 return
             }
             guard current(), self.settings.aiAdvice, self.settings.aiProvider == provider else {
@@ -959,12 +977,12 @@ final class AppModel: ObservableObject {
                     guard current(), let latest = await self.currentConflict(connectionID, operationID: item.id), Self.adviceBasis(latest) == basis else { return }
                     if full.server?.text != nil, full.mine?.text != nil {
                         guard let engine = self.engine else { throw HarborleafError.unavailable(L("请先连接。")) }
-                        state = .ready(try await engine.adviseLargeText(full, provider: provider, tool: tool, model: self.settings.aiModel(provider)))
+                        state = .ready(try await engine.adviseLargeText(full, provider: provider, tool: tool, model: self.settings.aiModel(provider), guidance: guidance))
                     } else {
-                        state = .ready(try await ConflictAdvisor.advise(evidence: evidence, provider: provider, tool: tool, model: self.settings.aiModel(provider)))
+                        state = .ready(try await ConflictAdvisor.advise(evidence: evidence, provider: provider, tool: tool, model: self.settings.aiModel(provider), guidance: guidance))
                     }
                 } else {
-                    state = .ready(try await ConflictAdvisor.advise(evidence: evidence, provider: provider, tool: tool, model: self.settings.aiModel(provider)))
+                    state = .ready(try await ConflictAdvisor.advise(evidence: evidence, provider: provider, tool: tool, model: self.settings.aiModel(provider), guidance: guidance))
                 }
             }
             catch is CancellationError { state = nil }
@@ -973,6 +991,13 @@ final class AppModel: ObservableObject {
         }
         adviceQueue = task
         adviceTasks[item.id] = task
+    }
+
+    func reconsiderConflicts(_ items: [OfflineTransfer], connectionID: UUID, guidance: String) {
+        guard settings.aiAdvice else { return }
+        for item in items where item.state == "conflict" {
+            requestAdvice(item, connectionID: connectionID, automatic: false, guidance: guidance)
+        }
     }
 
     func cancelAdvice(_ item: OfflineTransfer) {
@@ -997,11 +1022,11 @@ final class AppModel: ObservableObject {
         return try await engine.reviewImages(id, operationID: operationID)
     }
 
-    func imageAdvice(_ review: ImageReview, provider: AIProvider, modelID: String?) async throws -> ImageAdvice {
+    func imageAdvice(_ review: ImageReview, provider: AIProvider, modelID: String?, guidance: String? = nil) async throws -> ImageAdvice {
         guard let engine, settings.aiAdvice, settings.aiProvider == provider else { throw HarborleafError.unavailable(L("请先在设置中启用并配置 AI 工具。")) }
         guard let tool = await settings.aiTool(), settings.aiAdvice, settings.aiProvider == provider else { throw HarborleafError.unavailable(L("请先在设置中启用并配置 AI 工具。")) }
         guard settings.aiModel(provider) == modelID else { throw HarborleafError.unavailable(L("AI 设置已更改，请重新确认服务和模型。")) }
-        return try await engine.imageAdvice(review, provider: provider, tool: tool, model: modelID)
+        return try await engine.imageAdvice(review, provider: provider, tool: tool, model: modelID, guidance: guidance)
     }
 
     func resolveImage(_ id: UUID, operationID: String, resolution: String, review: ImageReview) async throws {
@@ -1088,7 +1113,7 @@ final class AppModel: ObservableObject {
                 }
                 catch { state = .failed(error.localizedDescription) }
             } else {
-                state = .failed(L("这台 Mac 上没有找到 \(provider.toolName)。\(provider.setupHint)"))
+                state = .failed(L("无法使用此 AI 账号。请在 Harborleaf 设置的「文件冲突」中检查 CLI 和登录状态。"))
             }
             if self.mergeRequests[item.id] == token, self.mergeSources[item.id]?.basis == basis, self.merges[item.id] == .loading { self.merges[item.id] = state }
         }
@@ -1154,7 +1179,7 @@ final class AppModel: ObservableObject {
     /// Advice for this conflict, only while both versions are unchanged since it was given.
     func currentAdvice(_ item: OfflineTransfer) -> ConflictAdviceState? {
         guard let state = conflictAdvice[item.id] else { return nil }
-        if case .ready = state, adviceBasis[item.id] != Self.adviceBasis(item) { return nil }
+        guard adviceBasis[item.id] == Self.adviceBasis(item) else { return nil }
         return state
     }
 

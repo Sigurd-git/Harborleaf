@@ -4,6 +4,7 @@ struct ArchiveTransfer: ArchiveRemote {
     private struct Request: Encodable {
         let remote: OfflineServiceConfiguration.Remote
         let directory: String
+        let progress: Bool
         let operation: String
         let path: String?
         let localPath: String?
@@ -18,6 +19,10 @@ struct ArchiveTransfer: ArchiveRemote {
         let ids: [UUID]?
     }
 
+    private var byteSink: ArchiveByteSink?
+    func tracking(_ sink: @escaping ArchiveByteSink) -> any ArchiveRemote {
+        var copy = self; copy.byteSink = sink; return copy
+    }
     private let service: URL
     private let remote: OfflineServiceConfiguration.Remote
     private let directory: String
@@ -67,12 +72,13 @@ struct ArchiveTransfer: ArchiveRemote {
 
     private func run(_ operation: String, path: String? = nil, localPath: String? = nil,
                      sha: String? = nil, size: Int64? = nil) async throws -> Reply {
-        let request = Request(remote: remote, directory: directory, operation: operation, path: path, localPath: localPath,
+        let request = Request(remote: remote, directory: directory, progress: byteSink != nil, operation: operation, path: path, localPath: localPath,
                               sha256: sha, size: size, password: secret?.password, passphrase: secret?.keyPassphrase)
         let output: ProcessOutput
+        let parser = ArchiveTransferProgress(sink: byteSink)
         do {
             output = try await ProcessRunner.run(executable: service, arguments: ["archive-transfer"], environment: environment,
-                                                 input: JSONEncoder().encode(request), timeout: 6 * 3600, killTree: true)
+                                                 input: JSONEncoder().encode(request), timeout: 6 * 3600, killTree: true, errorProgress: { parser.accept($0) })
         } catch {
             try Task.checkCancellation()
             throw ArchiveError.transfer(ConnectionDiagnosis.serviceStart.message)
@@ -90,6 +96,25 @@ struct ArchiveTransfer: ArchiveRemote {
         default:
             let message = ConnectionDiagnosis(rawValue: reply.code)?.message ?? L("无法完成归档传输，请检查连接和远端文件夹。")
             throw ArchiveError.transfer(message)
+        }
+    }
+}
+
+// ProcessRunner delivers stderr serially; a chunk may split records between reads.
+private final class ArchiveTransferProgress: @unchecked Sendable {
+    let sink: ArchiveByteSink?
+    private var tail = ""
+    init(sink: ArchiveByteSink?) { self.sink = sink }
+    func accept(_ chunk: String) {
+        guard let sink else { return }
+        let lines = (tail + chunk).components(separatedBy: "\n")
+        tail = String((lines.last ?? "").suffix(100))
+        for line in lines.dropLast() {
+            let parts = line.split(separator: " ")
+            if parts.count == 3, parts[0] == "HLBYTES",
+               let phase = ArchiveBytePhase(rawValue: String(parts[1])), let done = Int64(parts[2]), done >= 0 {
+                sink(phase, done)
+            }
         }
     }
 }

@@ -920,6 +920,9 @@ func (s *Store) Pin(p string) error {
 	if e != nil {
 		return e
 	}
+	if s.ignoreFinderFile(p, n.Dir) {
+		return syscall.EROFS
+	}
 	if e = s.changePinRule(n.ID, keepPin); e != nil {
 		return e
 	}
@@ -1144,7 +1147,7 @@ func (s *Store) pinPass() {
 			}
 			if !n.Dir {
 				s.mu.Unlock()
-				if !n.Complete {
+				if !n.Complete && !s.ignoreFinderFile(n.Name, false) {
 					select {
 					case jobs <- id:
 					case <-s.ctx.Done():
