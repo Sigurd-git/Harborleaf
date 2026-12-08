@@ -38,9 +38,7 @@ jobs:
             Engine/go.sum
             Engine/third_party/rclone/go.sum
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
-        if: ${{ !inputs.gallery_only }}
       - name: Sync locked fixture dependencies
-        if: ${{ !inputs.gallery_only }}
         run: uv sync --locked
       - name: Check pause permissions and bilingual presentation
         if: ${{ !inputs.gallery_only }}
@@ -48,17 +46,36 @@ jobs:
       - name: Install Rust for image comparison
         if: ${{ !inputs.gallery_only }}
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-      - name: Test Swift and Go
+      - name: Test Swift with an isolated WebDAV archive
+        run: |
+          fixture=$(mktemp -d "$RUNNER_TEMP/archive-webdav.XXXXXX")
+          uv run --locked python scripts/protocol-fixture.py webdav --anonymous --port 0 \
+            --root "$fixture/remote" --ready "$fixture/ready.json" --key "$fixture/unused-key" > "$fixture/server.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          port=
+          for attempt in {1..100}; do
+            if port=$(jq -er '.port' "$fixture/ready.json" 2>/dev/null); then break; fi
+            if ! kill -0 "$server" 2>/dev/null; then break; fi
+            sleep 0.1
+          done
+          if [[ -z "$port" ]]; then
+            cat "$fixture/server.log"
+            exit 1
+          fi
+          export HL_ARCHIVE_SMOKE_ENDPOINT="http://127.0.0.1:$port/"
+          if [[ "${{ inputs.gallery_only }}" == true ]]; then
+            swift test --filter 'AttachmentArchiveTests|ArchiveSessionTests'
+          else
+            swift test
+          fi
+      - name: Test Go
         if: ${{ !inputs.gallery_only }}
         run: |
-          swift test
           source scripts/build-image-kernels.sh
           build_image_kernels "$PWD" darwin "$HARBORLEAF_ARCH"
           cd Engine
           HARBORLEAF_REAL_FIXTURE=1 ssh-agent go test -p 1 -mod=readonly "${image_kernel_flags[@]}" ./...
-      - name: Test attachment archive actions
-        if: ${{ inputs.gallery_only }}
-        run: swift test --filter 'AttachmentArchiveTests|ArchiveSessionTests'
       - name: Build and verify install archives
         if: ${{ !inputs.gallery_only }}
         run: |
