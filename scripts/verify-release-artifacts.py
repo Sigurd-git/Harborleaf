@@ -5,13 +5,18 @@ import argparse
 import hashlib
 import json
 import re
+from shutil import copyfile
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 DOCUMENTS = ("README.md", "README.en.md", "README.zh-CN.md", "CHANGELOG.md", "LICENSE", "docs/guide.md", "docs/guide.en.md",
              "docs/troubleshooting.md", "docs/troubleshooting.en.md", "docs/linux.md", "docs/linux.en.md",
-             "docs/linux-gui.md", "docs/linux-gui.en.md", "docs/windows.md", "docs/windows.en.md")
+             "docs/linux-gui.md", "docs/linux-gui.en.md", "docs/windows.md", "docs/windows.en.md",
+             "docs/attachment-archive.md", "scripts/demo/MUSIC.md")
+DOC_ASSETS = ("docs/media/tide-canon.m4a", "docs/media/tide-canon.pdf",
+              "docs/media/tide-canon.musicxml", "scripts/demo/MUSIC-LICENSE.txt", "scripts/demo/score.py")
+DOC_FILES = (*DOCUMENTS, *DOC_ASSETS)
 ENTRIES = ("安装与迁移.md", "Install and Upgrade.md")
 
 
@@ -43,7 +48,7 @@ def verify(root: Path, expected_manifest: Path) -> None:
     shortcut = root / "Applications"
     if not shortcut.is_symlink() or shortcut.readlink() != Path("/Applications"):
         raise ValueError("Expected Applications symlink")
-    for name in DOCUMENTS:
+    for name in DOC_FILES:
         path = root / "Documentation" / name
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         if digest != manifest["source_files"][name]:
@@ -67,7 +72,7 @@ def verify(root: Path, expected_manifest: Path) -> None:
             raise ValueError(f"Changed third-party license: {name}")
     packaged_docs = sorted(path.relative_to(root / "Documentation").as_posix()
                            for path in (root / "Documentation").rglob("*") if path.is_file())
-    if packaged_docs != sorted([*DOCUMENTS, "build-manifest.json"]):
+    if packaged_docs != sorted([*DOC_FILES, "build-manifest.json"]):
         raise ValueError("Unexpected documentation in distribution payload")
     print("Verified installation guide, package references, app resources and third-party licenses")
 
@@ -76,9 +81,19 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("build_manifest", type=Path)
+    parser.add_argument("--stage-docs", action="store_true",
+                        help="Copy the documented package files before assembling the release")
     args = parser.parse_args()
     try:
-        verify(args.directory.resolve(), args.build_manifest)
+        if args.stage_docs:
+            documentation = args.directory.resolve() / "Documentation"
+            for name in DOC_FILES:
+                path = documentation / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                copyfile(ROOT / name, path)
+            copyfile(args.build_manifest, documentation / "build-manifest.json")
+        else:
+            verify(args.directory.resolve(), args.build_manifest)
     except (ValueError, OSError, KeyError) as error:
         raise SystemExit(str(error)) from None
 

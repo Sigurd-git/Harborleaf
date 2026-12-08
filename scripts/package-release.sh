@@ -85,9 +85,7 @@ stage="$lock/package"
 mkdir -p "$stage/Documentation/docs"
 /usr/bin/ditto "$app" "$stage/Harborleaf.app"
 ln -s /Applications "$stage/Applications"
-cp README.md README.en.md README.zh-CN.md CHANGELOG.md LICENSE "$stage/Documentation/"
-cp docs/{guide,troubleshooting,linux,linux-gui,windows}{,.en}.md "$stage/Documentation/docs/"
-cp "$manifest" "$stage/Documentation/build-manifest.json"
+"$harborleaf_uv" run --locked python scripts/verify-release-artifacts.py "$stage" "$manifest" --stage-docs
 cat > "$stage/安装与迁移.md" <<INSTRUCTIONS
 # Harborleaf $version 安装与迁移
 
