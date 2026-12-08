@@ -148,6 +148,8 @@ public struct ArchiveRecord: Codable, Identifiable, Equatable, Sendable {
     let stamp: ArchiveStamp
     let target: String
     public internal(set) var session: ArchiveSessionMetadata? = nil
+    var wechatMigration: WeChatArchiveMigration? = nil
+    package var hasWeChatMigration: Bool { wechatMigration != nil }
     public var modified: Date { stamp.date }
     public var filename: String { ArchiveFiles.name(paths) }
     public var media: ArchiveMedia { paths.first.map(source.media) ?? .document }
@@ -171,6 +173,11 @@ public struct ArchiveRecord: Codable, Identifiable, Equatable, Sendable {
               paths.allSatisfy(source.accepts), paths.count <= stamp.links, bytes > 0, stamp.size == bytes,
               sha256.count == 64, sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
         else { throw ArchiveError.invalid }
+        if let migration = wechatMigration {
+            guard source == .wechat, id != migration.originalID, !migration.paths.isEmpty,
+                  Set(migration.paths).count == migration.paths.count, migration.paths.allSatisfy(WeChatMessageTemp.accepts)
+            else { throw ArchiveError.invalid }
+        }
         if source.isSessionSource {
             guard let session, session.isValid,
                   let firstPath = ArchiveFiles.parts(first).flatMap({ ArchiveSessionPath($0, source: source) }),

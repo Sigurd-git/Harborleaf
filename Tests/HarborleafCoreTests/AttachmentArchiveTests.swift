@@ -13,6 +13,13 @@ final class AttachmentArchiveTests: XCTestCase {
         let imageHD = "test-account/msg/attach/test-chat/2026-01/Img/test_h.dat"
         let video = "test-chat@lid/2/8/video.mp4"
         func file(_ source: ArchiveSource, _ path: String) -> URL { source.root(home).appendingPathComponent(path) }
+        func legacy(_ name: String) -> URL {
+            WeChatMessageTemp.root(home).appendingPathComponent("old-account/Message/MessageTemp/old-chat/File/" + name)
+        }
+        func link(_ source: URL, to alias: URL) throws {
+            try FileManager.default.createDirectory(at: alias.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.linkItem(at: source, to: alias)
+        }
         func make(_ source: ArchiveSource, _ path: String, _ bytes: String) throws {
             let file = file(source, path)
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -429,6 +436,127 @@ final class AttachmentArchiveTests: XCTestCase {
         XCTAssertEqual(report.released, [rows[0].id])
         XCTAssertFalse(FileManager.default.fileExists(atPath: f.file(.whatsapp, parent + "first.txt").path))
         XCTAssertEqual(try String(contentsOf: f.file(.whatsapp, parent + "second.txt"), encoding: .utf8), "verified second")
+    }
+
+    func testWeChatMigrationUpgradesAnExistingBackupAndRebuildsBothOriginalLinks() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        let identity = "test-target"
+        let path = "new-account/msg/file/2026-01/report.pdf"
+        try f.make(.wechat, path, "verified WeChat attachment")
+        let local = f.file(.wechat, path), alias = f.legacy("original-report.pdf")
+        let remoteRoot = f.root.appendingPathComponent("remote")
+        let remote = FixtureArchiveRemote(root: remoteRoot)
+        let lib = ArchiveLibrary(root: f.rootStore, home: f.home)
+        _ = try await lib.backup(f.rule(), identity: identity, remote: remote, now: f.now)
+        let originalRows = try await lib.records()
+        let original = try XCTUnwrap(originalRows.first)
+        let originalManifest = remoteRoot.appendingPathComponent("records/\(original.id.uuidString).json")
+        let originalBytes = try Data(contentsOf: originalManifest)
+        XCTAssertEqual(original.stamp.links, 1)
+        // The migration can precede or follow the original backup.
+        try f.link(local, to: alias)
+        let stamp = try XCTUnwrap(try ArchiveFiles.file(local))
+        let plan = try await lib.planWeChatMigration(identity: identity)
+        XCTAssertEqual(plan.count, 1)
+        XCTAssertEqual(plan.estimatedBytes, stamp.blocks * 512)
+        let report = try await lib.releaseWeChatMigration(plan, identity: identity, remote: remote, canRelease: { true })
+        XCTAssertEqual(report.released.count, 1)
+        XCTAssertEqual(report.failed, 0)
+        XCTAssertNil(try ArchiveFiles.file(local))
+        XCTAssertNil(try ArchiveFiles.file(alias))
+        XCTAssertEqual(try Data(contentsOf: originalManifest), originalBytes)
+        let manifests = try await remote.manifestIDs()
+        XCTAssertEqual(manifests.count, 2)
+        let objects = await remote.objectCount()
+        XCTAssertEqual(objects, 1)
+        let current = try await lib.records()
+        XCTAssertEqual(current.count, 1)
+        XCTAssertEqual(current.first?.id, report.released.first)
+        XCTAssertEqual(current.first?.wechatMigration?.originalID, original.id)
+
+        let rebuilt = ArchiveLibrary(root: f.root.appendingPathComponent("rebuilt"), home: f.home)
+        let recovered = try await rebuilt.rebuild(identity: identity, remote: remote)
+        let repeated = try await rebuilt.rebuild(identity: identity, remote: remote)
+        XCTAssertEqual(recovered, 1)
+        XCTAssertEqual(repeated, 0)
+        let restoredRows = try await rebuilt.records()
+        XCTAssertEqual(restoredRows, current)
+        let complete = try XCTUnwrap(restoredRows.first)
+        try await rebuilt.restore(complete, remote: remote)
+        let restored = try XCTUnwrap(try ArchiveFiles.file(local))
+        XCTAssertEqual(restored.links, 2)
+        XCTAssertEqual(try ArchiveFiles.file(alias)?.key, restored.key)
+        XCTAssertEqual(try String(contentsOf: alias, encoding: .utf8), "verified WeChat attachment")
+    }
+
+    func testWeChatMigrationSkipsUnlistedPathsAndRejectsLinksAddedAfterConfirmation() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        let identity = "test-target", parent = "account/msg/file/2026-01/"
+        for name in ["rec.pdf", "migrate.pdf", "unknown.pdf", "new-link.pdf"] {
+            try f.make(.wechat, parent + name, name)
+            try f.link(f.file(.wechat, parent + name), to: f.legacy(name))
+        }
+        let rec = f.file(.wechat, "account/msg/attach/chat/2026-01/Rec/copy.pdf")
+        let migration = f.file(.wechat, "account/business/migrate/copy.pdf")
+        let outside = f.home.appendingPathComponent("outside/unsafe.pdf")
+        try f.link(f.file(.wechat, parent + "rec.pdf"), to: rec)
+        try f.link(f.file(.wechat, parent + "migrate.pdf"), to: migration)
+        try f.link(f.file(.wechat, parent + "unknown.pdf"), to: outside)
+        try FileManager.default.createSymbolicLink(at: f.legacy("directory"), withDestinationURL: outside.deletingLastPathComponent())
+        let remote = FixtureArchiveRemote(root: f.root.appendingPathComponent("remote"))
+        let lib = ArchiveLibrary(root: f.rootStore, home: f.home)
+        _ = try await lib.backup(f.rule(), identity: identity, remote: remote, now: f.now)
+        let plan = try await lib.planWeChatMigration(identity: identity)
+        XCTAssertEqual(plan.count, 1)
+        XCTAssertEqual(plan.skipped, 3)
+        let late = f.home.appendingPathComponent("outside/late.pdf")
+        try f.link(f.file(.wechat, parent + "new-link.pdf"), to: late)
+        let report = try await lib.releaseWeChatMigration(plan, identity: identity, remote: remote, canRelease: { true })
+        XCTAssertEqual(report.released, [])
+        XCTAssertEqual(report.skipped, 3)
+        XCTAssertEqual(report.failed, 1)
+        for (url, name) in [(rec, "rec.pdf"), (migration, "migrate.pdf"), (outside, "unknown.pdf"), (late, "new-link.pdf")] {
+            let stamp = try XCTUnwrap(try ArchiveFiles.file(url))
+            XCTAssertEqual(stamp.links, 3)
+            XCTAssertEqual(try ArchiveFiles.file(f.legacy(name))?.key, stamp.key)
+            XCTAssertEqual(try ArchiveFiles.file(f.file(.wechat, parent + name))?.key, stamp.key)
+        }
+    }
+
+    func testWeChatMigrationVerifiesRemoteAndRecoversTheCompanionAfterLostReply() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        let identity = "test-target", path = "account/msg/file/2026-01/report.pdf"
+        let payload = "original bytes"
+        try f.make(.wechat, path, payload)
+        let local = f.file(.wechat, path), alias = f.legacy("report.pdf")
+        try f.link(local, to: alias)
+        let remote = FixtureArchiveRemote(root: f.root.appendingPathComponent("remote"))
+        let lib = ArchiveLibrary(root: f.rootStore, home: f.home)
+        _ = try await lib.backup(f.rule(), identity: identity, remote: remote, now: f.now)
+        let rows = try await lib.records()
+        let original = try XCTUnwrap(rows.first)
+        let plan = try await lib.planWeChatMigration(identity: identity)
+        XCTAssertEqual(plan.count, 1)
+        await remote.corruptObject(original.sha256)
+        let rejected = try await lib.releaseWeChatMigration(plan, identity: identity, remote: remote, canRelease: { true })
+        XCTAssertEqual(rejected.failed, 1)
+        XCTAssertEqual(rejected.released, [])
+        XCTAssertEqual(try ArchiveFiles.file(local)?.links, 2)
+        XCTAssertEqual(try String(contentsOf: alias, encoding: .utf8), payload)
+        let before = try await remote.manifestIDs()
+        XCTAssertEqual(before.count, 1)
+
+        await remote.corruptObject(original.sha256, with: payload)
+        await remote.loseNextManifestResponse()
+        let released = try await lib.releaseWeChatMigration(plan, identity: identity, remote: remote, canRelease: { true })
+        XCTAssertEqual(released.released.count, 1)
+        XCTAssertNil(try ArchiveFiles.file(local))
+        XCTAssertNil(try ArchiveFiles.file(alias))
+        let after = try await remote.manifestIDs()
+        XCTAssertEqual(after.count, 2)
     }
 
     func testScheduleIsOptInAndCatchUpChecksLastAttempt() throws {

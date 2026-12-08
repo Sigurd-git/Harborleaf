@@ -10,6 +10,7 @@ final class ArchiveController: ObservableObject {
         private(set) var rowsRevision = 0
         private(set) var archivedBytes: Int64 = 0
         private(set) var hasAttachmentRecords = false
+        private(set) var hasWeChatRecords = false
         private var rowIDs: Set<UUID> = []
         var listing: ArchiveListing?
         var lastAttempt: Date?
@@ -37,6 +38,7 @@ final class ArchiveController: ObservableObject {
             rowIDs = Set(rows.map(\.id))
             archivedBytes = rows.reduce(0) { total, row in total + min(row.bytes, Int64.max - total) }
             hasAttachmentRecords = rows.contains { !$0.source.isSessionSource }
+            hasWeChatRecords = rows.contains { $0.source == .wechat }
             rowsRevision += 1
         }
 
@@ -45,6 +47,7 @@ final class ArchiveController: ObservableObject {
             rows.insert(row, at: 0)
             archivedBytes += min(row.bytes, Int64.max - archivedBytes)
             hasAttachmentRecords = hasAttachmentRecords || !row.source.isSessionSource
+            hasWeChatRecords = hasWeChatRecords || row.source == .wechat
             rowsRevision += 1
         }
     }
@@ -325,21 +328,65 @@ final class ArchiveController: ObservableObject {
         await load(profile)
     }
 
+    func planWeChatMigration(profile: ConnectionProfile, policy: ArchivePolicy) async -> WeChatMigrationPlan? {
+        var plan: WeChatMigrationPlan?
+        await run(profile.id, activity: label("正在查找微信迁移硬链接…", "Finding WeChat migration links…")) { store in
+            let found = try await store.planWeChatMigration(policy: policy, profile: profile)
+            guard found.count > 0 else {
+                return label("没有找到路径齐全且与归档一致的微信迁移硬链接。保留 \(found.skipped) 组待核验链接。",
+                             "No complete WeChat migration link groups matched the archive. \(found.skipped) groups were left in place.")
+            }
+            plan = found
+            return nil
+        }
+        return plan
+    }
+
+    private enum ReleaseBatch {
+        case all([ArchiveRecord])
+        case wechat(WeChatMigrationPlan)
+
+        var count: Int {
+            switch self {
+            case .all(let rows): return rows.count
+            case .wechat(let plan): return plan.count
+            }
+        }
+    }
+
     func releaseAll(_ rows: [ArchiveRecord], profile: ConnectionProfile, policy: ArchivePolicy) {
+        startRelease(.all(rows), profile: profile, policy: policy)
+    }
+
+    func releaseWeChatMigration(_ plan: WeChatMigrationPlan, profile: ConnectionProfile, policy: ArchivePolicy) {
+        startRelease(.wechat(plan), profile: profile, policy: policy)
+    }
+
+    private func startRelease(_ batch: ReleaseBatch, profile: ConnectionProfile, policy: ArchivePolicy) {
         let id = profile.id
-        guard !rows.isEmpty, let current = snapshots[id], current.canChangeArchive,
+        guard batch.count > 0, let current = snapshots[id], current.canChangeArchive,
               current.policy == policy, releaseTasks[id] == nil else { return }
         let activity = label("正在检查可移出的本机原件…", "Checking local originals…")
         edit(id) { $0.busy = true; $0.releasingOriginals = true; $0.activity = activity }
         releaseTasks[id] = Task {
             await run(id, activity: activity, reserved: true) { store in
-                let report = try await store.releaseOriginals(rows, policy: policy, profile: profile, secret: credential(profile),
-                                                              canRelease: { await Self.sourceIsClosed($0) }) { index, row in
+                let total = batch.count
+                let progress: @Sendable (Int, ArchiveRecord) async -> Void = { index, row in
                     await MainActor.run {
                         guard !Task.isCancelled else { return }
-                        self.edit(id) { $0.activity = self.label("正在核验 \(index)/\(rows.count) · \(row.filename)",
-                                                                "Verifying \(index)/\(rows.count) · \(row.filename)") }
+                        self.edit(id) { $0.activity = self.label("正在核验 \(index)/\(total) · \(row.filename)",
+                                                                "Verifying \(index)/\(total) · \(row.filename)") }
                     }
+                }
+                let secret = try credential(profile)
+                let report: ArchiveReleaseReport
+                switch batch {
+                case .all(let rows):
+                    report = try await store.releaseOriginals(rows, policy: policy, profile: profile, secret: secret,
+                                                             canRelease: { await Self.sourceIsClosed($0) }, progress: progress)
+                case .wechat(let plan):
+                    report = try await store.releaseWeChatMigration(plan, policy: policy, profile: profile, secret: secret,
+                                                                   canRelease: { await Self.sourceIsClosed(.wechat) }, progress: progress)
                 }
                 edit(id) { snapshot in
                     for entry in report.released where snapshot.presence[entry] != nil { snapshot.presence[entry] = .missing }
@@ -426,9 +473,9 @@ struct AttachmentArchivePanel: View {
     @State private var gallery = false
     @State private var releaseRequest: ReleaseRequest?
 
-    private struct ReleaseRequest {
-        let policy: ArchivePolicy
-        let rows: [ArchiveRecord]
+    private enum ReleaseRequest {
+        case all(ArchivePolicy, [ArchiveRecord])
+        case wechat(ArchivePolicy, WeChatMigrationPlan)
     }
 
     private var view: ArchiveController.Snapshot { controller.snapshots[profile.id] ?? .init() }
@@ -521,16 +568,39 @@ struct AttachmentArchivePanel: View {
                 ArchiveGallery(controller: controller, profile: profile, policy: policy)
             }
         }
-        .alert(text("移出所有本机原件？", "Remove all local originals?"), isPresented: Binding(
+        .alert(releaseTitle, isPresented: Binding(
             get: { releaseRequest != nil }, set: { if !$0 { releaseRequest = nil } }
         ), presenting: releaseRequest) { request in
-            Button(text("核验并移出全部", "Verify and Remove All"), role: .destructive) {
-                controller.releaseAll(request.rows, profile: profile, policy: request.policy)
+            Button(text("核验并移出", "Verify and Remove"), role: .destructive) {
+                switch request {
+                case .all(let policy, let rows): controller.releaseAll(rows, profile: profile, policy: policy)
+                case .wechat(let policy, let plan): controller.releaseWeChatMigration(plan, profile: profile, policy: policy)
+                }
             }
             Button(text("取消", "Cancel"), role: .cancel) {}
         } message: { request in
-            Text(text("将检查「\(profile.name)」的 \(request.rows.count) 条已归档聊天附件记录。每项原件与服务器备份和清单核验一致后，才会从原位置移出。移出后原聊天无法直接打开这些附件，可从归档图库放回原位。",
-                      "Harborleaf will check \(request.rows.count) archived attachment records in \(profile.name). Originals are removed only after their server copies and manifests are verified. To open removed attachments in the original chat, restore them from the archive gallery."))
+            Text(releaseDetails(request))
+        }
+    }
+
+    private var releaseTitle: String {
+        if case .wechat = releaseRequest {
+            return text("移出微信迁移硬链接？", "Remove WeChat migration links?")
+        }
+        return text("移出所有本机原件？", "Remove all local originals?")
+    }
+
+    private func releaseDetails(_ request: ReleaseRequest) -> String {
+        switch request {
+        case .all(_, let rows):
+            let summary = text("将检查「\(profile.name)」的 \(rows.count) 条已归档聊天附件记录。逐项核验服务器备份和清单后，才会移出原件。移出后原聊天暂时无法直接打开这些附件，可从归档图库放回原位。",
+                               "Harborleaf will check \(rows.count) archived attachment records in \(profile.name). It verifies each server copy and manifest before removing the original. Restore removed attachments from the archive gallery to open them in the original chat.")
+            guard rows.contains(where: \.hasWeChatMigration) else { return summary }
+            return summary + "\n\n" + text("清单中记录的旧版微信硬链接也会一并移出。", "Recorded links in the legacy WeChat folder will also be removed.")
+        case .wechat(_, let plan):
+            let size = DisplayFormat.bytes(plan.estimatedBytes)
+            return text("找到 \(plan.count) 组路径齐全的已归档附件，预计最多可释放 \(size)。请先退出微信。核验通过后，会同时移出新版原路径和旧版 MessageTemp 中的链接，还可从图库放回两处。另有 \(plan.skipped) 组会保留。",
+                        "Found \(plan.count) complete archived link groups, with up to \(size) of space to reclaim. Quit WeChat first. Harborleaf verifies each backup before removing its current path and legacy MessageTemp links. Restore both locations from the gallery. \(plan.skipped) other groups will be left in place.")
         }
     }
 
@@ -568,8 +638,17 @@ struct AttachmentArchivePanel: View {
     private func galleryActions(_ policy: ArchivePolicy) -> some View {
         Button { gallery = true } label: { Label(text("打开归档图库", "Open Archive Gallery"), systemImage: "square.grid.2x2") }
         Button(text("移出所有本机原件…", "Remove All Local Originals…")) {
-            releaseRequest = ReleaseRequest(policy: policy, rows: view.rows.filter { !$0.source.isSessionSource })
+            releaseRequest = .all(policy, view.rows.filter { !$0.source.isSessionSource })
         }.disabled(!view.canChangeArchive || !view.hasAttachmentRecords)
+        if view.hasWeChatRecords {
+            Button(text("移出微信迁移硬链接…", "Remove WeChat Migration Links…")) {
+                Task {
+                    if let plan = await controller.planWeChatMigration(profile: profile, policy: policy) {
+                        releaseRequest = .wechat(policy, plan)
+                    }
+                }
+            }.disabled(!view.canChangeArchive)
+        }
         if view.releasingOriginals {
             Button(text("停止移出", "Stop Removing")) { controller.cancelReleaseAll(profile.id) }
         }

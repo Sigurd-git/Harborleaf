@@ -71,6 +71,9 @@ public actor ArchiveLibrary {
         try ArchiveFiles.scan(home, policy, now: now, progress: progress)
     }
     public func records() throws -> [ArchiveRecord] {
+        try ArchiveRecord.galleryEntries(readRecords())
+    }
+    private func readRecords() throws -> [ArchiveRecord] {
         guard manager.fileExists(atPath: objects.path) else { return [] }
         _ = try ArchiveFiles.directory(objects)
         return try manager.contentsOfDirectory(at: objects, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
@@ -215,11 +218,7 @@ public actor ArchiveLibrary {
         var version = [target, item.source.rawValue, sha, stamp.key, String(stamp.mtime), String(stamp.mnanos),
                        String(stamp.ctime), String(stamp.cnanos), String(stamp.links)] + item.paths
         if let session = item.session { version.append(ArchiveFiles.key(try encoder.encode(session))) }
-        let seed = try encoder.encode(version)
-        let bytes = Array(ArchiveFiles.key(seed))
-        let key = String(bytes.prefix(8)) + "-" + String(bytes[8..<12]) + "-" + String(bytes[12..<16]) +
-            "-" + String(bytes[16..<20]) + "-" + String(bytes[20..<32])
-        guard let id = UUID(uuidString: key) else { throw ArchiveError.invalid }
+        let id = try recordID(version)
         let row = ArchiveRecord(id: id, source: item.source, paths: item.paths, bytes: size, sha256: sha,
                                 archived: now, stamp: stamp, target: target, session: item.session)
         let data = try encoder.encode(row), manifest = stage.appendingPathComponent("record")
@@ -247,12 +246,13 @@ public actor ArchiveLibrary {
         defer { end(lock) }
         let stage = try workingDirectory()
         defer { try? manager.removeItem(at: stage) }
-        let existing = Set(try records().filter { $0.target == identity }.map(\.id))
+        var rows = try readRecords().filter { $0.target == identity }
+        var existing = Set(rows.map(\.id))
+        let previous = ArchiveRecord.galleryEntries(rows).count
         let ids: [UUID]
         do { ids = try await remote.manifestIDs() }
         catch ArchiveError.missing { return 0 }
         catch ArchiveError.response(_, 404) { return 0 }
-        var restored = 0
         for id in ids where !existing.contains(id) {
             let url = try await remote.fetch(manifestPath(id), into: stage)
             defer { try? manager.removeItem(at: url) }
@@ -260,9 +260,10 @@ public actor ArchiveLibrary {
             try row.validate(identity)
             guard row.id == id else { throw ArchiveError.invalid }
             try insert(row)
-            restored += 1
+            existing.insert(id)
+            rows.append(row)
         }
-        return restored
+        return max(0, ArchiveRecord.galleryEntries(rows).count - previous)
     }
 
     public func openTemporary(_ row: ArchiveRecord, policy: ArchivePolicy, profile: ConnectionProfile, secret: ConnectionSecret) async throws -> URL {
@@ -522,6 +523,95 @@ public actor ArchiveLibrary {
         return report
     }
 
+    package func planWeChatMigration(policy: ArchivePolicy, profile: ConnectionProfile) async throws -> WeChatMigrationPlan {
+        guard !profile.readOnly, try self.policy() == policy else { throw ArchiveError.invalid }
+        let location = try await location(policy, profile)
+        return try planWeChatMigration(identity: location.identity)
+    }
+
+    func planWeChatMigration(identity: String) throws -> WeChatMigrationPlan {
+        let rows = try readRecords().filter { $0.target == identity && $0.source == .wechat }
+        let root = ArchiveSource.wechat.root(home)
+        var linked: [(row: ArchiveRecord, source: URL, stamp: ArchiveStamp)] = []
+        for row in rows {
+            try Task.checkCancellation()
+            let urls = row.paths.map { root.appendingPathComponent($0) }
+            guard let source = urls.first, (try? ArchiveFiles.directory(source.deletingLastPathComponent())) != nil,
+                  let stamp = try? ArchiveFiles.file(source), stamp.links > urls.count, stamp.size == row.bytes,
+                  (try? checkOriginals(urls, stamp: stamp)) != nil else { continue }
+            linked.append((row, source, stamp))
+        }
+        let inodes = Set(linked.map { $0.stamp.key })
+        let aliases = try WeChatMessageTemp.aliases(in: home, matching: inodes)
+        var groups: [WeChatMigrationPlan.Group] = [], selected = Set<String>(), hashes: [String: String] = [:]
+        for (row, source, stamp) in linked {
+            try Task.checkCancellation()
+            guard !selected.contains(stamp.key), let paths = aliases[stamp.key], !paths.isEmpty,
+                  row.paths.count + paths.count == stamp.links,
+                  row.wechatMigration == nil || row.wechatMigration?.paths == paths else { continue }
+            if row.stamp != stamp {
+                if hashes[stamp.key] == nil { hashes[stamp.key] = try? ArchiveFiles.digest(source, expected: stamp).0 }
+                guard hashes[stamp.key] == row.sha256 else { continue }
+            }
+            let complete: ArchiveRecord
+            if row.wechatMigration != nil {
+                complete = row
+            } else {
+                let id = try recordID(["wechat-message-temp", row.id.uuidString] + paths)
+                complete = ArchiveRecord(id: id, source: row.source, paths: row.paths, bytes: row.bytes,
+                                         sha256: row.sha256, archived: row.archived, stamp: row.stamp, target: row.target,
+                                         wechatMigration: WeChatArchiveMigration(originalID: row.id, paths: paths))
+            }
+            guard let urls = try? destinations(complete), (try? checkOriginals(urls, stamp: stamp)) != nil else { continue }
+            selected.insert(stamp.key)
+            groups.append(.init(original: row, complete: complete, stamp: stamp))
+        }
+        return WeChatMigrationPlan(groups: groups, skipped: inodes.count - selected.count)
+    }
+
+    package func releaseWeChatMigration(_ plan: WeChatMigrationPlan, policy: ArchivePolicy, profile: ConnectionProfile,
+                                        secret: ConnectionSecret, canRelease: @Sendable () async -> Bool,
+                                        progress: @Sendable (Int, ArchiveRecord) async -> Void) async throws -> ArchiveReleaseReport {
+        guard !profile.readOnly, try self.policy() == policy else { throw ArchiveError.invalid }
+        let location = try await location(policy, profile)
+        return try await releaseWeChatMigration(plan, identity: location.identity,
+                                                remote: location.transport(profile: profile, secret: secret, service: archiveService),
+                                                canRelease: canRelease, progress: progress)
+    }
+
+    func releaseWeChatMigration(_ plan: WeChatMigrationPlan, identity: String, remote: any ArchiveRemote,
+                                canRelease: @Sendable () async -> Bool,
+                                progress: @Sendable (Int, ArchiveRecord) async -> Void = { _, _ in }) async throws -> ArchiveReleaseReport {
+        let lock = try begin()
+        defer { end(lock) }
+        var report = ArchiveReleaseReport()
+        report.skipped = plan.skipped
+        guard await canRelease() else {
+            report.openSources.insert(.wechat)
+            report.skipped += plan.count
+            return report
+        }
+        if plan.groups.contains(where: { $0.original.id != $0.complete.id }) {
+            try Task.checkCancellation()
+            try await remote.prepare()
+        }
+        for (index, group) in plan.groups.enumerated() {
+            do {
+                try Task.checkCancellation()
+                try group.original.validate(identity)
+                try group.complete.validate(identity)
+                await progress(index + 1, group.complete)
+                _ = try await releaseOriginal(group.original, remote: remote, external: nil, canRelease: canRelease,
+                                              checkExternal: true, migration: group)
+                report.released.append(group.complete.id)
+            } catch {
+                if Task.isCancelled || error is CancellationError { report.cancelled = true; break }
+                report.recordFailure(group.original, error)
+            }
+        }
+        return report
+    }
+
     @discardableResult public func removeCachedPreview(_ row: ArchiveRecord, policy: ArchivePolicy, profile: ConnectionProfile) throws -> Bool {
         let lock = try begin()
         defer { end(lock) }
@@ -545,14 +635,17 @@ public actor ArchiveLibrary {
         return try await releaseOriginal(row, remote: remote, external: external, canRelease: canRelease, checkExternal: checkExternal)
     }
 
-    private func releaseOriginal(_ row: ArchiveRecord, remote: any ArchiveRemote, external: URL?,
-                                 canRelease: @Sendable () async -> Bool, checkExternal: Bool) async throws -> Int64 {
+    private func releaseOriginal(_ original: ArchiveRecord, remote: any ArchiveRemote, external: URL?,
+                                 canRelease: @Sendable () async -> Bool, checkExternal: Bool,
+                                 migration: WeChatMigrationPlan.Group? = nil) async throws -> Int64 {
         try Task.checkCancellation()
         guard await canRelease() else { throw ArchiveError.changed }
+        let row = migration?.complete ?? original
         let locations = try destinations(row)
         let parent = locations[0].deletingLastPathComponent()
         for url in locations { _ = try ArchiveFiles.directory(url.deletingLastPathComponent()) }
         guard let stamp = try ArchiveFiles.file(locations[0]), stamp.links == locations.count,
+              migration == nil || stamp == migration?.stamp,
               try locations.allSatisfy({ try ArchiveFiles.file($0) == stamp }),
               try ArchiveFiles.digest(locations[0], expected: stamp) == (row.sha256, row.bytes)
         else { throw ArchiveError.changed }
@@ -560,9 +653,13 @@ public actor ArchiveLibrary {
         let stage = try workingDirectory()
         defer { try? manager.removeItem(at: stage) }
         let download = try await verifiedObject(row.sha256, sha: row.sha256, size: row.bytes, remote: remote, in: stage)
-        let remoteManifest = try await remote.fetch(manifestPath(row.id), into: stage)
-        guard try sameVersion(readManifest(remoteManifest), row)
+        let remoteManifest = try await remote.fetch(manifestPath(original.id), into: stage)
+        guard try sameVersion(readManifest(remoteManifest), original)
         else { throw ArchiveError.checksum }
+        if row.id != original.id {
+            try checkOriginals(locations, stamp: stamp)
+            try await saveMigrationRecord(row, remote: remote, stage: stage)
+        }
         // Only an explicit server-only confirmation may omit the second disk.
         // In either mode both the remote manifest and the full remote payload
         // have already been checked against the original.
@@ -767,7 +864,10 @@ public actor ArchiveLibrary {
     private func destinations(_ row: ArchiveRecord) throws -> [URL] {
         try row.validate(row.target)
         let base = row.source.root(home)
-        return row.paths.map { base.appendingPathComponent($0) }
+        let modern = row.paths.map { base.appendingPathComponent($0) }
+        guard let migration = row.wechatMigration else { return modern }
+        let legacy = WeChatMessageTemp.root(home)
+        return modern + migration.paths.map { legacy.appendingPathComponent($0) }
     }
     private func destinationParent(of url: URL, create: Bool = false) throws -> Bool {
         var current = ""
@@ -804,7 +904,34 @@ public actor ArchiveLibrary {
     }
     private func sameVersion(_ lhs: ArchiveRecord, _ rhs: ArchiveRecord) -> Bool {
         lhs.id == rhs.id && lhs.source == rhs.source && lhs.paths == rhs.paths && lhs.bytes == rhs.bytes &&
-            lhs.sha256 == rhs.sha256 && lhs.stamp == rhs.stamp && lhs.target == rhs.target && lhs.session == rhs.session
+            lhs.sha256 == rhs.sha256 && lhs.stamp == rhs.stamp && lhs.target == rhs.target && lhs.session == rhs.session &&
+            lhs.wechatMigration == rhs.wechatMigration
+    }
+    private func recordID(_ version: [String]) throws -> UUID {
+        let bytes = Array(ArchiveFiles.key(try encoder.encode(version)))
+        let key = String(bytes.prefix(8)) + "-" + String(bytes[8..<12]) + "-" + String(bytes[12..<16]) +
+            "-" + String(bytes[16..<20]) + "-" + String(bytes[20..<32])
+        guard let id = UUID(uuidString: key) else { throw ArchiveError.invalid }
+        return id
+    }
+    private func saveMigrationRecord(_ row: ArchiveRecord, remote: any ArchiveRemote, stage: URL) async throws {
+        let data = try encoder.encode(row)
+        guard data.count < 1_048_576 else { throw ArchiveError.invalid }
+        let file = stage.appendingPathComponent("migration-record")
+        try protectedAtomicWrite(data, to: file)
+        let path = manifestPath(row.id)
+        var writeError: Error?
+        do { try await remote.put(file, at: path, sha: ArchiveFiles.key(data), size: Int64(data.count)) }
+        catch { writeError = error }
+        try Task.checkCancellation()
+        let committed: ArchiveRecord
+        do {
+            let downloaded = try await remote.fetch(path, into: stage)
+            committed = try readManifest(downloaded)
+        }
+        catch { throw writeError ?? error }
+        guard sameVersion(committed, row) else { throw ArchiveError.checksum }
+        try insert(committed)
     }
     private func objectPath(_ sha: String) -> String { "objects/" + sha + ".bin" }
     private func manifestPath(_ id: UUID) -> String { "records/" + id.uuidString + ".json" }

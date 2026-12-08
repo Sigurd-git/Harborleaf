@@ -140,8 +140,10 @@ struct ArchiveGallery: View {
             }
             Button(text("取消", "Cancel"), role: .cancel) {}
         } message: { row in
+            let scope = row.hasWeChatMigration
+                ? text("\n清单中记录的旧版微信硬链接也会一并移出。", "\nRecorded links in the legacy WeChat folder will also be removed.") : ""
             Text(row.filename + "\n" + text("将回读服务器文件并核对本机原件。只留服务器副本时，原聊天将无法直接打开附件；服务器副本丢失后无法恢复。也可先备份到另一块硬盘。",
-                                               "Harborleaf verifies the server copy and local original first. Keeping only the server copy removes access from the original chat until restored. Losing the server copy means losing the file. You can also back up to a separate disk first."))
+                                               "Harborleaf verifies the server copy and local original first. Keeping only the server copy removes access from the original chat until restored. Losing the server copy means losing the file. You can also back up to a separate disk first.") + scope)
         }
     }
 

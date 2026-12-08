@@ -2,6 +2,7 @@ package attachmentarchive
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,48 @@ import (
 	"github.com/Sigurd-git/harborleaf/engine/internal/remote"
 	"golang.org/x/net/webdav"
 )
+
+func TestGalleryUsesOneEntryForAnArchivedWeChatMigrationGroup(t *testing.T) {
+	config := remote.Config{Kind: "webdav", Options: map[string]string{"url": "http://127.0.0.1:9/"}}
+	dest, err := locate(t.Context(), config, defaultFolder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := t.TempDir()
+	root, err := os.OpenRoot(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	lib := library{root: root, dest: dest}
+	original := record{ID: "10000000-0000-4000-8000-000000000001", Source: "wechat", Target: dest.identity,
+		Paths: []string{"account/msg/file/2026-01/report.pdf"}, Bytes: 31, Stamp: stamp{Size: 31, Links: 1}, SHA256: strings.Repeat("a", 64)}
+	complete := original
+	complete.ID = "10000000-0000-4000-8000-000000000002"
+	complete.WeChatMigration = &wechatMigration{OriginalID: original.ID, Paths: []string{"old-account/Message/MessageTemp/chat/File/original.pdf"}}
+	for _, row := range []record{original, complete} {
+		if added, err := lib.insert(row); err != nil || !added {
+			t.Fatalf("store manifest %s: %v", row.ID, err)
+		}
+	}
+	result, err := Run(t.Context(), config, state, Request{Action: "gallery"})
+	if err != nil || result.Count != 1 || result.Bytes != original.Bytes || len(result.Entries) != 1 || result.Entries[0].ID != complete.ID {
+		t.Fatalf("gallery migration result: %+v, %v", result, err)
+	}
+	bad := complete
+	bad.WeChatMigration = &wechatMigration{OriginalID: original.ID, Paths: []string{"account/Message/MessageTemp/chat/Rec/file.pdf"}}
+	data, err := json.Marshal(bad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseRecord(data, dest.identity, complete.ID); !errors.Is(err, errArchiveChecksum) {
+		t.Fatalf("accepted an out-of-scope alias: %v", err)
+	}
+	complete.SHA256 = strings.Repeat("b", 64)
+	if got := galleryRecords([]record{original, complete}); len(got) != 2 {
+		t.Fatalf("a companion with different content hid the original: %+v", got)
+	}
+}
 
 func TestWebDAVGalleryWhileNextBackupIsUploading(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)

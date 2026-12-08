@@ -218,6 +218,7 @@ func (l library) gallery(ctx context.Context, request Request, result *Result) e
 	if err != nil {
 		return err
 	}
+	rows = galleryRecords(rows)
 	result.Count = len(rows)
 	for _, row := range rows {
 		result.Bytes += min(row.Bytes, math.MaxInt64-result.Bytes)
@@ -294,8 +295,11 @@ func (l library) rebuild(ctx context.Context, result *Result) error {
 	if err != nil {
 		return err
 	}
+	var previous, rows []record
 	for _, id := range ids {
-		if _, err := l.load(id); err == nil {
+		if row, err := l.load(id); err == nil {
+			previous = append(previous, row)
+			rows = append(rows, row)
 			continue
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return err
@@ -313,9 +317,10 @@ func (l library) rebuild(ctx context.Context, result *Result) error {
 			return err
 		}
 		if added {
-			result.Added++
+			rows = append(rows, row)
 		}
 	}
+	result.Added = max(0, len(galleryRecords(rows))-len(galleryRecords(previous)))
 	return nil
 }
 

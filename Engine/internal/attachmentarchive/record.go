@@ -33,16 +33,22 @@ type session struct {
 	Started   *float64 `json:"started,omitempty"`
 }
 
+type wechatMigration struct {
+	OriginalID string   `json:"originalID"`
+	Paths      []string `json:"paths"`
+}
+
 type record struct {
-	ID       string   `json:"id"`
-	Source   string   `json:"source"`
-	Paths    []string `json:"paths"`
-	Bytes    int64    `json:"bytes"`
-	SHA256   string   `json:"sha256"`
-	Archived float64  `json:"archived"`
-	Stamp    stamp    `json:"stamp"`
-	Target   string   `json:"target"`
-	Session  *session `json:"session,omitempty"`
+	ID              string           `json:"id"`
+	Source          string           `json:"source"`
+	Paths           []string         `json:"paths"`
+	Bytes           int64            `json:"bytes"`
+	SHA256          string           `json:"sha256"`
+	Archived        float64          `json:"archived"`
+	Stamp           stamp            `json:"stamp"`
+	Target          string           `json:"target"`
+	Session         *session         `json:"session,omitempty"`
+	WeChatMigration *wechatMigration `json:"wechatMigration,omitempty"`
 }
 
 func parseRecord(data []byte, target, id string) (record, error) {
@@ -69,7 +75,49 @@ func parseRecord(data []byte, target, id string) (record, error) {
 			return record{}, errArchiveChecksum
 		}
 	}
+	if migration := row.WeChatMigration; migration != nil {
+		if row.Source != "wechat" || migration.OriginalID == row.ID || !archiveUUID.MatchString(migration.OriginalID) || len(migration.Paths) == 0 {
+			return record{}, errArchiveChecksum
+		}
+		legacy := make(map[string]bool, len(migration.Paths))
+		for _, name := range migration.Paths {
+			parts := strings.Split(name, "/")
+			if !safeRelative(name) || len(parts) < 6 || parts[1] != "Message" || parts[2] != "MessageTemp" || legacy[name] {
+				return record{}, errArchiveChecksum
+			}
+			switch parts[4] {
+			case "Image", "File", "OpenData", "Video":
+			default:
+				return record{}, errArchiveChecksum
+			}
+			legacy[name] = true
+		}
+	}
 	return row, nil
+}
+
+func galleryRecords(rows []record) []record {
+	if !slices.ContainsFunc(rows, func(row record) bool { return row.WeChatMigration != nil }) {
+		return rows
+	}
+	originals := make(map[string]record, len(rows))
+	for _, row := range rows {
+		if row.WeChatMigration == nil {
+			originals[row.ID] = row
+		}
+	}
+	hidden := make(map[string]bool)
+	for _, row := range rows {
+		if row.WeChatMigration == nil {
+			continue
+		}
+		original, ok := originals[row.WeChatMigration.OriginalID]
+		if ok && original.Source == row.Source && original.Target == row.Target && slices.Equal(original.Paths, row.Paths) &&
+			original.Stamp == row.Stamp && original.Bytes == row.Bytes && original.SHA256 == row.SHA256 {
+			hidden[original.ID] = true
+		}
+	}
+	return slices.DeleteFunc(rows, func(row record) bool { return hidden[row.ID] })
 }
 
 func sameVersion(a, b record) bool {
