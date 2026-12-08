@@ -8,6 +8,7 @@ enum EnglishStrings {
         "归档的大小或校验值不匹配。": "The archived file size or checksum does not match.",
         "移出原件需要另一块已连接的硬盘。": "Connect a separate disk before releasing locally.",
         "无法读取归档或附件目录。请检查访问权限。": "The archive or attachment folder could not be read. Check access permissions.",
+        "找不到归档文件。": "The archived file could not be found.",
 
         "无法确定 AI 工具路径。": "The AI tool path could not be determined.",
         "无法从 AI 工具读取模型列表。": "Could not read the model list from the AI tool.",

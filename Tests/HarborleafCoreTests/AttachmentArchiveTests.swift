@@ -286,7 +286,7 @@ final class AttachmentArchiveTests: XCTestCase {
     }
 }
 
-private actor FixtureArchiveRemote: ArchiveRemote {
+actor FixtureArchiveRemote: ArchiveRemote {
     let root: URL
     private var dropManifestResponse = false
     init(root: URL) { self.root = root }

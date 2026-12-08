@@ -3,7 +3,7 @@ import Darwin
 import Foundation
 
 enum ArchiveError: LocalizedError {
-    case invalid, changed, conflict, checksum, independentCopy, unavailable, response(String, Int)
+    case invalid, changed, conflict, checksum, independentCopy, unavailable, missing, response(String, Int), transfer(String)
     var errorDescription: String? {
         switch self {
         case .invalid: return L("归档设置或路径无效。")
@@ -12,23 +12,51 @@ enum ArchiveError: LocalizedError {
         case .checksum: return L("归档的大小或校验值不匹配。")
         case .independentCopy: return L("移出原件需要另一块已连接的硬盘。")
         case .unavailable: return L("无法读取归档或附件目录。请检查访问权限。")
+        case .missing: return L("找不到归档文件。")
         case let .response(method, code): return "WebDAV \(method): HTTP \(code)"
+        case let .transfer(message): return message
         }
     }
 }
 
 public enum ArchiveSource: String, Codable, CaseIterable, Identifiable, Sendable {
-    case wechat, whatsapp
+    case wechat, whatsapp, codex, claudeCode
     public var id: Self { self }
-    public var title: String { self == .wechat ? "WeChat" : "WhatsApp" }
-    public var bundleID: String { self == .wechat ? "com.tencent.xinWeChat" : "net.whatsapp.WhatsApp" }
+    public var isSessionSource: Bool { self == .codex || self == .claudeCode }
+    public var title: String {
+        switch self {
+        case .wechat: return "WeChat"
+        case .whatsapp: return "WhatsApp"
+        case .codex: return "Codex"
+        case .claudeCode: return "Claude Code"
+        }
+    }
+    public var bundleID: String {
+        switch self {
+        case .wechat: return "com.tencent.xinWeChat"
+        case .whatsapp: return "net.whatsapp.WhatsApp"
+        case .codex: return "com.openai.codex"
+        case .claudeCode: return "com.anthropic.claudefordesktop"
+        }
+    }
     func root(_ home: URL) -> URL {
-        let path = self == .wechat ? "Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files" :
-            "Library/Group Containers/group.net.whatsapp.WhatsApp.shared/Message/Media"
-        return home.appendingPathComponent(path, isDirectory: true)
+        switch self {
+        case .wechat:
+            return home.appendingPathComponent("Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files", isDirectory: true)
+        case .whatsapp:
+            return home.appendingPathComponent("Library/Group Containers/group.net.whatsapp.WhatsApp.shared/Message/Media", isDirectory: true)
+        case .codex, .claudeCode:
+            if home == FileManager.default.homeDirectoryForCurrentUser,
+               let configured = ProcessInfo.processInfo.environment[self == .codex ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR"],
+               configured.hasPrefix("/") {
+                return URL(fileURLWithPath: configured, isDirectory: true)
+            }
+            return home.appendingPathComponent(self == .codex ? ".codex" : ".claude", isDirectory: true)
+        }
     }
     func accepts(_ path: String) -> Bool {
         guard let parts = ArchiveFiles.parts(path), let name = parts.last else { return false }
+        if isSessionSource { return ArchiveSessionPath(parts, source: self) != nil }
         let ext = (name as NSString).pathExtension.lowercased()
         let documents = ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "zip", "rar", "7z", "txt", "csv", "epub", "dmg", "pages", "numbers", "key", "gz"]
         if self == .whatsapp {
@@ -43,16 +71,23 @@ public enum ArchiveSource: String, Codable, CaseIterable, Identifiable, Sendable
         }
     }
     func descend(_ p: [String]) -> Bool {
+        if isSessionSource { return ArchiveSessionPath.descend(p, source: self) }
         if self == .whatsapp { return true }
         if p.count == 2 { return p[1] == "msg" }
         if p.count == 3 { return ["file", "video", "attach"].contains(p[2]) }
         if p.count == 6 && p[2] == "attach" { return p[5] == "Img" }
         return p.count < 7
     }
+    func media(_ path: String) -> ArchiveMedia {
+        guard isSessionSource, let parts = ArchiveFiles.parts(path), let entry = ArchiveSessionPath(parts, source: self) else {
+            return ArchiveMedia.classify(path)
+        }
+        return entry.media
+    }
 }
 
 public enum ArchiveMedia: String, Codable, CaseIterable, Hashable, Identifiable, Sendable {
-    case document, image, video, audio
+    case document, image, video, audio, session, resource
     public var id: Self { self }
     static func classify(_ path: String) -> Self {
         let ext = (path as NSString).pathExtension.lowercased()
@@ -100,27 +135,45 @@ public struct ArchiveCandidate: Identifiable, Sendable {
     public let source: ArchiveSource
     public let paths: [String]
     let stamp: ArchiveStamp
+    public internal(set) var session: ArchiveSessionMetadata? = nil
     public var id: String { source.rawValue + "/" + paths[0] }
     public var filename: String { ArchiveFiles.name(paths) }
+    public var media: ArchiveMedia { source.media(paths[0]) }
     public var bytes: Int64 { stamp.size }
-    public var estimatedRelease: Int64 { paths.count == stamp.links ? stamp.blocks * 512 : 0 }
+    public var estimatedRelease: Int64 { !source.isSessionSource && paths.count == stamp.links ? stamp.blocks * 512 : 0 }
 }
 
 public struct ArchiveRecord: Codable, Identifiable, Equatable, Sendable {
     public let id: UUID, source: ArchiveSource, paths: [String], bytes: Int64, sha256: String, archived: Date
     let stamp: ArchiveStamp
     let target: String
+    public internal(set) var session: ArchiveSessionMetadata? = nil
     public var modified: Date { stamp.date }
     public var filename: String { ArchiveFiles.name(paths) }
+    public var media: ArchiveMedia { paths.first.map(source.media) ?? .document }
     public func matches(_ query: String) -> Bool {
-        let values = [filename, source.title, modified.formatted(.iso8601.year().month().day())] + paths
-        return query.split(whereSeparator: \.isWhitespace).allSatisfy { term in values.contains { $0.localizedStandardContains(String(term)) } }
+        let terms = query.split(whereSeparator: \.isWhitespace)
+        guard !terms.isEmpty else { return true }
+        var values = [filename, source.title, modified.formatted(.iso8601.year().month().day())] + paths
+        if let session {
+            values += [session.title, session.sessionID]
+            if let project = session.project { values.append(project) }
+            if let date = session.started { values.append(date.formatted(.iso8601.year().month().day())) }
+        }
+        return terms.allSatisfy { term in values.contains { $0.localizedStandardContains(String(term)) } }
     }
     func validate(_ key: String) throws {
         guard key == target, let first = paths.first, source.accepts(first), Set(paths).count == paths.count,
               paths.allSatisfy(source.accepts), paths.count <= stamp.links, bytes > 0, stamp.size == bytes,
               sha256.count == 64, sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
         else { throw ArchiveError.invalid }
+        if source.isSessionSource {
+            guard let session, session.isValid,
+                  let firstPath = ArchiveFiles.parts(first).flatMap({ ArchiveSessionPath($0, source: source) }),
+                  firstPath.id == session.sessionID,
+                  paths.allSatisfy({ ArchiveFiles.parts($0).flatMap { ArchiveSessionPath($0, source: source) } == firstPath })
+            else { throw ArchiveError.invalid }
+        } else if session != nil { throw ArchiveError.invalid }
     }
 }
 
@@ -205,6 +258,7 @@ enum ArchiveFiles {
                      options: [.skipsHiddenFiles, .skipsPackageDescendants], errorHandler: { _, _ in issues.insert(issue); return true })
             else { issues.insert(issue); continue }
             let prefix = canonicalPath(root) + "/"
+            var sessionFiles: [(record: ArchiveSessionPath, path: String, url: URL, stamp: ArchiveStamp)] = []
             for case let url as URL in entries {
                 try Task.checkCancellation()
                 let full = canonicalPath(url)
@@ -216,12 +270,22 @@ enum ArchiveFiles {
                     if !source.descend(p) { entries.skipDescendants() }
                     continue
                 }
+                if source.isSessionSource {
+                    if let entry = ArchiveSessionPath(p, source: source), let stamp = try? file(url),
+                       stamp.size > 0, stamp.date <= age,
+                       entry.media == .session || (policy.media.contains(.resource) && stamp.size >= minimum) {
+                        sessionFiles.append((entry, path, url, stamp))
+                    }
+                    continue
+                }
                 guard source.accepts(path), policy.media.contains(ArchiveMedia.classify(path)), let stamp = try? file(url), stamp.size > 0,
                       stamp.size >= minimum, stamp.date <= age else { continue }
                 let id = source.rawValue + ":" + stamp.key
                 let paths = (groups[id]?.paths ?? []) + [path]
                 groups[id] = ArchiveCandidate(source: source, paths: paths.sorted(), stamp: stamp)
             }
+            let sessionGroups = try ArchiveSessions.candidates(sessionFiles, source: source, root: root, media: policy.media)
+            groups.merge(sessionGroups) { _, new in new }
         }
         return ArchiveListing(candidates: groups.values.sorted { ($0.stamp.date, $0.id) < ($1.stamp.date, $1.id) }, issues: issues.sorted())
     }
