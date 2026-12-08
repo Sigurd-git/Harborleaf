@@ -32,6 +32,7 @@ enum UIPreviewRenderer {
                 }
             }
             try renderWholeApp(profile, output: output)
+            try renderArchiveGallery(output: output)
             let settings = AppSettings()
             let pane = CGSize(width: 580, height: 540)
             try render(SettingsView(settings: settings), size: pane, to: output.appendingPathComponent("settings-general.png"))
@@ -47,6 +48,41 @@ enum UIPreviewRenderer {
         } catch {
             FileHandle.standardError.write(Data("UI preview failed: \(error.localizedDescription)\n".utf8))
             exit(1)
+        }
+    }
+
+    private static func renderArchiveGallery(output: URL) throws {
+        let profile = ConnectionProfile(name: sample("资料归档", "Document Archive"), kind: .webdav, endpoint: "https://dav.example/")
+        var policy = ArchivePolicy()
+        policy.connectionID = profile.id
+        let fixture: [(String, String, Int64)] = [
+            ("whatsapp", sample("项目计划.pdf", "Project plan.pdf"), 238_214),
+            ("whatsapp", sample("会议照片.jpg", "Meeting photo.jpg"), 2_411_384),
+            ("whatsapp", sample("演示视频.mp4", "Demo.mp4"), 12_740_601),
+            ("whatsapp", sample("讨论录音.m4a", "Discussion.m4a"), 5_249_841),
+            ("wechat", sample("季度报告.pdf", "Quarterly report.pdf"), 808_311),
+            ("wechat", sample("整理清单.txt", "Inventory.txt"), 2_749)
+        ]
+        let rows = try fixture.enumerated().map { index, entry in
+            let path = entry.0 == "wechat" ? "fixture/msg/file/2026-12/" + entry.1 : "fixture/ab/cd/" + entry.1
+            let stamp: [String: Any] = ["device": 0, "inode": index, "size": entry.2, "blocks": 1, "links": 1,
+                                         "mtime": 1_795_390_000, "mnanos": 0, "ctime": 1_795_390_000, "cnanos": 0]
+            let value: [String: Any] = [
+                "id": "43272128-ee65-4120-8364-58b390cb201\(index)", "source": entry.0, "paths": [path],
+                "bytes": entry.2, "sha256": String(repeating: "0", count: 64), "archived": 816_000_000,
+                "stamp": stamp, "target": "preview"
+            ]
+            return try JSONDecoder().decode(ArchiveRecord.self, from: JSONSerialization.data(withJSONObject: value))
+        }
+        var snapshot = ArchiveController.Snapshot()
+        snapshot.policy = policy
+        snapshot.rows = rows
+        snapshot.presence[rows[1].id] = .restored
+        snapshot.presence[rows[4].id] = .changed
+        let controller = ArchiveController(preview: profile, snapshot: snapshot, root: output)
+        for (name, size) in [("narrow", CGSize(width: 570, height: 470)), ("wide", CGSize(width: 920, height: 650))] {
+            try render(ArchiveGallery(controller: controller, profile: profile, policy: policy), size: size,
+                       to: output.appendingPathComponent("archive-gallery-\(name).png"))
         }
     }
 

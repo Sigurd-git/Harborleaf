@@ -48,8 +48,8 @@ jobs:
             --boundary after-remote-mutation --binary "$resources/harborleaf-service" \
             --rclone-binary "$resources/rclone" \
             --output "$HARBORLEAF_OUTPUT_DIR/fault-acceptance.json"
-      - name: Render bilingual pause and transfer screens
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Render bilingual pause, transfer and gallery screens
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
         run: |
           work="$GITHUB_WORKSPACE/.test-work/ui/pause"
           bash scripts/render-ui-previews.sh "$work"
@@ -57,6 +57,8 @@ jobs:
           for language in out en; do
             mkdir -p "$RUNNER_TEMP/pause-previews/$language"
             cp "$work/$language"/{main-paused,recovery-paused,main-uploading,main-uploading-light,main-uploading-dark,main-offline,editor-filled-sftp,recovery-merge-offered,merge-ready}.png "$RUNNER_TEMP/pause-previews/$language/"
+            mkdir -p "$RUNNER_TEMP/archive-previews/$language"
+            cp "$work/$language"/archive-gallery-{narrow,wide}.png "$RUNNER_TEMP/archive-previews/$language/"
           done
       - name: Attach pause and transfer previews
         if: startsWith(github.ref, 'refs/tags/v')
@@ -64,6 +66,13 @@ jobs:
         with:
           name: harborleaf-pause-previews
           path: ${{ runner.temp }}/pause-previews/
+          if-no-files-found: error
+      - name: Attach archive gallery previews
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: harborleaf-archive-gallery-previews
+          path: ${{ runner.temp }}/archive-previews/
           if-no-files-found: error
       - name: Attach the local test candidate
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
