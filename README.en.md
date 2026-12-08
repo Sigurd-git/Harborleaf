@@ -1,6 +1,6 @@
 # Harborleaf
 
-[**Official website ↗**](https://harborleaf.foamy-spice-3305.chatgpt.site/en/) · [Download 0.2.33](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.33) · [User guide](docs/guide.en.md)
+[**Official website ↗**](https://harborleaf.foamy-spice-3305.chatgpt.site/en/) · [Download 0.2.34](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.34) · [User guide](docs/guide.en.md)
 
 <a href="README.zh-CN.md"><img src="https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/language.png" alt="Simplified Chinese" width="150"></a>
 

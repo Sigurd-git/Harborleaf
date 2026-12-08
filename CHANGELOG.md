@@ -4,12 +4,12 @@
 
 macOS 安装包在 Apple Silicon 上构建。各版记录的系统环境以记录正文为准。
 
-## 0.2.33（build 39）预发布
+## 0.2.34（build 40）预发布
 
 - macOS 归档新增图库。照片、PDF 和视频可显示内容缩略图。过滤或搜索条目，选中后按空格快速查看经过校验的临时副本。
 - 新增 Codex 和 Claude Code 会话与可识别资源归档。可按会话标题、项目、时间和 ID 搜索，需要时把原件放回原路径。
 - FTP、FTPS、SFTP 连接支持归档和回填。WebDAV 发布使用临时对象和防覆盖提交，恢复可补齐缺失目录并保护已有文件。
-- Linux 可从源码启用 Rust 图像差异内核，加速常见 PNG 的冲突预览。[性能实测](docs/performance-fast-anything.md)
+- Linux 可从源码启用 Rust 图像差异内核，加速常见 PNG 的冲突预览。[性能实测](https://github.com/Sigurd-git/Harborleaf/blob/v0.2.34/docs/performance-fast-anything.md)
 
 ## 0.2.32（build 38）候选版，未发布
 
