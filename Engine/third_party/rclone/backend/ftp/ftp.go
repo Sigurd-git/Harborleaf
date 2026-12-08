@@ -258,6 +258,7 @@ type Options struct {
 	Port                    string               `config:"port"`
 	TLS                     bool                 `config:"tls"`
 	ExplicitTLS             bool                 `config:"explicit_tls"`
+	ArchiveTLSUploadClose   bool                 `config:"archive_tls_upload_close"`
 	TLSCacheSize            int                  `config:"tls_cache_size"`
 	DisableTLS13            bool                 `config:"disable_tls13"`
 	AllowInsecureTLSCiphers bool                 `config:"allow_insecure_tls_ciphers"`
@@ -442,6 +443,41 @@ func (f *Fs) tlsConfig() *tls.Config {
 	return tlsConfig
 }
 
+type archiveTLSDataConn struct {
+	*tls.Conn
+	wrote bool
+}
+
+func (c *archiveTLSDataConn) Write(data []byte) (int, error) {
+	c.wrote = true
+	return c.Conn.Write(data)
+}
+
+func (c *archiveTLSDataConn) Close() error {
+	if !c.wrote {
+		return c.Conn.Close()
+	}
+	if err := c.Conn.CloseWrite(); err != nil {
+		return errors.Join(err, c.Conn.Close())
+	}
+	// Read the TLS shutdown before closing TCP. With unread TLS session
+	// tickets on the socket, close can reset the connection and truncate STOR.
+	if err := c.Conn.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		return errors.Join(err, c.Conn.Close())
+	}
+	var data [1]byte
+	n, err := c.Conn.Read(data[:])
+	var timeout net.Error
+	if n != 0 {
+		err = errors.New("unexpected application data on FTP upload connection")
+	} else if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || (errors.As(err, &timeout) && timeout.Timeout()) {
+		// Some servers close without a TLS alert or wait on the control channel.
+		// STOR completion status and the archive readback remain authoritative.
+		err = nil
+	}
+	return errors.Join(err, c.Conn.Close())
+}
+
 // Open a new connection to the FTP server.
 func (f *Fs) ftpConnection(ctx context.Context) (c *ftp.ServerConn, err error) {
 	fs.Debugf(f, "Connecting to FTP server")
@@ -504,6 +540,9 @@ func (f *Fs) ftpConnection(ctx context.Context) (c *ftp.ServerConn, err error) {
 				_ = conn.Close()
 				return nil, err
 			}
+		}
+		if f.opt.ExplicitTLS && f.opt.ArchiveTLSUploadClose {
+			return &archiveTLSDataConn{Conn: tlsConn}, nil
 		}
 		return tlsConn, nil
 	}

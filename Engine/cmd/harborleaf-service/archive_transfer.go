@@ -64,6 +64,8 @@ func archiveTransferCommand(ctx context.Context, input io.Reader, output io.Writ
 		reply.Code = "missing"
 	case errors.Is(err, remote.ErrConflict):
 		reply.Code = "conflict"
+	case ftpReplyCode(err) == 426:
+		reply.Code = "network"
 	default:
 		reply.Code = remote.DiagnosticCode(err)
 		if reply.Code == "" {
@@ -79,6 +81,9 @@ func runArchiveTransfer(ctx context.Context, request archiveTransferRequest) ([]
 		return nil, errArchiveRequest
 	}
 	request.Remote.Options = cloneArchiveOptions(request.Remote.Options)
+	if request.Remote.Kind == "ftp" {
+		request.Remote.Options["archive_tls_upload_close"] = "true"
+	}
 	for key, secret := range map[string]string{"pass": request.Password, "key_file_pass": request.Passphrase} {
 		if secret != "" {
 			value, err := obscure.Obscure(secret)
@@ -174,9 +179,12 @@ func archiveSlot(base, name string) (string, string, error) {
 	return "", "", errArchiveRequest
 }
 
-func ftpAmbiguousDirectoryStatus(err error) bool {
+func ftpReplyCode(err error) int {
 	var status *textproto.Error
-	return errors.As(err, &status) && (status.Code == 501 || status.Code == 426)
+	if errors.As(err, &status) {
+		return status.Code
+	}
+	return 0
 }
 
 func archiveFolder(ctx context.Context, backend remote.Backend, dir string, create bool) error {
@@ -209,7 +217,7 @@ func archiveFolder(ctx context.Context, backend remote.Backend, dir string, crea
 
 func listArchiveFolder(ctx context.Context, backend remote.Backend, name string) ([]remote.Entry, error) {
 	entries, err := backend.List(ctx, name)
-	if ftpAmbiguousDirectoryStatus(err) {
+	if status := ftpReplyCode(err); status == 501 || status == 426 {
 		if state := archiveFolder(ctx, backend, name, false); state != nil {
 			return nil, state
 		}

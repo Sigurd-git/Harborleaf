@@ -11,6 +11,7 @@ import (
 	"github.com/rclone/rclone/fs/object"
 )
 
+// ErrArchiveUploadSize indicates that a completed upload reported the wrong size.
 var ErrArchiveUploadSize = errors.New("staged archive size does not match")
 
 // StageArchiveUpload writes an operation-owned file outside the archive's
