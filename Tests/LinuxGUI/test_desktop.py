@@ -319,6 +319,9 @@ class IsolatedDesktop(unittest.TestCase):
         wait_for(lambda: len(page.rows) == 1, "show the completed archive in GTK", tick=events)
         self.assertEqual(page.summary.get_text(), window.t("{count} archive records · {size} total file size",
                                                             count=1, size=GLib.format_size(len(data))))
+        self.assertGreaterEqual(page.view.get_column(1).get_width(), 104)
+        self.assertGreaterEqual(page.view.get_column(2).get_width(), 86)
+        self.assertFalse(page.next.get_visible())
         with patch.object(Gio.AppInfo, "launch_default_for_uri") as launch:
             page.view.get_selection().select_path(Gtk.TreePath.new_from_indices([0]))
             page.preview.clicked()

@@ -67,6 +67,8 @@ class ArchivePage(Gtk.Box):
         self.preview = self.make_button("Preview Selected File", self.open_preview)
         self.prev = self.make_button("Previous Page", lambda: self.page(self.offset - PAGE_SIZE))
         self.next = self.make_button("Next Page", lambda: self.page(self.offset + PAGE_SIZE))
+        self.prev.set_no_show_all(True)
+        self.next.set_no_show_all(True)
         for widget in (self.search, self.preview, self.prev, self.next):
             toolbar.pack_start(widget, widget is self.search, True, 0)
         self.pack_start(toolbar, False, False, 0)
@@ -77,6 +79,8 @@ class ArchivePage(Gtk.Box):
             cell = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END)
             field = Gtk.TreeViewColumn(self.t(title), cell, text=column)
             field.set_expand(column == 1)
+            if column != 1:
+                field.set_min_width(104 if column == 2 else 86)
             self.view.append_column(field)
         self.view.get_selection().connect("changed", lambda _: self.update_actions())
         self.view.connect("row-activated", lambda *_: self.open_preview())
@@ -184,6 +188,8 @@ class ArchivePage(Gtk.Box):
         self.backup.set_sensitive(idle and ready and self.folder is not None)
         self.prev.set_sensitive(self.offset > 0)
         self.next.set_sensitive(self.offset + PAGE_SIZE < self.matches)
+        self.prev.set_visible(self.matches > PAGE_SIZE)
+        self.next.set_visible(self.matches > PAGE_SIZE)
         selected = self.selected()
         self.preview.set_sensitive(ready and selected is not None and selected[4] and preview_idle)
 
