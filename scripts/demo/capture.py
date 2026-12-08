@@ -166,7 +166,7 @@ def finish_film(page, video: Path, locale: str, music: Path | None, start: float
                         *audio_args, "-c:s", "mov_text",
                         "-metadata:s:s:0", "language=" + ("eng" if locale == "en" else "zho"),
                         "-metadata:s:a:0", "language=zxx", "-disposition:s:0", "0",
-                        "-metadata", "comment=Original instrumental music: Tide Canon (CC0 1.0)",
+                        "-metadata", "comment=Tide Canon, electronic arrangement (CC0 1.0)",
                         "-t", str(end-start), "-movflags", "+faststart", str(master)], check=True)
         master.replace(video)
 

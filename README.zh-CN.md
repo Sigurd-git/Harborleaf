@@ -18,7 +18,7 @@ macOS 提供 Swift 桌面应用与 Finder 扩展，Linux 提供 GTK 桌面应用
 
 [**播放 macOS 中文影片（42 秒，4K，有声）**](https://harborleaf.foamy-spice-3305.chatgpt.site/zh/?film=zh) · [下载 MP4](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/harborleaf-demo.mp4) · [下载中文字幕](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/harborleaf-demo.vtt)
 
-影片使用 macOS 应用和 Finder 的真实画面，展示连接、离线编辑、上传和核对合并稿。原创配乐《潮汐卡农》由毛毡钢琴音色领奏，木管音色晚一小节以低八度追奏。作曲和录音均采用 CC0 授权。[试听卡农](https://harborleaf.foamy-spice-3305.chatgpt.site/assets/tide-canon.m4a) · [双声部乐谱（PDF）](https://harborleaf.foamy-spice-3305.chatgpt.site/assets/tide-canon.pdf) · [配乐源码与授权](https://github.com/Sigurd-git/Harborleaf/blob/main/scripts/demo/MUSIC.md)
+影片使用 macOS 应用和 Finder 的真实画面，展示连接、离线编辑、上传和核对合并稿。《潮汐卡农》电子版采用 120 BPM，合成器拨音奏出原曲动机，切分低音和轻电子鼓带出律动。作曲和录音均采用 CC0 授权。[试听电子版](docs/media/tide-canon.m4a) · [原版双声部乐谱（PDF）](docs/media/tide-canon.pdf) · [配乐源码与授权](scripts/demo/MUSIC.md)
 
 ### 复用本机的 SSH 配置
 

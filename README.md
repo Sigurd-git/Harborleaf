@@ -18,7 +18,7 @@ The macOS app includes a Swift desktop interface and a Finder extension. Linux h
 
 [**Play the English macOS film with sound (42 seconds, 4K)**](https://harborleaf.foamy-spice-3305.chatgpt.site/en/?film=en) · [Download MP4](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/harborleaf-demo.mp4) · [Download English captions](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/harborleaf-demo.vtt)
 
-Follow the macOS workflow from connection settings and the Finder menu through offline editing, upload and merge review. The app screens come from the English macOS build. The Finder context menu is illustrated with its English commands. Its original score, *Tide Canon*, pairs felt piano with a soft reed that enters one bar later, an octave below. The composition and recording are available under CC0. [Listen to the canon](https://harborleaf.foamy-spice-3305.chatgpt.site/assets/tide-canon.m4a) · [Two-part score (PDF)](https://harborleaf.foamy-spice-3305.chatgpt.site/assets/tide-canon.pdf) · [Music source and license](https://github.com/Sigurd-git/Harborleaf/blob/main/scripts/demo/MUSIC.md)
+Follow the macOS workflow from connection settings and the Finder menu through offline editing, upload and merge review. The app screens come from the English macOS build. The Finder context menu is illustrated with its English commands. The 120 BPM electronic arrangement of *Tide Canon* plays the original motif on synths over syncopated bass and light drums. The composition and recording are available under CC0. [Listen to the arrangement](docs/media/tide-canon.m4a) · [Original two-part score (PDF)](docs/media/tide-canon.pdf) · [Music source and license](scripts/demo/MUSIC.md)
 
 ### Reuse your SSH configuration
 
