@@ -302,7 +302,12 @@ struct AttachmentArchivePanel: View {
                 TextField(text("远端归档目录", "Remote Archive Folder"), text: $draft.directory)
                 ForEach(ArchiveSource.allCases) { source in
                     Toggle(source.title, isOn: Binding(get: { draft.sources.contains(source) }, set: {
-                        if $0 { draft.sources.insert(source) } else { draft.sources.remove(source) }
+                        if $0 {
+                            draft.sources.insert(source)
+                            if source.isSessionSource, draft.media.isDisjoint(with: [.session, .resource]) {
+                                draft.media.formUnion([.session, .resource])
+                            }
+                        } else { draft.sources.remove(source) }
                     }))
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), alignment: .leading)]) {

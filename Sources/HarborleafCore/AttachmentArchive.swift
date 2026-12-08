@@ -154,7 +154,8 @@ public struct ArchiveRecord: Codable, Identifiable, Equatable, Sendable {
     public func matches(_ query: String) -> Bool {
         let terms = query.split(whereSeparator: \.isWhitespace)
         guard !terms.isEmpty else { return true }
-        var values = [filename, source.title, modified.formatted(.iso8601.year().month().day())] + paths
+        var values = [filename, source.title, modified.formatted(.iso8601.year().month().day()),
+                      archived.formatted(.iso8601.year().month().day())] + paths
         if let session {
             values += [session.title, session.sessionID]
             if let project = session.project { values.append(project) }

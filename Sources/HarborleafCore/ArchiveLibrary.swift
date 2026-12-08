@@ -162,7 +162,7 @@ public actor ArchiveLibrary {
             do {
                 _ = try await verifiedObject(sha, sha: sha, size: size, remote: remote, in: stage)
                 let manifest = try await remote.fetch(manifestPath(match.id), into: stage)
-                guard try readManifest(manifest) == match else { throw ArchiveError.checksum }
+                guard try sameVersion(readManifest(manifest), match) else { throw ArchiveError.checksum }
                 try checkOriginals(locations, stamp: item.stamp)
                 let entry = Observation(stamp: item.stamp, recordID: match.id)
                 try protectedAtomicWrite(encoder.encode(entry), to: observationURL(item, identity: target))
@@ -193,9 +193,7 @@ public actor ArchiveLibrary {
             // A previous attempt may have committed this version before losing its response.
             let url = try await remote.fetch(manifestPath(row.id), into: stage)
             let committed = try readManifest(url)
-            guard committed.id == row.id, committed.source == row.source, committed.paths == row.paths,
-                  committed.bytes == row.bytes, committed.sha256 == row.sha256, committed.stamp == row.stamp,
-                  committed.target == row.target, committed.session == row.session else { throw ArchiveError.checksum }
+            guard sameVersion(committed, row) else { throw ArchiveError.checksum }
             try insert(committed)
         }
         return true
@@ -380,7 +378,7 @@ public actor ArchiveLibrary {
         defer { try? manager.removeItem(at: stage) }
         let download = try await verifiedObject(row.sha256, sha: row.sha256, size: row.bytes, remote: remote, in: stage)
         let remoteManifest = try await remote.fetch(manifestPath(row.id), into: stage)
-        guard try readManifest(remoteManifest) == row
+        guard try sameVersion(readManifest(remoteManifest), row)
         else { throw ArchiveError.checksum }
         let copyRoot = external.appendingPathComponent("Harborleaf-Archive", isDirectory: true)
         try manager.createDirectory(at: copyRoot, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -395,7 +393,7 @@ public actor ArchiveLibrary {
         guard let copyStamp = try ArchiveFiles.file(copyFile), copyStamp.device == outside,
               let manifestStamp = try ArchiveFiles.file(copyManifest), manifestStamp.device == outside,
               try ArchiveFiles.digest(copyFile, expected: copyStamp) == (row.sha256, row.bytes),
-              try readManifest(copyManifest) == row, await canRelease()
+              try sameVersion(readManifest(copyManifest), row), await canRelease()
         else { throw ArchiveError.changed }
         try Task.checkCancellation()
         try checkOriginals([copyFile], stamp: copyStamp)
@@ -606,6 +604,10 @@ public actor ArchiveLibrary {
     private func readManifest(_ url: URL) throws -> ArchiveRecord {
         guard let stamp = try ArchiveFiles.file(url), stamp.size < 1_048_576 else { throw ArchiveError.invalid }
         return try JSONDecoder().decode(ArchiveRecord.self, from: Data(contentsOf: url))
+    }
+    private func sameVersion(_ lhs: ArchiveRecord, _ rhs: ArchiveRecord) -> Bool {
+        lhs.id == rhs.id && lhs.source == rhs.source && lhs.paths == rhs.paths && lhs.bytes == rhs.bytes &&
+            lhs.sha256 == rhs.sha256 && lhs.stamp == rhs.stamp && lhs.target == rhs.target && lhs.session == rhs.session
     }
     private func objectPath(_ sha: String) -> String { "objects/" + sha + ".bin" }
     private func manifestPath(_ id: UUID) -> String { "records/" + id.uuidString + ".json" }
