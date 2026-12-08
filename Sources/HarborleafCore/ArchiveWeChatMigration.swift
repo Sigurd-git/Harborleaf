@@ -5,21 +5,9 @@ struct WeChatArchiveMigration: Codable, Equatable, Sendable {
     let paths: [String]
 }
 
-package struct WeChatMigrationPlan: Sendable {
-    struct Group: Sendable {
-        let original: ArchiveRecord
-        let complete: ArchiveRecord
-        let stamp: ArchiveStamp
-    }
-
-    let groups: [Group]
-    package let skipped: Int
-    package var count: Int { groups.count }
-    package var estimatedBytes: Int64 {
-        groups.reduce(0) { total, group in
-            total + min(max(0, group.stamp.blocks), (Int64.max - total) / 512) * 512
-        }
-    }
+struct WeChatMigrationRelease: Sendable {
+    let record: ArchiveRecord
+    let stamp: ArchiveStamp
 }
 
 enum WeChatMessageTemp {
