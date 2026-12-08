@@ -523,6 +523,7 @@ async function refreshArchive(id, conditional = false) {
     if (!conditional) model.refreshPending = true;
     return;
   }
+  model.refreshPending = false;
   model.loading = true;
   const {query, offset} = model;
   let repaint = !conditional;

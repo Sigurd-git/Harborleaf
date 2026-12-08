@@ -404,14 +404,20 @@ class IsolatedDesktop(unittest.TestCase):
 
             self.failure = None
             window.error = error
-            window.connect_button.clicked()
+            with patch.object(self.service, "files", wraps=self.service.files) as list_files:
+                window.connect_button.clicked()
+                wait_for(lambda: connection.id in window.mounted or self.failure, "connect from GTK", tick=events)
+                if self.failure:
+                    raise self.failure
+                list_files.assert_not_called()
+                window.pages.set_current_page(0)
 
             def visible():
                 if self.failure:
                     raise self.failure
                 return any(row[1] == "project.txt" for row in window.file_store)
 
-            wait_for(visible, "connect from GTK and list mounted files", tick=events)
+            wait_for(visible, "list mounted files after opening the Files tab", tick=events)
             self.assertEqual((connection.mount / "project.txt").read_bytes(), original)
             self.assertTrue(self.service.is_mounted(connection))
 

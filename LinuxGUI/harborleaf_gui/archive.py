@@ -156,8 +156,8 @@ class ArchivePage(Gtk.Box):
 
         def done(result):
             self.gallery_retry = False
-            if self.active and self.writing != "configure" and not result.get("notModified") \
-                    and (query, offset) == (self.search.get_text(), self.offset):
+            if (self.active and self.writing != "configure" and not self.refresh_pending
+                    and not result.get("notModified") and (query, offset) == (self.search.get_text(), self.offset)):
                 self.render(result)
             refresh_pending()
 
@@ -165,8 +165,10 @@ class ArchivePage(Gtk.Box):
             self.gallery_retry = True
             refresh_pending()
 
-        self.run(self.gallery_key, "gallery", done, failed, query=query, offset=offset,
-                 revision=self.revision if conditional else "")
+        fields = {"query": query, "offset": offset}
+        if conditional and self.revision:
+            fields["revision"] = self.revision
+        self.run(self.gallery_key, "gallery", done, failed, **fields)
 
     def render(self, result):
         self.revision = result.get("revision", "")

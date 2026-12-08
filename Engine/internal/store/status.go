@@ -97,6 +97,64 @@ func (s *Store) DesktopStatus(folder *string, transfers bool) (Status, error) {
 	return s.status(folder, transfers, false)
 }
 
+type statusNode struct {
+	parent                              int64
+	name                                string
+	dir, complete, enumerated, conflict bool
+}
+
+type statusTree struct {
+	changes, externalChanges int64
+	nodes                    map[int64]statusNode
+	children                 map[int64][]int64
+}
+
+// Called under Store.mu. The full tree is immutable after publication. SQLite
+// counts writes on this connection and also reports changes from other
+// connections, so successive polls can share an unchanged namespace snapshot.
+func (s *Store) readStatusTree(folderID int64, full bool) (*statusTree, error) {
+	const query = `SELECT id,parent,name,dir,complete,enumerated,conflict FROM nodes WHERE deleted=0`
+	tree := &statusTree{nodes: make(map[int64]statusNode)}
+	if full {
+		if err := s.db.QueryRow(`SELECT total_changes(), data_version FROM pragma_data_version`).Scan(&tree.changes, &tree.externalChanges); err != nil {
+			return nil, err
+		}
+		if cached := s.statusTree; cached != nil && cached.changes == tree.changes && cached.externalChanges == tree.externalChanges {
+			return cached, nil
+		}
+		tree.children = make(map[int64][]int64)
+	}
+	var arguments []any
+	statement := query
+	if !full {
+		statement += ` AND parent=?`
+		arguments = append(arguments, folderID)
+	}
+	rows, err := s.db.Query(statement, arguments...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var node statusNode
+		if err := rows.Scan(&id, &node.parent, &node.name, &node.dir, &node.complete, &node.enumerated, &node.conflict); err != nil {
+			return nil, err
+		}
+		tree.nodes[id] = node
+		if full {
+			tree.children[node.parent] = append(tree.children[node.parent], id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if full {
+		s.statusTree = tree
+	}
+	return tree, nil
+}
+
 func (s *Store) status(folder *string, transfers, full bool) (Status, error) {
 	s.mu.Lock()
 	locked := true
@@ -191,15 +249,18 @@ func (s *Store) status(folder *string, transfers, full bool) (Status, error) {
 				return status, e
 			}
 		}
+		var downloads []Operation
 		s.downloads.Range(func(key, value any) bool {
 			p := value.(*downloadProgress)
 			op := Operation{ID: fmt.Sprintf("download-%d", key.(int64)), Path: p.path, Kind: "download", State: "downloading", Bytes: p.bytes.Load(), Size: p.total}
-			status.Transfers = append(status.Transfers, op)
-			if hideFinderMetadata {
-				visible.Transfers = append(visible.Transfers, op)
-			}
+			downloads = append(downloads, op)
 			return true
 		})
+		sort.Slice(downloads, func(i, j int) bool { return downloads[i].ID < downloads[j].ID })
+		status.Transfers = append(status.Transfers, downloads...)
+		if hideFinderMetadata {
+			visible.Transfers = append(visible.Transfers, downloads...)
+		}
 	}
 	rows, e = s.db.Query(`SELECT node,1 FROM pins UNION ALL SELECT node,-1 FROM pin_exclusions`)
 	if e != nil {
@@ -226,7 +287,7 @@ func (s *Store) status(folder *string, transfers, full bool) (Status, error) {
 	paths := map[int64]string{1: ""}
 	if folder != nil {
 		parent, err := s.lookup(*folder)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
 			return status, err
 		}
 		if parent != nil && parent.Dir && !parent.Deleted {
@@ -236,34 +297,14 @@ func (s *Store) status(folder *string, transfers, full bool) (Status, error) {
 	}
 	// A summary with no pins does not need the namespace at all. The desktop
 	// file list otherwise needs only that folder unless pin counts span the tree.
-	nodes := map[int64]*Node{}
-	children := map[int64][]int64{}
+	var nodes map[int64]statusNode
+	var children map[int64][]int64
 	if full || hasPins || folderID >= 0 {
-		query := `SELECT id,parent,name,dir,complete,enumerated,conflict FROM nodes WHERE deleted=0`
-		if full || hasPins {
-			rows, e = s.db.Query(query + ` ORDER BY id`)
-		} else {
-			rows, e = s.db.Query(query+` AND parent=? ORDER BY id`, folderID)
+		tree, err := s.readStatusTree(folderID, full || hasPins)
+		if err != nil {
+			return status, err
 		}
-		if e != nil {
-			return status, e
-		}
-		for rows.Next() {
-			n := &Node{}
-			if e := rows.Scan(&n.ID, &n.Parent, &n.Name, &n.Dir, &n.Complete, &n.Enumerated, &n.Conflict); e != nil {
-				rows.Close()
-				return status, e
-			}
-			nodes[n.ID] = n
-			if hasPins {
-				children[n.Parent] = append(children[n.Parent], n.ID)
-			}
-		}
-		e = rows.Err()
-		rows.Close()
-		if e != nil {
-			return status, e
-		}
+		nodes, children = tree.nodes, tree.children
 	}
 	// Everything below uses this immutable namespace snapshot. Badge derivation
 	// and disk accounting must not hold up acknowledged NFS writes.
@@ -276,15 +317,15 @@ func (s *Store) status(folder *string, transfers, full bool) (Status, error) {
 		if p, ok := paths[id]; ok {
 			return p
 		}
-		n := nodes[id]
-		if n == nil {
+		n, ok := nodes[id]
+		if !ok {
 			return ""
 		}
-		p := nodePath(n.Parent)
+		p := nodePath(n.parent)
 		if p != "" {
 			p += "/"
 		}
-		p += n.Name
+		p += n.name
 		paths[id] = p
 		return p
 	}
@@ -296,12 +337,12 @@ func (s *Store) status(folder *string, transfers, full bool) (Status, error) {
 		if v, ok := pinned[id]; ok {
 			return v
 		}
-		n := nodes[id]
-		if n == nil {
+		n, ok := nodes[id]
+		if !ok {
 			return false
 		}
 		rule := rules[id]
-		v := rule == keepPin || (rule == inheritPin && isPinned(n.Parent))
+		v := rule == keepPin || (rule == inheritPin && isPinned(n.parent))
 		pinned[id] = v
 		return v
 	}
@@ -310,15 +351,15 @@ func (s *Store) status(folder *string, transfers, full bool) (Status, error) {
 		if v, ok := ready[id]; ok {
 			return v
 		}
-		n := nodes[id]
-		if n == nil {
+		n, ok := nodes[id]
+		if !ok {
 			return false
 		}
-		v := n.Complete
-		if n.Dir {
-			v = n.Enumerated
+		v := n.complete
+		if n.dir {
+			v = n.enumerated
 			for _, child := range children[id] {
-				if entry := nodes[child]; entry != nil && !s.ignoreFinderFile(entry.Name, entry.Dir) && rules[child] != excludePin && !isReady(child) {
+				if entry, ok := nodes[child]; ok && !s.ignoreFinderFile(entry.name, entry.dir) && rules[child] != excludePin && !isReady(child) {
 					v = false
 				}
 			}
@@ -328,7 +369,7 @@ func (s *Store) status(folder *string, transfers, full bool) (Status, error) {
 	}
 	status.MissingPins = []string{}
 	for id, n := range nodes {
-		pin := hasPins && !s.ignoreFinderFile(n.Name, n.Dir) && isPinned(id)
+		pin := hasPins && !s.ignoreFinderFile(n.name, n.dir) && isPinned(id)
 		available := pin && isReady(id)
 		if pin {
 			status.PinTotal++
@@ -338,7 +379,7 @@ func (s *Store) status(folder *string, transfers, full bool) (Status, error) {
 				status.MissingPins = append(status.MissingPins, nodePath(id))
 			}
 		}
-		if !full && n.Parent != folderID {
+		if !full && n.parent != folderID {
 			continue
 		}
 		badge := "online"
@@ -355,7 +396,7 @@ func (s *Store) status(folder *string, transfers, full bool) (Status, error) {
 		if failedNodes[id] {
 			badge = "error"
 		}
-		if n.Conflict || conflicts[id] {
+		if n.conflict || conflicts[id] {
 			badge = "conflict"
 		}
 		path := nodePath(id)
@@ -375,8 +416,8 @@ func (s *Store) status(folder *string, transfers, full bool) (Status, error) {
 				visible.BadgeOverrides[path] = displayBadge
 			}
 		}
-		if full && !n.Dir {
-			status.Cached[path] = n.Complete
+		if full && !n.dir {
+			status.Cached[path] = n.complete
 		}
 	}
 	sort.Strings(status.MissingPins)

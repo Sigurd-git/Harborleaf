@@ -13,6 +13,7 @@ build_image_kernels() {
     darwin-amd64) rust_target=x86_64-apple-darwin ;;
     linux-arm64) rust_target=aarch64-unknown-linux-gnu ;;
     linux-amd64) rust_target=x86_64-unknown-linux-gnu ;;
+    windows-amd64) rust_target=x86_64-pc-windows-gnu ;;
     *) echo "Rust image kernels do not support $os/$arch." >&2; return 2 ;;
   esac
   local target_dir="$kernel_dir/.tools/harborleaf-image-kernels"

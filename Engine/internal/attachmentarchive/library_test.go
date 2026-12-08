@@ -81,6 +81,12 @@ func TestWebDAVGalleryWhileNextBackupIsUploading(t *testing.T) {
 	if before.Count != 1 || before.Bytes != int64(len(first)) || len(before.Entries) != 1 {
 		t.Fatalf("in-progress file entered gallery: %+v", before)
 	}
+	if poll := check(library, Request{Action: "gallery", Revision: before.Revision}); !poll.NotModified || len(poll.Entries) > 0 {
+		t.Fatalf("identical poll returned the gallery again: %+v", poll)
+	}
+	if search := check(library, Request{Action: "gallery", Query: "second", Revision: before.Revision}); search.NotModified || search.Count != 1 || search.Matching != 0 {
+		t.Fatalf("search incorrectly reused an unfiltered page: %+v", search)
+	}
 	preview := check(library, Request{Action: "preview", ID: before.Entries[0].ID})
 	if bytes, err := os.ReadFile(preview.Preview); err != nil || string(bytes) != first {
 		t.Fatalf("verified preview during upload: %q, %v", bytes, err)
@@ -88,6 +94,9 @@ func TestWebDAVGalleryWhileNextBackupIsUploading(t *testing.T) {
 	release.Do(func() { close(resume) })
 	if err := <-finished; err != nil {
 		t.Fatal(err)
+	}
+	if poll := check(library, Request{Action: "gallery", Revision: before.Revision}); poll.NotModified || poll.Count != 2 || poll.Revision == before.Revision {
+		t.Fatalf("committed upload did not invalidate the previous page: %+v", poll)
 	}
 	after := check(library, Request{Action: "gallery", Query: "first"})
 	if after.Count != 2 || after.Bytes != int64(len(first)+len(second)) || after.Matching != 1 {

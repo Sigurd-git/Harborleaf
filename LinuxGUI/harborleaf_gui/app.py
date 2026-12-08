@@ -78,7 +78,7 @@ class MainWindow(Gtk.ApplicationWindow):
         self.mounted = set()
         self.executor = ThreadPoolExecutor(max_workers=4)
         self.polling = False
-        self.file_poll_requested = False
+        self.page_poll_requested = False
         self.closed = False
         self.open_connection_dialog = None
         header = Gtk.HeaderBar(title="Harborleaf", show_close_button=True)
@@ -592,12 +592,15 @@ class MainWindow(Gtk.ApplicationWindow):
         self.breadcrumb.set_text("/" + self.relative)
         self.up_button.set_sensitive(bool(self.relative) and active)
         items = snapshot.get("transfers") or []
-        self._draw_transfers(items)
-        contested = [entry for entry in items if entry["state"] == "conflict"]
-        identity = (connection.id, busy, read_only, blocked, self.pref["ai_enabled"], contested)
-        if identity != self.last_conflicts:
-            self.last_conflicts = identity
-            self._draw_conflicts(connection, contested, read_only, blocked, busy)
+        page = self.pages.get_current_page()
+        if page == 1:
+            self._draw_transfers(items)
+        elif page == 2:
+            contested = [entry for entry in items if entry["state"] == "conflict"]
+            identity = (connection.id, busy, read_only, blocked, self.pref["ai_enabled"], contested)
+            if identity != self.last_conflicts:
+                self.last_conflicts = identity
+                self._draw_conflicts(connection, contested, read_only, blocked, busy)
 
     def _draw_conflicts(self, connection, items, read_only, blocked, busy):
         for row in self.conflict_list.get_children():
@@ -707,12 +710,12 @@ class MainWindow(Gtk.ApplicationWindow):
             self._display_snapshot(connection)
 
     def _connection_page_changed(self, _notebook, _page, number):
-        if number == 0:
-            self.file_poll_requested = True
-            GLib.idle_add(self._poll_visible_files)
+        if number < 3:
+            self.page_poll_requested = True
+            GLib.idle_add(self._poll_visible_page)
 
-    def _poll_visible_files(self):
-        if self.file_poll_requested:
+    def _poll_visible_page(self):
+        if self.page_poll_requested:
             self.poll()
         return GLib.SOURCE_REMOVE
 
@@ -724,8 +727,9 @@ class MainWindow(Gtk.ApplicationWindow):
         self.polling = True
         current = self._selected()
         relative = self.relative
-        browse = current is not None and getattr(self, "pages", None) is not None and self.pages.get_current_page() == 0
-        self.file_poll_requested = False
+        page = self.pages.get_current_page() if current is not None and hasattr(self, "pages") else -1
+        browse = page == 0
+        self.page_poll_requested = False
         previous = self.snapshots.copy()
         mounts = self.mounted.copy()
         pending = self.busy.copy()
@@ -740,7 +744,7 @@ class MainWindow(Gtk.ApplicationWindow):
                         mounts.add(connection.id)
                         selected = current is not None and current.id == connection.id
                         previous[connection.id] = self.service.desktop_status(
-                            connection, folder=relative if selected and browse else None, transfers=selected)
+                            connection, folder=relative if selected and browse else None, transfers=selected and page in (1, 2))
                     else:
                         mounts.discard(connection.id)
                         previous.pop(connection.id, None)
@@ -781,7 +785,7 @@ class MainWindow(Gtk.ApplicationWindow):
                     and current.id not in pending and current.id not in self.busy):
                 self._show_files(rows, snapshots.get(current.id, {}).get("badges") or {})
             self._redraw_status()
-            if self.file_poll_requested:
+            if self.page_poll_requested:
                 self.poll()
             return GLib.SOURCE_REMOVE
 
@@ -852,6 +856,7 @@ class MainWindow(Gtk.ApplicationWindow):
         self.relative = "" if path == PurePosixPath(".") else str(path)
         self._show_files([], {})
         self._redraw_status()
+        self.page_poll_requested = True
         self.poll()
 
     def _open_row(self, view, path, _column, connection):
@@ -861,6 +866,7 @@ class MainWindow(Gtk.ApplicationWindow):
             self.relative = relative
             self._show_files([], {})
             self._redraw_status()
+            self.page_poll_requested = True
             self.poll()
         else:
             self.open_file(connection, relative)

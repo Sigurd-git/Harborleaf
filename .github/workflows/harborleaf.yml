@@ -14,6 +14,10 @@ on:
 permissions:
   contents: read
 
+env:
+  HARBORLEAF_IMAGE_KERNELS: rust
+  RUSTUP_TOOLCHAIN: '1.100.1'
+
 jobs:
   candidate:
     runs-on: macos-15
@@ -41,12 +45,17 @@ jobs:
       - name: Check pause permissions and bilingual presentation
         if: ${{ !inputs.gallery_only }}
         run: uv run --locked python scripts/validate-pause-contract.py --strict
+      - name: Install Rust for image comparison
+        if: ${{ !inputs.gallery_only }}
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
       - name: Test Swift and Go
         if: ${{ !inputs.gallery_only }}
         run: |
           swift test
+          source scripts/build-image-kernels.sh
+          build_image_kernels "$PWD" darwin "$HARBORLEAF_ARCH"
           cd Engine
-          HARBORLEAF_REAL_FIXTURE=1 ssh-agent go test -p 1 -mod=readonly ./...
+          HARBORLEAF_REAL_FIXTURE=1 ssh-agent go test -p 1 -mod=readonly "${image_kernel_flags[@]}" ./...
       - name: Build and verify install archives
         if: ${{ !inputs.gallery_only }}
         run: |
@@ -122,8 +131,13 @@ jobs:
       - run: uv sync --locked
       - run: uv run --locked python -m unittest discover -s Tests/OfflineFaultTooling -v
       - run: uv run --locked python scripts/test-latency-proxy.py
+      - name: Install Rust for image comparison
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
       - working-directory: Engine
-        run: HARBORLEAF_REAL_FIXTURE=1 ssh-agent go test -p 1 -count=1 -mod=readonly ./...
+        run: |
+          source ../scripts/build-image-kernels.sh
+          build_image_kernels "$GITHUB_WORKSPACE" linux amd64
+          HARBORLEAF_REAL_FIXTURE=1 ssh-agent go test -p 1 -count=1 -mod=readonly "${image_kernel_flags[@]}" ./...
       - run: bash scripts/build-linux.sh
       - run: bash scripts/test-linux-mount.sh
       - run: xvfb-run -a bash scripts/test-linux-gui.sh
@@ -164,6 +178,7 @@ jobs:
         run: |
           version=$(jq -er '.version' release.json)
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then [[ "$GITHUB_REF_NAME" == "v$version" ]]; fi
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target x86_64-pc-windows-gnu
           uv pip install --target "$RUNNER_TEMP/zig" ziglang==0.15.2
           HARBORLEAF_WINDOWS_CC="$RUNNER_TEMP/zig/ziglang/zig cc -target x86_64-windows-gnu -static" \
             HARBORLEAF_WINDOWS_TESTS=1 bash scripts/build-windows.sh
@@ -175,6 +190,7 @@ jobs:
           path: |
             dist/windows/Harborleaf-*-windows-x86_64.zip
             dist/windows/Harborleaf-windows-x86_64.test.exe
+            dist/windows/Harborleaf-imagecompare-x86_64.test.exe
             dist/windows/SHA256SUMS.txt
 
   windows:
@@ -204,10 +220,13 @@ jobs:
           Expand-Archive $zip.FullName -DestinationPath packaged
           $app = Get-ChildItem packaged -Recurse -Filter Harborleaf.exe
           $test = Resolve-Path 'candidate/Harborleaf-windows-x86_64.test.exe'
+          $imageTest = Resolve-Path 'candidate/Harborleaf-imagecompare-x86_64.test.exe'
           Push-Location $app.DirectoryName
           try {
             & $test.Path '-test.v' '-test.timeout=5m'
             if ($LASTEXITCODE -ne 0) { throw "Windows tests failed: $LASTEXITCODE" }
+            & $imageTest.Path '-test.v' '-test.timeout=2m'
+            if ($LASTEXITCODE -ne 0) { throw "Windows image comparison tests failed: $LASTEXITCODE" }
           } finally { Pop-Location }
       - name: Attach the tested Windows archive
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f

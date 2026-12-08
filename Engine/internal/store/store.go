@@ -170,6 +170,7 @@ type Store struct {
 	statusUsageMu                  sync.Mutex
 	statusUsageAt                  time.Time
 	statusUsageBytes               int64
+	statusTree                     *statusTree
 	readAheadMu                    sync.Mutex
 	readAhead                      map[int64]*readAheadStream
 	readAheadClosing               bool

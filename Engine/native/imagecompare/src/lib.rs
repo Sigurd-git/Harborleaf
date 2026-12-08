@@ -1,4 +1,27 @@
-use std::slice;
+#![cfg_attr(all(windows, not(test)), no_std)]
+
+use core::slice;
+
+// The Windows library links into the Go executable with Zig's C runtime.
+// No Rust allocator, threads, or exception unwinder are needed by the kernels.
+#[cfg(all(windows, not(test)))]
+unsafe extern "C" {
+    fn abort() -> !;
+}
+
+#[cfg(all(windows, not(test)))]
+#[panic_handler]
+fn abort_on_panic(_: &core::panic::PanicInfo<'_>) -> ! {
+    unsafe { abort() }
+}
+
+// The distributed core library still references this symbol in its Windows
+// exception table. Native image comparisons cannot unwind into cgo.
+#[cfg(all(windows, not(test)))]
+#[unsafe(export_name = "rust_eh_personality")]
+extern "C" fn abort_on_unwind() -> ! {
+    unsafe { abort() }
+}
 
 #[repr(C)]
 #[derive(Clone, Copy)]

@@ -1,4 +1,4 @@
-//go:build !harborleaf_rust || !cgo || (!darwin && !linux) || (!amd64 && !arm64)
+//go:build !harborleaf_rust || !cgo || !(((darwin || linux) && (amd64 || arm64)) || (windows && amd64))
 
 package imagecompare
 
