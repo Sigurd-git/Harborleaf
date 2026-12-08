@@ -129,10 +129,18 @@ func previewSize(width, height int) (int, int) {
 	return max(1, (width*previewEdge+edge/2)/edge), max(1, (height*previewEdge+edge/2)/edge)
 }
 
-// Average premultiplied samples so a transparent edge retains its color on resize.
 func preview(r raster) (*image.RGBA, bool) {
 	w, h := previewSize(r.width, r.height)
 	out := image.NewRGBA(image.Rect(0, 0, w, h))
+	if transparent, rendered := renderNativePreview(r, out); rendered {
+		return out, transparent
+	}
+	return out, renderGoPreview(r, out)
+}
+
+// Average premultiplied samples so a transparent edge retains its color on resize.
+func renderGoPreview(r raster, out *image.RGBA) bool {
+	w, h := out.Rect.Dx(), out.Rect.Dy()
 	transparent := false
 	for py := 0; py < h; py++ {
 		y0, y1 := py*r.height/h, (py+1)*r.height/h
@@ -154,7 +162,7 @@ func preview(r raster) (*image.RGBA, bool) {
 			out.SetRGBA(px, py, color.RGBA{uint8((red + div/2) / div), uint8((green + div/2) / div), uint8((blue + div/2) / div), uint8((alpha + div/2) / div)})
 		}
 	}
-	return out, transparent
+	return transparent
 }
 
 func pngBase64(im image.Image) (string, error) {
@@ -207,22 +215,33 @@ func CompareReaders(server, local io.ReadSeeker, serverModified, localModified i
 	report.TotalPixels = a.width * a.height
 	w, h := previewSize(a.width, a.height)
 	diff := image.NewPaletted(image.Rect(0, 0, w, h), color.Palette{color.RGBA{32, 44, 59, 255}, color.RGBA{255, 191, 59, 255}})
+	changed, bounds, rendered := renderNativeDifference(a, b, diff)
+	if !rendered {
+		changed, bounds = renderGoDifference(a, b, diff)
+	}
+	report.ChangedPixels, report.ChangedBounds = changed, bounds
+	report.DifferencePNG, err = pngBase64(diff)
+	return report, err
+}
+
+func renderGoDifference(a, b raster, diff *image.Paletted) (int, *Bounds) {
+	w, h := diff.Rect.Dx(), diff.Rect.Dy()
+	changed := 0
 	minX, minY, maxX, maxY := a.width, a.height, -1, -1
 	for y := 0; y < a.height; y++ {
 		for x := 0; x < a.width; x++ {
 			if a.at(x, y) == b.at(x, y) {
 				continue
 			}
-			report.ChangedPixels++
+			changed++
 			minX, minY = min(minX, x), min(minY, y)
 			maxX, maxY = max(maxX, x), max(maxY, y)
 			// Use the same partition as the preview. Preserve even a one-pixel change.
 			diff.SetColorIndex(((x+1)*w-1)/a.width, ((y+1)*h-1)/a.height, 1)
 		}
 	}
-	if report.ChangedPixels > 0 {
-		report.ChangedBounds = &Bounds{minX, minY, maxX - minX + 1, maxY - minY + 1}
+	if changed == 0 {
+		return 0, nil
 	}
-	report.DifferencePNG, err = pngBase64(diff)
-	return report, err
+	return changed, &Bounds{minX, minY, maxX - minX + 1, maxY - minY + 1}
 }

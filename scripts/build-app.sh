@@ -65,9 +65,11 @@ export MACOSX_DEPLOYMENT_TARGET="$minimum"
 export CGO_ENABLED=1 GOOS=darwin GOARCH="$go_arch" GOTOOLCHAIN="$go_toolchain"
 export CC=/usr/bin/clang CGO_CFLAGS="-mmacosx-version-min=$minimum"
 export CGO_LDFLAGS="-mmacosx-version-min=$minimum"
+source scripts/build-image-kernels.sh
+build_image_kernels "$repo" darwin "$go_arch"
 (
   cd Engine
-  "$go_binary" build -mod=readonly -trimpath -buildvcs=false -o "$stage/harborleaf-service" ./cmd/harborleaf-service
+  "$go_binary" build ${image_kernel_flags[@]+"${image_kernel_flags[@]}"} -mod=readonly -trimpath -buildvcs=false -o "$stage/harborleaf-service" ./cmd/harborleaf-service
   cd third_party/rclone
   # Harborleaf uses serve nfs. The optional cmount build tag requires macFUSE headers.
   "$go_binary" build -mod=readonly -trimpath -buildvcs=false \
@@ -97,6 +99,7 @@ ENGINE
 cp release.json "$app/Contents/Resources/release.json"
 cp docs/troubleshooting.md docs/troubleshooting.en.md "$app/Contents/Resources/"
 /usr/bin/ditto Vendor/licenses "$app/Contents/Resources/ThirdPartyLicenses"
+copy_rust_image_kernel_notices "$app/Contents/Resources/ThirdPartyLicenses"
 cp "$sparkle/LICENSE" "$app/Contents/Resources/ThirdPartyLicenses/Sparkle-LICENSE.txt"
 sparkle_framework="$app/Contents/Frameworks/Sparkle.framework"
 /usr/bin/ditto "$sparkle/Sparkle.framework" "$sparkle_framework"
