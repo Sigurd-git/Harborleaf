@@ -237,6 +237,42 @@ final class AttachmentArchiveTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: held.path))
     }
 
+    func testThumbnailUsesArchivedBytesAndKeepsItsOwnExpiringCache() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        let path = "test-chat@lid/2/8/photo.jpg"
+        try f.make(.whatsapp, path, "original")
+        let profile = ConnectionProfile(name: "Thumbnail fixture", endpoint: "http://127.0.0.1:9/")
+        var policy = f.rule()
+        policy.connectionID = profile.id
+        let identity = try ArchiveRemoteLocation(profile: profile, directory: policy.directory).identity
+        let remote = FixtureArchiveRemote(root: f.root.appendingPathComponent("remote"))
+        let lib = ArchiveLibrary(root: f.rootStore, home: f.home)
+        _ = try await lib.backup(policy, identity: identity, remote: remote, now: f.now)
+        let rows = try await lib.records()
+        let row = try XCTUnwrap(rows.first)
+        let png = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jOpcAAAAASUVORK5CYII="))
+        let first = try await lib.thumbnail(row, policy: policy, profile: profile, secret: nil) { url in
+            XCTAssertEqual(try Data(contentsOf: url), Data("original".utf8))
+            return png
+        }
+        XCTAssertEqual(first, png)
+        let file = f.file(.whatsapp, path)
+        try Data("modified".utf8).write(to: file)
+        let reuse = try await lib.thumbnail(row, policy: policy, profile: profile, secret: nil) { _ in
+            XCTFail("Expected the generated thumbnail cache")
+            return nil
+        }
+        XCTAssertEqual(reuse, png)
+        try await lib.trimCache(hours: 1, now: f.now.addingTimeInterval(3700))
+        let missing = try await lib.thumbnail(row, policy: policy, profile: profile, secret: nil) { _ in
+            XCTFail("Local bytes no longer match the archive")
+            return nil
+        }
+        XCTAssertNil(missing)
+        XCTAssertEqual(try Data(contentsOf: file), Data("modified".utf8))
+    }
+
     func testInterruptedReleaseReturnsItsHeldOriginalWithoutNetworkReads() async throws {
         let f = try Fixture()
         defer { f.cleanup() }

@@ -18,6 +18,7 @@ public actor ArchiveLibrary {
     }()
     private var objects: URL { root.appendingPathComponent("records", isDirectory: true) }
     private var cache: URL { root.appendingPathComponent("preview", isDirectory: true) }
+    private var thumbnails: URL { root.appendingPathComponent("thumbnails", isDirectory: true) }
     private var policyURL: URL { root.appendingPathComponent("policy.json") }
     private var attemptURL: URL { root.appendingPathComponent("last-attempt.json") }
     private var operations: URL { root.appendingPathComponent("releases", isDirectory: true) }
@@ -261,10 +262,72 @@ public actor ArchiveLibrary {
         checkedPreviews[row.id] = stamp
         return true
     }
+    public func thumbnail(_ row: ArchiveRecord, policy: ArchivePolicy, profile: ConnectionProfile, secret: ConnectionSecret?,
+                          render: @Sendable (URL) async throws -> Data?) async throws -> Data? {
+        guard policy.connectionID == profile.id else { throw ArchiveError.invalid }
+        try row.validate(row.target)
+        let manifest = objects.appendingPathComponent(row.id.uuidString + ".json")
+        guard try ArchiveFiles.file(manifest) != nil, try sameVersion(readManifest(manifest), row) else { return nil }
+        let target = thumbnails.appendingPathComponent(row.id.uuidString + ".png")
+        if try destinationParent(of: target), let stamp = try ArchiveFiles.file(target), stamp.size <= 2 * 1_048_576 {
+            let saved = try Data(contentsOf: target)
+            if isThumbnailPNG(saved) { return saved }
+        }
+        try Task.checkCancellation()
+        let image: Data?
+        if let cached = try? cachedPreview(row, policy: policy, profile: profile), let stamp = try ArchiveFiles.file(cached) {
+            image = try await render(cached)
+            guard try ArchiveFiles.file(cached) == stamp else { throw ArchiveError.changed }
+        } else if let (original, stamp) = try thumbnailOriginal(row) {
+            image = try await render(original)
+            guard try destinationParent(of: original), try ArchiveFiles.file(original) == stamp else { throw ArchiveError.changed }
+        } else {
+            // Keep browsing responsive and leave large remote originals for an explicit preview.
+            guard row.bytes <= 64 * 1_048_576, let secret else { return nil }
+            let location = try await location(policy, profile)
+            try row.validate(location.identity)
+            let remote = try location.transport(profile: profile, secret: secret, service: archiveService)
+            let stage = try workingDirectory()
+            defer { try? manager.removeItem(at: stage) }
+            let downloaded = try await verifiedObject(row.sha256, sha: row.sha256, size: row.bytes, remote: remote, in: stage)
+            let named = stage.appendingPathComponent(row.filename)
+            try manager.moveItem(at: downloaded, to: named)
+            image = try await render(named)
+        }
+        try Task.checkCancellation()
+        guard let image, isThumbnailPNG(image) else { return nil }
+        _ = try destinationParent(of: target, create: true)
+        try protectedAtomicWrite(image, to: target)
+        return image
+    }
+    private func thumbnailOriginal(_ row: ArchiveRecord) throws -> (URL, ArchiveStamp)? {
+        for url in try destinations(row) {
+            guard (try? destinationParent(of: url)) == true, let stamp = try? ArchiveFiles.file(url), stamp.size == row.bytes else { continue }
+            if stamp == row.stamp { return (url, stamp) }
+            if stamp.size <= 64 * 1_048_576, let digest = try? ArchiveFiles.digest(url, expected: stamp),
+               digest == (row.sha256, row.bytes) {
+                return (url, stamp)
+            }
+        }
+        return nil
+    }
+    private func isThumbnailPNG(_ data: Data) -> Bool {
+        data.count <= 2 * 1_048_576 && data.starts(with: [137, 80, 78, 71, 13, 10, 26, 10])
+    }
     public func trimCache(hours: Int, now: Date = Date()) throws {
-        guard !running, (1...720).contains(hours), manager.fileExists(atPath: cache.path) else { return }
+        guard !running, (1...720).contains(hours),
+              manager.fileExists(atPath: cache.path) || manager.fileExists(atPath: thumbnails.path) else { return }
         let lock = try begin()
         defer { end(lock) }
+        if manager.fileExists(atPath: thumbnails.path) {
+            _ = try ArchiveFiles.directory(thumbnails)
+            for file in try manager.contentsOfDirectory(at: thumbnails, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) {
+                guard file.pathExtension == "png", UUID(uuidString: file.deletingPathExtension().lastPathComponent) != nil,
+                      let stamp = try? ArchiveFiles.file(file), now.timeIntervalSince(stamp.date) >= Double(hours) * 3600 else { continue }
+                try manager.removeItem(at: file)
+            }
+        }
+        guard manager.fileExists(atPath: cache.path) else { return }
         _ = try ArchiveFiles.directory(cache)
         for folder in try manager.contentsOfDirectory(at: cache, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey], options: [.skipsHiddenFiles]) {
             let values = try folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .contentModificationDateKey])
