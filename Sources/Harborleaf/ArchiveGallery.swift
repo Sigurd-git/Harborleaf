@@ -1,6 +1,7 @@
 import AppKit
 import HarborleafCore
 import Quartz
+import QuickLook
 import QuickLookThumbnailing
 import SwiftUI
 
