@@ -2,6 +2,7 @@ package remote
 
 import (
 	"context"
+	"errors"
 	"io"
 	"path"
 	"strings"
@@ -9,6 +10,8 @@ import (
 
 	"github.com/rclone/rclone/fs/object"
 )
+
+var ErrArchiveUploadSize = errors.New("staged archive size does not match")
 
 // StageArchiveUpload writes an operation-owned file outside the archive's
 // published names. The archive reads it back before calling ordinary Move.
@@ -33,8 +36,12 @@ func StageArchiveUpload(ctx context.Context, backend Backend, name string, input
 	if err != nil {
 		return Version{}, remoteError("stage archive", err)
 	}
-	if entry == nil || entry.Remote() != name || entry.Size() != size {
-		return Version{}, remoteError("verify staged archive size", io.ErrUnexpectedEOF)
+	if entry == nil || entry.Remote() != name {
+		return Version{}, ErrArchiveUploadSize
+	}
+	if entry.Size() != size {
+		_ = entry.Remove(ctx)
+		return Version{}, ErrArchiveUploadSize
 	}
 	return rcloneVersion(ctx, entry), nil
 }

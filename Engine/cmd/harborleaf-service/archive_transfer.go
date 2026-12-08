@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -57,7 +58,7 @@ func archiveTransferCommand(ctx context.Context, input io.Reader, output io.Writ
 	case err == nil:
 	case errors.Is(err, errArchiveRequest):
 		reply.Code = "invalid"
-	case errors.Is(err, errArchiveChecksum):
+	case errors.Is(err, errArchiveChecksum), errors.Is(err, remote.ErrArchiveUploadSize):
 		reply.Code = "checksum"
 	case errors.Is(err, remote.ErrNotFound):
 		reply.Code = "missing"
@@ -173,22 +174,20 @@ func archiveSlot(base, name string) (string, string, error) {
 	return "", "", errArchiveRequest
 }
 
-func ftpInvalidPath(err error) bool {
+func ftpAmbiguousDirectoryStatus(err error) bool {
 	var status *textproto.Error
-	return errors.As(err, &status) && status.Code == 501
+	return errors.As(err, &status) && (status.Code == 501 || status.Code == 426)
 }
 
 func archiveFolder(ctx context.Context, backend remote.Backend, dir string, create bool) error {
-	value, err := backend.Stat(ctx, dir)
-	if parent := path.Dir(dir); ftpInvalidPath(err) && parent != "." {
-		// Some FTP servers report 501 for listing a missing directory.
-		// Check from the nearest visible parent instead of treating all FTP
-		// syntax failures as proof that the archive path is unoccupied.
+	// FTP may report an unrelated status when the parent of the requested
+	// path is missing. Walk from known parents before creating deeper paths.
+	if parent := path.Dir(dir); parent != "." {
 		if err := archiveFolder(ctx, backend, parent, create); err != nil {
 			return err
 		}
-		value, err = backend.Stat(ctx, dir)
 	}
+	value, err := backend.Stat(ctx, dir)
 	if err == nil {
 		if !value.IsDir {
 			return remote.ErrConflict
@@ -210,7 +209,7 @@ func archiveFolder(ctx context.Context, backend remote.Backend, dir string, crea
 
 func listArchiveFolder(ctx context.Context, backend remote.Backend, name string) ([]remote.Entry, error) {
 	entries, err := backend.List(ctx, name)
-	if ftpInvalidPath(err) {
+	if ftpAmbiguousDirectoryStatus(err) {
 		if state := archiveFolder(ctx, backend, name, false); state != nil {
 			return nil, state
 		}
@@ -232,24 +231,61 @@ func readArchiveSlot(ctx context.Context, backend remote.Backend, slot, objectHa
 		return nil, err
 	}
 	var result *archiveCommit
+	var manifestVersion []byte
 	for _, entry := range entries {
 		hash, nonce, _ := strings.Cut(path.Base(entry.Path), "-")
 		if !validArchiveHex(hash, 64) || !validArchiveHex(nonce, 32) {
 			continue
 		}
 		if entry.IsDir || entry.Size <= 0 || entry.Size == math.MaxInt64 ||
-			(objectHash != "" && hash != objectHash) || (objectHash == "" && entry.Size >= archiveManifestLimit) ||
-			(result != nil && (result.sha != hash || result.entry.Size != entry.Size)) {
+			(objectHash != "" && hash != objectHash) || (objectHash == "" && entry.Size >= archiveManifestLimit) {
 			return nil, errArchiveChecksum
 		}
 		if result == nil {
 			result = &archiveCommit{entry: entry, sha: hash}
+		} else if result.sha == hash {
+			if result.entry.Size != entry.Size {
+				return nil, errArchiveChecksum
+			}
+		} else {
+			// Two devices can publish the same version with different backup
+			// times. Only accept that race after checking both complete files.
+			if manifestVersion == nil {
+				manifestVersion, err = archiveManifestVersion(ctx, backend, *result)
+				if err != nil {
+					return nil, err
+				}
+			}
+			version, err := archiveManifestVersion(ctx, backend, archiveCommit{entry: entry, sha: hash})
+			if err != nil {
+				return nil, err
+			}
+			if !bytes.Equal(manifestVersion, version) {
+				return nil, errArchiveChecksum
+			}
 		}
 	}
 	if result == nil {
 		return nil, remote.ErrNotFound
 	}
 	return result, nil
+}
+
+func archiveManifestVersion(ctx context.Context, backend remote.Backend, commit archiveCommit) ([]byte, error) {
+	var body bytes.Buffer
+	if err := readArchiveFile(ctx, backend, commit.entry.Path, commit.sha, commit.entry.Size, &body); err != nil {
+		return nil, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body.Bytes(), &fields); err != nil {
+		return nil, errArchiveChecksum
+	}
+	var archived *float64
+	if err := json.Unmarshal(fields["archived"], &archived); err != nil || archived == nil {
+		return nil, errArchiveChecksum
+	}
+	delete(fields, "archived")
+	return json.Marshal(fields)
 }
 
 func listArchiveManifests(ctx context.Context, backend remote.Backend, base string) ([]string, error) {
@@ -332,8 +368,13 @@ func putArchiveFile(ctx context.Context, backend remote.Backend, slot, objectHas
 		return err
 	}
 	pending = false
-	if _, err := readArchiveSlot(ctx, backend, slot, objectHash); err != nil {
+	selected, err := readArchiveSlot(ctx, backend, slot, objectHash)
+	if err != nil {
 		return err
+	}
+	if selected.sha != request.SHA256 {
+		// Swift reconciles a matching logical version with the returned manifest.
+		return errArchiveChecksum
 	}
 	return readArchiveFile(ctx, backend, committed, request.SHA256, request.Size, io.Discard)
 }
