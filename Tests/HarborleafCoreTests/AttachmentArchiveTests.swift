@@ -460,6 +460,10 @@ final class AttachmentArchiveTests: XCTestCase {
         let plan = try await lib.planWeChatMigration(identity: identity)
         XCTAssertEqual(plan.count, 1)
         XCTAssertEqual(plan.estimatedBytes, stamp.blocks * 512)
+        let stillOpen = try await lib.releaseWeChatMigration(plan, identity: identity, remote: remote, canRelease: { false })
+        XCTAssertEqual(stillOpen.openSources, [.wechat])
+        XCTAssertEqual(stillOpen.released, [])
+        XCTAssertEqual(try ArchiveFiles.file(alias), stamp)
         let report = try await lib.releaseWeChatMigration(plan, identity: identity, remote: remote, canRelease: { true })
         XCTAssertEqual(report.released.count, 1)
         XCTAssertEqual(report.failed, 0)
@@ -483,6 +487,17 @@ final class AttachmentArchiveTests: XCTestCase {
         let restoredRows = try await rebuilt.records()
         XCTAssertEqual(restoredRows, current)
         let complete = try XCTUnwrap(restoredRows.first)
+
+        let replacement = Data("written by WeChat after release".utf8)
+        try replacement.write(to: alias)
+        do {
+            try await rebuilt.restore(complete, remote: remote)
+            XCTFail("Restore must preserve newer contents in the legacy folder")
+        } catch ArchiveError.conflict {}
+        XCTAssertEqual(try Data(contentsOf: alias), replacement)
+        XCTAssertNil(try ArchiveFiles.file(local))
+        try FileManager.default.removeItem(at: alias)
+
         try await rebuilt.restore(complete, remote: remote)
         let restored = try XCTUnwrap(try ArchiveFiles.file(local))
         XCTAssertEqual(restored.links, 2)
