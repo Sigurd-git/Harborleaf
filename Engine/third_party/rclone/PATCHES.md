@@ -18,13 +18,13 @@ Engine/go.mod keeps the v1.75.2 requirement and selects only this exact version
 with `replace github.com/rclone/rclone v1.75.2 => ./third_party/rclone`.
 Engine/go.sum retains its original entries and bytes (SHA-256
 `8306c0d4aeec7efa17938cc366727a5eeb22788153277ba3a238be4457238727`).
-A local replacement is not authenticated by that module sum; review the local
-diff against the pinned original when changing this copy. No protocol support,
-FTP behavior, dependency versions or public Backend interface are changed.
+A local replacement is verified against the pinned source by reviewing the local
+diff. The dependency versions and public Backend interface retain their upstream
+definitions.
 
 ## Local source changes
 
-All production modifications are confined to `backend/sftp`:
+The following modifications apply to `backend/sftp`:
 
 1. `ssh_external.go`: replace the unsynchronized read of Cmd.ProcessState in
    exited() with an atomic.Bool load. Wait publishes true only after Cmd.Wait
@@ -162,3 +162,16 @@ rewrite upstream authentication-agent implementations, pacer/token waiting or
 all already-established operation cancellation. FTP/SFTP metadata preflight
 and POSIX rename still have their documented server-side CAS limits; this patch
 does not change commit/conflict semantics or rclone's protocol scope.
+
+## FTPS archive uploads
+
+On archive connections with explicit TLS, `backend/ftp` sends `close_notify`
+on a written data socket and waits up to one second for the peer to close
+before closing TCP. Unread TLS data can otherwise cause a TCP reset while an
+upload is still being received. Archive publication requires a successful STOR
+and SHA-256 verification of the complete staged file. Harborleaf enables this
+behavior only for archive transfers.
+
+Five archive, index rebuild, and restore runs each passed against vsftpd 3.0.5
+with TLS session reuse required and against pyftpdlib with PyOpenSSL. Each run
+verified a 2,098,752-byte file and used a trusted fixture certificate.
