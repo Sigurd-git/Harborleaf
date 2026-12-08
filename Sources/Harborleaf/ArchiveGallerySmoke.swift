@@ -45,14 +45,20 @@ enum ArchiveGallerySmoke {
             .harborleafLanguage(.selected))
         window.contentView = host
         window.center()
+        let activationPolicy = NSApp.activationPolicy()
+        NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         defer {
             previewPanel?.orderOut(nil)
             window.close()
+            NSApp.setActivationPolicy(activationPolicy)
         }
-        guard wait(timeout: 3, until: { window.isKeyWindow && controller.snapshots[profile.id]?.presence[id] != nil }) else {
-            return ["status": "blocked", "stage": "gallery-window", "detail": "The runner did not make the gallery a ready key window"]
+        guard wait(timeout: 5, until: { controller.snapshots[profile.id]?.presence[id] != nil }) else {
+            return ["status": "failed", "stage": "gallery-load", "detail": "The gallery did not load the selected fixture"]
+        }
+        guard wait(timeout: 3, until: { window.isKeyWindow }) else {
+            return ["status": "blocked", "stage": "gallery-window", "detail": "The gallery loaded the fixture, but the runner did not give its window keyboard focus"]
         }
         guard sendSpace(window) else {
             return ["status": "blocked", "stage": "keyboard-event", "detail": "AppKit declined to create a synthetic key event"]

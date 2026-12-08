@@ -144,7 +144,11 @@ struct ArchiveGallery: View {
     }
 
     private func filterRows(_ rows: [ArchiveRecord], query: Query) async {
-        guard !query.criteria.isEmpty else { filtered = nil; return }
+        guard !Task.isCancelled else { return }
+        guard !query.criteria.isEmpty else {
+            if filtered != nil { filtered = nil }
+            return
+        }
         let criteria = query.criteria
         let work = Task.detached(priority: .userInitiated) {
             var matches: [ArchiveRecord] = []
