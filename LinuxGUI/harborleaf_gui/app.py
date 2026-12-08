@@ -28,6 +28,8 @@ BADGES = {
     "ready": "Downloaded", "downloading": "Downloading", "online": "Online Only",
     "pending": "Waiting to Upload", "conflict": "Both Versions Changed", "error": "Upload Failed",
 }
+BADGE_ICONS = {"ready": "emblem-default-symbolic", "pending": "emblem-synchronizing-symbolic",
+               "downloading": "folder-download-symbolic", "conflict": "dialog-warning-symbolic", "error": "dialog-error-symbolic"}
 TRANSFERS = {
     "queued": "Waiting to Upload", "uploading": "Uploading", "verify": "Verifying Server Result",
     "retry": "Waiting to Upload", "error": "Upload Failed", "conflict": "Both Versions Changed", "download": "Downloading",
@@ -76,6 +78,7 @@ class MainWindow(Gtk.ApplicationWindow):
         self.mounted = set()
         self.executor = ThreadPoolExecutor(max_workers=4)
         self.polling = False
+        self.file_poll_requested = False
         self.closed = False
         self.open_connection_dialog = None
         header = Gtk.HeaderBar(title="Harborleaf", show_close_button=True)
@@ -374,6 +377,7 @@ class MainWindow(Gtk.ApplicationWindow):
         if not self._read_only(connection):
             self.archive_page = ArchivePage(self, connection)
             self.pages.append_page(self.archive_page, Gtk.Label(label=self.t("Attachment Archive")))
+        self.pages.connect("switch-page", self._connection_page_changed)
         self.body.pack_start(self.pages, True, True, 0)
         offline = style(style(Gtk.Box(spacing=10), "card"), "offline-card")
         offline.pack_start(Gtk.Image.new_from_icon_name("folder-download-symbolic", Gtk.IconSize.BUTTON), False, False, 0)
@@ -414,6 +418,8 @@ class MainWindow(Gtk.ApplicationWindow):
             controls.pack_start(item, False, False, 0)
         page.pack_start(controls, False, False, 0)
         self.file_store = Gtk.ListStore(str, str, str, bool)
+        self.file_snapshot = None
+        self.file_iters = []
         self.file_view = Gtk.TreeView(model=self.file_store)
         self.file_view.set_headers_visible(True)
         self.file_view.set_grid_lines(Gtk.TreeViewGridLines.HORIZONTAL)
@@ -449,6 +455,8 @@ class MainWindow(Gtk.ApplicationWindow):
         self.transfer_empty.set_margin_top(18)
         self.transfer_list.set_placeholder(self.transfer_empty)
         self.last_transfers = None
+        self.transfer_layout = None
+        self.transfer_widgets = []
         page.pack_start(scrolled(self.transfer_list), True, True, 0)
         self.pages.append_page(page, Gtk.Label(label=self.t("Transfers")))
 
@@ -457,10 +465,20 @@ class MainWindow(Gtk.ApplicationWindow):
                 for item in items[:100]]
         if rows == self.last_transfers:
             return
+        layout = [(path, state, bool(total and state in ("uploading", "downloading", "download")))
+                  for path, state, _, total, _ in rows]
+        if layout == self.transfer_layout:
+            for before, after, widgets in zip(self.last_transfers, rows, self.transfer_widgets):
+                if before != after:
+                    self._update_transfer(widgets, *after[2:])
+            self.last_transfers = rows
+            return
         self.last_transfers = rows
+        self.transfer_layout = layout
+        self.transfer_widgets = []
         for row in self.transfer_list.get_children():
             self.transfer_list.remove(row)
-        for path, state, transferred, total, attempts in rows:
+        for (_, _, transferred, total, attempts), (path, state, has_progress) in zip(rows, layout):
             row = Gtk.Box(spacing=10, border_width=8)
             icon = "go-up-symbolic" if state == "uploading" else "text-x-generic-symbolic"
             row.pack_start(style(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON), "link-label"), False, False, 0)
@@ -468,16 +486,15 @@ class MainWindow(Gtk.ApplicationWindow):
             name = style(Gtk.Label(label=path, xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE), "path")
             name.set_tooltip_text(path)
             info.pack_start(name, False, False, 0)
-            detail = self.t("Attempts: {count}", count=attempts)
-            if total is not None:
-                size = GLib.format_size(total)
-                if state in ("uploading", "download") and total > 0:
-                    progress = Gtk.ProgressBar(fraction=max(0.0, min(1.0, transferred / total)))
-                    progress.get_accessible().set_name(path)
-                    info.pack_start(progress, False, False, 0)
-                    size = GLib.format_size(transferred) + " / " + size
-                detail = size + " · " + detail
-            info.pack_start(style(Gtk.Label(label=detail, xalign=0), "caption"), False, False, 0)
+            progress = Gtk.ProgressBar() if has_progress else None
+            if progress is not None:
+                progress.get_accessible().set_name(path)
+                info.pack_start(progress, False, False, 0)
+            detail = style(Gtk.Label(xalign=0), "caption")
+            info.pack_start(detail, False, False, 0)
+            widgets = (detail, progress)
+            self.transfer_widgets.append(widgets)
+            self._update_transfer(widgets, transferred, total, attempts)
             row.pack_start(info, True, True, 0)
             badge = self._text(TRANSFERS.get(state, state.title()), "state-badge")
             if state in ("error", "conflict", "retry"):
@@ -486,6 +503,17 @@ class MainWindow(Gtk.ApplicationWindow):
             row.pack_end(badge, False, False, 0)
             self.transfer_list.add(row)
         self.transfer_list.show_all()
+
+    def _update_transfer(self, widgets, transferred, total, attempts):
+        label, progress = widgets
+        detail = self.t("Attempts: {count}", count=attempts)
+        if total is not None:
+            size = GLib.format_size(total)
+            if progress is not None:
+                progress.set_fraction(max(0.0, min(1.0, transferred / total)))
+                size = GLib.format_size(transferred) + " / " + size
+            detail = size + " · " + detail
+        label.set_text(detail)
 
     def _conflict_tab(self, _connection):
         self.conflict_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, border_width=8)
@@ -678,6 +706,16 @@ class MainWindow(Gtk.ApplicationWindow):
         if connection := self._selected():
             self._display_snapshot(connection)
 
+    def _connection_page_changed(self, _notebook, _page, number):
+        if number == 0:
+            self.file_poll_requested = True
+            GLib.idle_add(self._poll_visible_files)
+
+    def _poll_visible_files(self):
+        if self.file_poll_requested:
+            self.poll()
+        return GLib.SOURCE_REMOVE
+
     def poll(self):
         if self.closed:
             return GLib.SOURCE_REMOVE
@@ -686,6 +724,8 @@ class MainWindow(Gtk.ApplicationWindow):
         self.polling = True
         current = self._selected()
         relative = self.relative
+        browse = current is not None and getattr(self, "pages", None) is not None and self.pages.get_current_page() == 0
+        self.file_poll_requested = False
         previous = self.snapshots.copy()
         mounts = self.mounted.copy()
         pending = self.busy.copy()
@@ -698,14 +738,16 @@ class MainWindow(Gtk.ApplicationWindow):
                 try:
                     if self.service.is_mounted(connection):
                         mounts.add(connection.id)
-                        previous[connection.id] = self.service.status(connection)
+                        selected = current is not None and current.id == connection.id
+                        previous[connection.id] = self.service.desktop_status(
+                            connection, folder=relative if selected and browse else None, transfers=selected)
                     else:
                         mounts.discard(connection.id)
                         previous.pop(connection.id, None)
                 except (ServiceError, OSError, ValueError, TypeError):
                     previous.pop(connection.id, None)
             files = []
-            if current and current.id in previous and current.id not in pending:
+            if browse and current.id in previous and current.id not in pending:
                 try:
                     files = self.service.files(current, relative)
                 except (ServiceError, OSError):
@@ -735,9 +777,12 @@ class MainWindow(Gtk.ApplicationWindow):
                 self._notify(self.snapshots.get(key), value)
             self.snapshots = snapshots
             self.mounted = mounted & active_ids
-            if current and current.id == self.selected and relative == self.relative and current.id not in pending and current.id not in self.busy:
+            if (browse and self.pages.get_current_page() == 0 and current.id == self.selected and relative == self.relative
+                    and current.id not in pending and current.id not in self.busy):
                 self._show_files(rows, snapshots.get(current.id, {}).get("badges") or {})
             self._redraw_status()
+            if self.file_poll_requested:
+                self.poll()
             return GLib.SOURCE_REMOVE
 
         future.add_done_callback(lambda _: GLib.idle_add(finish))
@@ -757,24 +802,40 @@ class MainWindow(Gtk.ApplicationWindow):
             self.app.send_notification("sync", Gio.Notification.new(self.t(title)))
 
     def _show_files(self, rows, badges):
-        selected_model, selected_iter = self.file_view.get_selection().get_selected()
-        selected = selected_model[selected_iter][1] if selected_iter else None
-        current = []
-        for name, directory in rows:
-            path = str(PurePosixPath(self.relative, name))
-            badge = badges.get(path, "online")
-            badge_icon = {"ready": "emblem-default-symbolic", "pending": "emblem-synchronizing-symbolic",
-                          "downloading": "folder-download-symbolic", "conflict": "dialog-warning-symbolic",
-                          "error": "dialog-error-symbolic"}.get(badge)
-            current.append((badge_icon or ("folder-symbolic" if directory else "text-x-generic-symbolic"),
-                            name, self.t(BADGES.get(badge, "Online Only")), directory))
-        if current == [tuple(row) for row in self.file_store]:
+        names = tuple(rows)
+        prefix = self.relative + "/" if self.relative else ""
+        previous = self.file_snapshot
+        self.file_snapshot = (prefix, names, badges)
+        if previous is not None and previous[:2] == (prefix, names):
+            old = previous[2]
+            if old != badges:
+                for (name, directory), cursor in zip(names, self.file_iters):
+                    path = prefix + name
+                    badge = badges.get(path, "online")
+                    if badge != old.get(path, "online"):
+                        icon, label = self._file_appearance(directory, badge)
+                        self.file_store.set(cursor, [0, 2], [icon, label])
             return
-        self.file_store.clear()
-        for item in current:
-            cursor = self.file_store.append(item)
-            if item[1] == selected:
-                self.file_view.get_selection().select_iter(cursor)
+        selection = self.file_view.get_selection()
+        selected_model, selected_iter = selection.get_selected()
+        selected = selected_model[selected_iter][1] if selected_iter else None
+        # Populate a detached model so a large directory triggers one view update.
+        self.file_store = Gtk.ListStore(str, str, str, bool)
+        self.file_iters = []
+        selected_row = None
+        for name, directory in names:
+            icon, label = self._file_appearance(directory, badges.get(prefix + name, "online"))
+            cursor = self.file_store.append((icon, name, label, directory))
+            self.file_iters.append(cursor)
+            if name == selected:
+                selected_row = cursor
+        self.file_view.set_model(self.file_store)
+        if selected_row is not None:
+            selection.select_iter(selected_row)
+
+    def _file_appearance(self, directory, badge):
+        icon = BADGE_ICONS.get(badge) or ("folder-symbolic" if directory else "text-x-generic-symbolic")
+        return icon, self.t(BADGES.get(badge, "Online Only"))
 
     def _auto_connect(self, connection):
         self._job(connection.id, lambda: self.service.connect(connection))
@@ -789,7 +850,7 @@ class MainWindow(Gtk.ApplicationWindow):
     def go_up(self):
         path = PurePosixPath(self.relative).parent
         self.relative = "" if path == PurePosixPath(".") else str(path)
-        self.file_store.clear()
+        self._show_files([], {})
         self._redraw_status()
         self.poll()
 
@@ -798,7 +859,7 @@ class MainWindow(Gtk.ApplicationWindow):
         relative = str(PurePosixPath(self.relative, entry[1]))
         if entry[3]:
             self.relative = relative
-            self.file_store.clear()
+            self._show_files([], {})
             self._redraw_status()
             self.poll()
         else:

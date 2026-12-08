@@ -194,7 +194,7 @@ public struct OfflineExportReceipt: Decodable, Sendable {
     public let incompleteFiles: Int
 }
 
-public struct MountSnapshot: Codable, Sendable {
+public struct MountSnapshot: Codable, Equatable, Sendable {
     public var phase: MountPhase
     public var message: String
     public var mountPath: String

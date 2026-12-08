@@ -39,6 +39,7 @@ type controller struct {
 type request struct {
 	Action        string                    `json:"action"`
 	ID            string                    `json:"id"`
+	View          string                    `json:"view"`
 	Profile       profile                   `json:"profile"`
 	Password      string                    `json:"password"`
 	ClearPassword bool                      `json:"clearPassword"`
@@ -97,7 +98,7 @@ func (c *controller) reap() {
 	}
 }
 
-func (c *controller) state() any {
+func (c *controller) state(selected, view string) any {
 	views := make([]connectionView, 0, len(c.preferences.Profiles))
 	for _, p := range c.preferences.Profiles {
 		entry := connectionView{profile: p.profile, HasPassword: len(p.Credential) > 0, Failure: c.failures[p.ID]}
@@ -105,7 +106,7 @@ func (c *controller) state() any {
 			entry.Mounting = !m.visible()
 			if !entry.Mounting {
 				entry.DrivePath = m.drive
-				if status, err := m.fs.store.Status(); err == nil {
+				if status, err := m.fs.store.DesktopStatus(nil, view != "archive" && (selected == "" || selected == p.ID)); err == nil {
 					entry.Status = &statusView{
 						Online: status.Online, Paused: status.Paused, IdentityBlocked: status.IdentityBlocked,
 						OutOfSpace: status.OutOfSpace, Queued: status.Queued, Uploading: status.Uploading,
@@ -225,7 +226,7 @@ func (c *controller) handle(ctx context.Context, r request) (any, error) {
 	c.reap()
 	switch r.Action {
 	case "state":
-		return c.state(), nil
+		return c.state(r.ID, r.View), nil
 	case "settings", "language":
 		if !validLanguage(r.Language) {
 			return nil, uiError("invalid")

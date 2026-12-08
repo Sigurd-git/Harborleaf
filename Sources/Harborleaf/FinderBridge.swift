@@ -2,7 +2,13 @@ import HarborleafCore
 import CryptoKit
 import Foundation
 
-struct FinderState: Codable {
+struct FinderState: Codable, Equatable {
+    struct Mount: Equatable {
+        let root: String
+        let badges: [String: String]
+        let summary: String
+    }
+
     var roots: [String]
     var badges: [String: String]
     /// Set only when publishing, so that equal mount states compare equal.
@@ -24,19 +30,33 @@ struct FinderState: Codable {
     }
 
     static func make(_ snapshots: [UUID: MountSnapshot]) -> FinderState {
+        make(mounts(snapshots), language: HarborleafLanguage.selected.resolved.rawValue)
+    }
+
+    static func mounts(_ snapshots: [UUID: MountSnapshot]) -> [UUID: Mount] {
+        var mounts: [UUID: Mount] = [:]
+        for (id, snapshot) in snapshots {
+            guard snapshot.engineVersion >= 2, snapshot.phase == .mounted,
+                  let root = normalizedPath(snapshot.mountPath), root != "/" else { continue }
+            mounts[id] = Mount(root: root, badges: snapshot.badges, summary: summary(snapshot))
+        }
+        return mounts
+    }
+
+    static func make(_ mounts: [UUID: Mount], language: String) -> FinderState {
         var state = FinderState(roots: [], badges: [:])
-        state.language = HarborleafLanguage.selected.resolved.rawValue
+        state.language = language
         var summaries: [String: String] = [:]
         let validBadges = Set(["ready", "downloading", "online", "pending", "conflict", "error"])
-        for id in snapshots.keys.sorted(by: { $0.uuidString < $1.uuidString }) {
-            guard let snapshot = snapshots[id], snapshot.engineVersion >= 2, snapshot.phase == .mounted,
-                  let root = normalizedPath(snapshot.mountPath), root != "/" else { continue }
+        for id in mounts.keys.sorted(by: { $0.uuidString < $1.uuidString }) {
+            guard let mount = mounts[id] else { continue }
+            let root = mount.root
             state.roots.append(root)
-            summaries[root] = summary(snapshot)
+            summaries[root] = mount.summary
             var badges: [String: String] = [:]
-            for relative in snapshot.badges.keys.sorted() {
+            for relative in mount.badges.keys.sorted() {
                 guard !relative.hasPrefix("/"), !relative.split(separator: "/").contains(".."),
-                      let badge = snapshot.badges[relative], validBadges.contains(badge),
+                      let badge = mount.badges[relative], validBadges.contains(badge),
                       let path = normalizedPath(root + "/" + relative),
                       path == root || path.hasPrefix(root + "/") else { continue }
                 badges[path] = badge
@@ -99,7 +119,8 @@ final class FinderBridge {
     nonisolated static let group = "group.com.sigurd.harborleaf"
     private let defaults: UserDefaults?
     private(set) var container: URL?
-    private var lastData: Data?
+    private var lastMounts: [UUID: FinderState.Mount] = [:]
+    private var lastState: FinderState?
     private var lastWritten: Data?
     private var lastPublished = Date.distantPast
     /// The extension treats a snapshot older than a minute as a stopped app.
@@ -112,17 +133,29 @@ final class FinderBridge {
     }
 
     func publish(_ snapshots: [UUID: MountSnapshot], now: Date = Date()) {
-        var state = FinderState.make(snapshots)
-        let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
-        // Compare without the timestamp; rewrite unchanged state only as a
-        // heartbeat, or when the shared value was removed or altered.
-        guard let defaults, let content = try? encoder.encode(state) else { return }
+        guard let defaults else { return }
+        let mounts = FinderState.mounts(snapshots)
+        let language = HarborleafLanguage.selected.resolved.rawValue
         let due = now.timeIntervalSince(lastPublished) >= Self.heartbeat
-        guard content != lastData || due || defaults.data(forKey: "finderSnapshot") != lastWritten else { return }
-        state.publishedAt = now.timeIntervalSince1970
-        guard let data = try? encoder.encode(state) else { return }
+        let repair = defaults.data(forKey: "finderSnapshot") != lastWritten
+        let state: FinderState
+        if let lastState, mounts == lastMounts, lastState.language == language {
+            guard due || repair else { return }
+            state = lastState
+        } else {
+            state = FinderState.make(mounts, language: language)
+            if state == lastState && !due && !repair {
+                lastMounts = mounts
+                return
+            }
+        }
+        var timestamped = state
+        timestamped.publishedAt = now.timeIntervalSince1970
+        let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
+        guard let data = try? encoder.encode(timestamped) else { return }
         defaults.set(data, forKey: "finderSnapshot")
-        lastData = content
+        lastMounts = mounts
+        lastState = state
         lastWritten = data
         lastPublished = now
     }

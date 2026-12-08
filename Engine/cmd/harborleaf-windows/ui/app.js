@@ -252,6 +252,7 @@ let state = { connections: [], language: "system", version: "" };
 let selected = "", busy = false, editing = null, pinAction = "pin", mergeReview = null;
 let selectedView = "overview";
 let detailKey = "", sidebarKey = "", requests = 0, ready = false;
+let transferView;
 const archiveViews = new Map();
 const archiveSources = {wechat: ["WeChat", "xwechat_files"], whatsapp: ["WhatsApp", "Media"], codex: ["Codex", ".codex"], claudeCode: ["Claude Code", ".claude"]};
 const archivePageSize = 200;
@@ -344,7 +345,7 @@ function announce(key, error = false) {
 
 async function refresh() {
   const sequence = ++requests;
-  const next = await api("state");
+  const next = await api("state", {id: selected, view: selectedView});
   if (sequence !== requests) return;
   state = next;
   const preferred = state.language === "system" ? (navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en") : state.language;
@@ -386,7 +387,10 @@ async function poll() {
       $("detail").setAttribute("aria-busy", "false");
     }
   }
-  if (selectedView === "archive") void refreshArchive(selected);
+  const archive = archiveViews.get(selected);
+  if (selectedView === "archive" && (archive?.write === "backup" || archive?.write === "rebuild" || archive?.loadingError)) {
+    void refreshArchive(selected, true);
+  }
   setTimeout(poll, 2000);
 }
 
@@ -396,6 +400,7 @@ function select(id) {
   $("message").hidden = true;
   document.querySelector(".main").scrollTop = 0;
   render();
+  if (!busy) void refresh().catch(() => {});
 }
 
 function protocolName(connection) {
@@ -442,15 +447,22 @@ function render() {
     if (focused) Array.from($("connections").children).find(row => row.dataset.connection === focused)?.focus();
   }
   const connection = state.connections.find(c => c.id === selected);
+  const {status: s, ...profile} = connection || {};
   const detail = selectedView === "archive" && connection ?
     [connection.id, connection.name, connection.protocol, connection.address, connection.port, connection.folder,
-     connection.readOnly, connection.drivePath, connection.mounting, connection.status?.paused, connection.status?.conflicts] : connection;
+     connection.readOnly, connection.drivePath, connection.mounting, s?.paused, s?.conflicts] :
+    [profile, s && [s.online, s.paused, s.identityBlocked, s.outOfSpace, !!s.uploading, s.conflicts, !!s.errors, s.pinTotal, s.pinReady]];
   const nextDetailKey = JSON.stringify([language, selectedView, detail]);
-  if (nextDetailKey === detailKey) return;
+  if (nextDetailKey === detailKey) {
+    if (s && selectedView === "overview") updateMetrics(s);
+    if (s && selectedView !== "archive") transfers(connection, selectedView === "conflicts");
+    return;
+  }
   detailKey = nextDetailKey;
   const activeKey = $("detail").contains(document.activeElement) ? document.activeElement.dataset.key : null;
   const expanded = $("connection-info")?.open;
   $("detail").replaceChildren();
+  if (!s || selectedView === "archive") transferView = undefined;
   if (!connection) {
     const empty = element("section", "empty");
     const image = element("img"); image.src = "icon.png"; image.alt = "";
@@ -493,6 +505,7 @@ function detailViews(connection) {
     const tab = button(view, "", () => {
       selectedView = view;
       render();
+      if (view !== "archive" && !busy) void refresh().catch(() => {});
     });
     tab.setAttribute("aria-pressed", String(selectedView === view));
     if (view === "conflicts" && connection.status.conflicts) {
@@ -503,25 +516,36 @@ function detailViews(connection) {
   return views;
 }
 
-async function refreshArchive(id) {
+async function refreshArchive(id, conditional = false) {
   const model = archiveViews.get(id);
-  if (!model || model.loading || model.write === "configure") return;
+  if (!model || model.write === "configure") return;
+  if (model.loading) {
+    if (!conditional) model.refreshPending = true;
+    return;
+  }
   model.loading = true;
   const {query, offset} = model;
+  let repaint = !conditional;
   try {
-    const data = await api("archive", {id, archive: {action: "gallery", query, offset}});
-    if (query === model.query && offset === model.offset) {
-      if (!model.data || model.data.directory !== data.directory) model.directory = data.directory;
-      model.offset = data.offset;
-      model.data = data;
+    const revision = conditional ? model.data?.revision : undefined;
+    const data = await api("archive", {id, archive: {action: "gallery", query, offset, revision}});
+    if (query === model.query && offset === model.offset && model.write !== "configure" && !model.refreshPending) {
+      repaint ||= !data.notModified || !!model.loadingError;
+      if (!data.notModified) {
+        if (!model.data || model.data.directory !== data.directory) model.directory = data.directory;
+        model.offset = data.offset;
+        model.data = data;
+      }
       model.loadingError = "";
     }
   } catch (error) {
+    repaint ||= model.loadingError !== error.message;
     model.loadingError = error.message;
   } finally {
     model.loading = false;
-    model.paint();
-    if ((query !== model.query || offset !== model.offset) && !model.loadingError && selected === id && selectedView === "archive") {
+    if (repaint) model.paint();
+    if (model.refreshPending && selected === id && selectedView === "archive") {
+      model.refreshPending = false;
       void refreshArchive(id);
     }
   }
@@ -679,6 +703,7 @@ function archivePanel(connection) {
     const key = JSON.stringify([entries, model.query && !entries.length, !!data]);
     if (rendered !== key) {
       rendered = key;
+      const focused = files.contains(document.activeElement) && document.activeElement.dataset.archivePreview;
       files.replaceChildren(...entries.map(entry => {
         const row = element("li", "transfer archive-file");
         const info = element("div", "transfer-content");
@@ -697,6 +722,8 @@ function archivePanel(connection) {
         return row;
       }));
       if (data && !entries.length) files.append(element("li", "empty-list", t(model.query ? "archiveNoMatches" : "archiveEmpty")));
+      if (focused) Array.from(files.querySelectorAll("[data-archive-preview]"))
+        .find(open => open.dataset.archivePreview === focused)?.focus({preventScroll: true});
     }
     for (const open of files.querySelectorAll("[data-archive-preview]")) open.disabled = !saved || !!model.preview || model.write === "configure";
   };
@@ -744,15 +771,29 @@ function bytes(value) {
   if (!value) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
   const unit = Math.min(units.length - 1, Math.floor(Math.log(value) / Math.log(1024)));
-  return `${new Intl.NumberFormat(language, {maximumFractionDigits: 1}).format(value / 1024 ** unit)} ${units[unit]}`;
+  return `${byteFormats[language].format(value / 1024 ** unit)} ${units[unit]}`;
+}
+
+const byteFormats = Object.fromEntries(["en", "zh"].map(lang => [lang, new Intl.NumberFormat(lang, {maximumFractionDigits: 1})]));
+
+function metricValues(s) {
+  const downloads = (s.transfers || []).filter(op => op.state === "downloading").length;
+  return [["queued", s.queued + s.retrying], ["errors", s.errors + s.conflicts], ["storage", bytes(s.bytesUsed)],
+          ["uploading", s.uploading], ["downloading", downloads], ["verify", s.verifying]];
+}
+
+function updateMetrics(s) {
+  const values = metricValues(s);
+  $("detail").querySelectorAll(".metrics dd").forEach((value, index) => {
+    const text = String(values[index][1]);
+    if (value.textContent !== text) value.textContent = text;
+  });
 }
 
 function metrics(s) {
   const groups = element("div", "metrics");
-  const pending = [["queued", s.queued + s.retrying], ["errors", s.errors + s.conflicts], ["storage", bytes(s.bytesUsed)]];
-  const downloads = (s.transfers || []).filter(op => op.state === "downloading").length;
-  const progress = [["uploading", s.uploading], ["downloading", downloads], ["verify", s.verifying]];
-  for (const [heading, entries] of [["pendingWork", pending], ["transferProgress", progress]]) {
+  const values = metricValues(s);
+  for (const [heading, entries] of [["pendingWork", values.slice(0, 3)], ["transferProgress", values.slice(3)]]) {
     const group = element("section", "surface metric-group");
     const list = element("dl");
     for (const [key, value] of entries) {
@@ -778,9 +819,29 @@ function section(label, action) {
 function transfers(connection, conflictsOnly = false) {
   const s = connection.status;
   const canRetry = !conflictsOnly && (s.retrying || s.errors);
+  const operations = (s.transfers || []).filter(op => !conflictsOnly || op.state === "conflict");
+  const key = JSON.stringify([language, connection.id, connection.readOnly, s.identityBlocked, !!canRetry,
+    conflictsOnly ? s.conflicts : null, operations], (field, value) => field === "bytes" ? undefined : value);
+  if (transferView?.key === key) {
+    for (const [index, [progress, label]] of transferView.progress) {
+      const op = operations[index];
+      if (progress.value === op.bytes) continue;
+      progress.value = op.bytes;
+      label.textContent = `${bytes(progress.value)} / ${bytes(op.total)}`;
+    }
+    return transferView.node;
+  }
   const result = section(conflictsOnly ? "conflicts" : "transferTitle",
     canRetry && button("retry", "quiet", () => act("retry", connection.id)));
-  const operations = (s.transfers || []).filter(op => !conflictsOnly || op.state === "conflict");
+  const previous = transferView?.node;
+  const progressRows = new Map();
+  transferView = {node: result, key, progress: progressRows};
+  if (previous?.isConnected) {
+    const focused = previous.contains(document.activeElement) && document.activeElement.dataset.key;
+    previous.replaceWith(result);
+    if (focused) queueMicrotask(() => Array.from(result.querySelectorAll("[data-key]"))
+      .find(node => node.dataset.key === focused)?.focus({preventScroll: true}));
+  }
   if (conflictsOnly && operations.length < s.conflicts) {
     result.append(element("p", "empty-list", t("shownConflicts", operations.length, s.conflicts)));
   }
@@ -791,7 +852,7 @@ function transfers(connection, conflictsOnly = false) {
     return result;
   }
   const list = element("ul", "list");
-  for (const op of operations) {
+  for (const [index, op] of operations.entries()) {
     const row = element("li", "transfer"), copy = element("div", "transfer-content");
     const name = op.path || op.dest;
     copy.append(element("p", "", name));
@@ -800,7 +861,9 @@ function transfers(connection, conflictsOnly = false) {
       progress.max = op.total;
       progress.value = op.bytes;
       progress.setAttribute("aria-label", `${t(op.state)} ${name}`);
-      copy.append(progress, element("small", "", `${bytes(progress.value)} / ${bytes(op.total)}`));
+      const label = element("small", "", `${bytes(progress.value)} / ${bytes(op.total)}`);
+      progressRows.set(index, [progress, label]);
+      copy.append(progress, label);
     }
     if (op.state === "conflict") {
       const actions = element("div", "button-group conflict-actions");

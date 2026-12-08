@@ -17,7 +17,7 @@ public extension PerformanceMode {
 }
 
 /// No remote configuration or credentials are allowed in the durable journal.
-struct OfflineEngineSession: Codable, Sendable {
+struct OfflineEngineSession: Codable, Equatable, Sendable {
     var engineVersion = 2
     var id: UUID
     var pid: Int32 = 0
@@ -120,6 +120,7 @@ enum NFSExportName {
 
 private final class OfflineRuntime {
     var record: OfflineEngineSession
+    var savedRecord: OfflineEngineSession?
     var process: Process?
     var value: MountSnapshot
     init(_ record: OfflineEngineSession, process: Process? = nil) {
@@ -753,7 +754,7 @@ public actor MountEngine {
             }
             runtime.record.everMounted = true; runtime.record.phase = .mounted; runtime.record.message = ""
             if status.online && !status.identityBlocked { runtime.record.migrationPending = false }
-            _ = try await observe(runtime); try save(runtime)
+            _ = try await observe(runtime)
             legacyMigration.removeValue(forKey: profile.id)
         } catch {
             fail(runtime, error)
@@ -825,7 +826,13 @@ public actor MountEngine {
         while record.owned, ProcessInfo.processInfo.systemUptime < deadline { try await Task.sleep(nanoseconds: 100_000_000) }
         guard !record.owned else { throw HarborleafError.pending(L("离线服务尚未退出；会话和存储已保留。")) }
     }
-    private func save(_ runtime: OfflineRuntime) throws { try protectedAtomicWrite(JSONEncoder().encode(runtime.record), to: paths.session(runtime.record.id)) }
+    private func save(_ runtime: OfflineRuntime) throws {
+        let destination = paths.session(runtime.record.id)
+        guard runtime.savedRecord != runtime.record || !FileManager.default.fileExists(atPath: destination.path) else { return }
+        runtime.savedRecord = nil
+        try protectedAtomicWrite(JSONEncoder().encode(runtime.record), to: destination)
+        runtime.savedRecord = runtime.record
+    }
     private func fail(_ runtime: OfflineRuntime, _ error: Error) {
         runtime.record.phase = .failed; runtime.record.message = error.localizedDescription
         runtime.value.phase = .failed; runtime.value.lastError = error.localizedDescription

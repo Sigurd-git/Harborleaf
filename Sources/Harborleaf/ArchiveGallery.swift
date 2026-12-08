@@ -12,10 +12,20 @@ struct ArchiveGallery: View {
     let policy: ArchivePolicy
 
     private enum Field: Hashable { case search, grid }
+    private struct Criteria: Equatable, Sendable {
+        let media: ArchiveMedia?
+        let terms: [String]
+        var isEmpty: Bool { media == nil && terms.isEmpty }
+    }
+    private struct Query: Equatable {
+        let criteria: Criteria
+        let revision: Int
+    }
     @Namespace private var viewport
     @FocusState private var focus: Field?
     @State private var search = ""
     @State private var filter: ArchiveMedia?
+    @State private var filtered: (query: Query, rows: [ArchiveRecord])?
     @State private var selection: UUID?
     @State private var limit = 48
     @State private var visible: Set<UUID> = []
@@ -30,7 +40,10 @@ struct ArchiveGallery: View {
     private func text(_ zh: String, _ en: String) -> String { L.language == .english ? en : zh }
 
     var body: some View {
-        let rows = snapshot.rows.filter { (filter == nil || $0.media == filter) && $0.matches(search) }
+        let current = snapshot
+        let criteria = Criteria(media: filter, terms: search.split(whereSeparator: \.isWhitespace).map(String.init))
+        let query = Query(criteria: criteria, revision: current.rowsRevision)
+        let rows = criteria.isEmpty ? current.rows : filtered?.query.criteria == criteria ? filtered?.rows ?? [] : []
         let selected = rows.prefix(limit).first { $0.id == selection } ?? rows.first
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
@@ -57,7 +70,9 @@ struct ArchiveGallery: View {
                     .font(.caption).foregroundStyle(.secondary).monospacedDigit().fixedSize()
             }
 
-            if rows.isEmpty {
+            if rows.isEmpty && !criteria.isEmpty && filtered?.query != query && !current.rows.isEmpty {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if rows.isEmpty {
                 ContentUnavailableView(
                     snapshot.rows.isEmpty ? text("图库暂无归档", "Your gallery is empty") : text("没有匹配的归档", "No matching archives"),
                     systemImage: snapshot.rows.isEmpty ? "archivebox" : "magnifyingglass",
@@ -87,6 +102,9 @@ struct ArchiveGallery: View {
         .onAppear { focus = rows.isEmpty ? .search : .grid }
         .onChange(of: search) { _, _ in resetSelection() }
         .onChange(of: filter) { _, _ in resetSelection() }
+        .task(id: query) {
+            await filterRows(current.rows, query: query)
+        }
         .task(id: selected?.id) {
             if let selected { await controller.refreshPresence(selected, profile: profile) }
         }
@@ -123,6 +141,24 @@ struct ArchiveGallery: View {
             Text(row.filename + "\n" + text("将回读服务器文件并核对本机原件。只留服务器副本时，原聊天将无法直接打开附件；服务器副本丢失后无法恢复。也可先备份到另一块硬盘。",
                                                "Harborleaf verifies the server copy and local original first. Keeping only the server copy removes access from the original chat until restored. Losing the server copy means losing the file. You can also back up to a separate disk first."))
         }
+    }
+
+    private func filterRows(_ rows: [ArchiveRecord], query: Query) async {
+        guard !query.criteria.isEmpty else { filtered = nil; return }
+        let criteria = query.criteria
+        let work = Task.detached(priority: .userInitiated) {
+            var matches: [ArchiveRecord] = []
+            for row in rows {
+                if Task.isCancelled { break }
+                if (criteria.media == nil || row.media == criteria.media) && row.matches(terms: criteria.terms) {
+                    matches.append(row)
+                }
+            }
+            return matches
+        }
+        let matches = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+        guard !Task.isCancelled else { return }
+        filtered = (query, matches)
     }
 
     private func grid(_ rows: [ArchiveRecord], selected: ArchiveRecord?) -> some View {

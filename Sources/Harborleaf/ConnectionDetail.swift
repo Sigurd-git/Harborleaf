@@ -619,13 +619,23 @@ struct ConnectionDetail: View {
             Button(action: logs) { Label(L("查看日志"), systemImage: "doc.text.magnifyingglass") }
             Button { model.showTroubleshooting() } label: { Label(L("查看帮助"), systemImage: "questionmark.circle") }
             Spacer()
-            if let sampled = model.sampleDates[profile.id] {
-                Text(L("状态更新于 \(DisplayFormat.date(sampled, time: .standard))"))
-                    .font(.caption).foregroundStyle(.tertiary)
-            }
+            StatusSampleTime(samples: model.statusSampleTimes, connectionID: profile.id)
         }
         .buttonStyle(.link).font(.callout)
         .padding(.horizontal, 4)
+    }
+}
+
+private struct StatusSampleTime: View {
+    @Environment(\.harborleafLocalizer) private var L
+    @ObservedObject var samples: StatusSampleTimes
+    let connectionID: UUID
+
+    var body: some View {
+        if let sampled = samples.dates[connectionID] {
+            Text(L("状态更新于 \(DisplayFormat.date(sampled, time: .standard))"))
+                .font(.caption).foregroundStyle(.tertiary)
+        }
     }
 }
 

@@ -152,7 +152,10 @@ public struct ArchiveRecord: Codable, Identifiable, Equatable, Sendable {
     public var filename: String { ArchiveFiles.name(paths) }
     public var media: ArchiveMedia { paths.first.map(source.media) ?? .document }
     public func matches(_ query: String) -> Bool {
-        let terms = query.split(whereSeparator: \.isWhitespace)
+        matches(terms: query.split(whereSeparator: \.isWhitespace).map(String.init))
+    }
+
+    package func matches(terms: [String]) -> Bool {
         guard !terms.isEmpty else { return true }
         var values = [filename, source.title, modified.formatted(.iso8601.year().month().day()),
                       archived.formatted(.iso8601.year().month().day())] + paths
@@ -161,7 +164,7 @@ public struct ArchiveRecord: Codable, Identifiable, Equatable, Sendable {
             if let project = session.project { values.append(project) }
             if let date = session.started { values.append(date.formatted(.iso8601.year().month().day())) }
         }
-        return terms.allSatisfy { term in values.contains { $0.localizedStandardContains(String(term)) } }
+        return terms.allSatisfy { term in values.contains { $0.localizedStandardContains(term) } }
     }
     func validate(_ key: String) throws {
         guard key == target, let first = paths.first, source.accepts(first), Set(paths).count == paths.count,

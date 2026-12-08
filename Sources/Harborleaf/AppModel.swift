@@ -45,11 +45,16 @@ struct ProfileDraft: Identifiable {
 }
 
 @MainActor
+final class StatusSampleTimes: ObservableObject {
+    @Published var dates: [UUID: Date] = [:]
+}
+
+@MainActor
 final class AppModel: ObservableObject {
     @Published private(set) var profiles: [ConnectionProfile] = []
     @Published var selection: UUID?
     @Published private(set) var snapshots: [UUID: MountSnapshot] = [:]
-    @Published private(set) var sampleDates: [UUID: Date] = [:]
+    let statusSampleTimes = StatusSampleTimes()
     @Published private(set) var sessionIDs: Set<UUID> = []
     @Published private(set) var reconnectableIDs: Set<UUID> = []
     @Published private(set) var busyIDs: Set<UUID> = []
@@ -360,10 +365,7 @@ final class AppModel: ObservableObject {
             let hasSession = await engine.hasSession(id)
             let canReconnect = await engine.canReconnect(id)
             guard profiles.contains(where: { $0.id == id }) else { continue }
-            snapshots[id] = snapshot
-            sampleDates[id] = Date()
-            if hasSession { sessionIDs.insert(id) } else { sessionIDs.remove(id) }
-            if canReconnect { reconnectableIDs.insert(id) } else { reconnectableIDs.remove(id) }
+            applySnapshot(snapshot, id: id, hasSession: hasSession, canReconnect: canReconnect)
             reportBatch(previous: previous, current: snapshot, id: id)
         }
         // A recovery result is news for a while, not a standing status.
@@ -601,12 +603,20 @@ final class AppModel: ObservableObject {
         let hasSession = await engine.hasSession(id)
         let canReconnect = await engine.canReconnect(id)
         if profiles.contains(where: { $0.id == id }) {
-            snapshots[id] = snapshot
-            sampleDates[id] = Date()
-            if hasSession { sessionIDs.insert(id) } else { sessionIDs.remove(id) }
-            if canReconnect { reconnectableIDs.insert(id) } else { reconnectableIDs.remove(id) }
+            applySnapshot(snapshot, id: id, hasSession: hasSession, canReconnect: canReconnect)
         }
         finderBridge.publish(snapshots)
+    }
+
+    private func applySnapshot(_ snapshot: MountSnapshot, id: UUID, hasSession: Bool, canReconnect: Bool) {
+        if snapshots[id] != snapshot { snapshots[id] = snapshot }
+        statusSampleTimes.dates[id] = Date()
+        if hasSession != sessionIDs.contains(id) {
+            if hasSession { sessionIDs.insert(id) } else { sessionIDs.remove(id) }
+        }
+        if canReconnect != reconnectableIDs.contains(id) {
+            if canReconnect { reconnectableIDs.insert(id) } else { reconnectableIDs.remove(id) }
+        }
     }
 
     private func confirmAdministratorRetry(_ profile: ConnectionProfile, reason: String) async -> Bool {
@@ -655,7 +665,7 @@ final class AppModel: ObservableObject {
             sessionIDs.remove(id)
             reconnectableIDs.remove(id)
             snapshots.removeValue(forKey: id)
-            sampleDates.removeValue(forKey: id)
+            statusSampleTimes.dates.removeValue(forKey: id)
             if selection == id { selection = profiles.first?.id }
             finderBridge.publish(snapshots)
             if keepCache {

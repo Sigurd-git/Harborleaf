@@ -32,7 +32,7 @@ enum ArchiveGallerySmoke {
         let id = row.id
         var snapshot = ArchiveController.Snapshot()
         snapshot.policy = policy
-        snapshot.rows = [row]
+        snapshot.replaceRows([row])
         snapshot.busy = true
         snapshot.backingUp = true
         let controller = ArchiveController(preview: profile, snapshot: snapshot, root: root)

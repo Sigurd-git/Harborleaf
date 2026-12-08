@@ -128,7 +128,7 @@ enum UIPreviewRenderer {
         }
         var snapshot = ArchiveController.Snapshot()
         snapshot.policy = policy
-        snapshot.rows = rows
+        snapshot.replaceRows(rows)
         snapshot.presence[rows[1].id] = .restored
         snapshot.presence[rows[4].id] = .changed
         let controller = ArchiveController(preview: profile, snapshot: snapshot, root: output)

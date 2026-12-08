@@ -16,6 +16,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -36,6 +37,7 @@ type Request struct {
 	ID        string `json:"id,omitempty"`
 	Query     string `json:"query,omitempty"`
 	Offset    int    `json:"offset,omitempty"`
+	Revision  string `json:"revision,omitempty"`
 }
 
 type Entry struct {
@@ -48,16 +50,18 @@ type Entry struct {
 }
 
 type Result struct {
-	Directory string  `json:"directory,omitempty"`
-	Entries   []Entry `json:"entries,omitempty"`
-	Count     int     `json:"count"`
-	Bytes     int64   `json:"bytes"`
-	Matching  int     `json:"matching"`
-	Offset    int     `json:"offset"`
-	Added     int     `json:"added"`
-	Unchanged int     `json:"unchanged"`
-	Skipped   int     `json:"skipped"`
-	Preview   string  `json:"preview,omitempty"`
+	Directory   string  `json:"directory,omitempty"`
+	Entries     []Entry `json:"entries,omitempty"`
+	Count       int     `json:"count"`
+	Bytes       int64   `json:"bytes"`
+	Matching    int     `json:"matching"`
+	Offset      int     `json:"offset"`
+	Added       int     `json:"added"`
+	Unchanged   int     `json:"unchanged"`
+	Skipped     int     `json:"skipped"`
+	Preview     string  `json:"preview,omitempty"`
+	Revision    string  `json:"revision,omitempty"`
+	NotModified bool    `json:"notModified,omitempty"`
 }
 
 func ErrorCode(err error) string {
@@ -149,7 +153,7 @@ func (l library) load(id string) (record, error) {
 	return parseRecord(data, l.dest.identity, id)
 }
 
-func (l library) records(ctx context.Context) ([]record, error) {
+func (l library) recordIDs(ctx context.Context) ([]string, error) {
 	entries, err := fs.ReadDir(l.root.FS(), l.dir("records"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -157,48 +161,88 @@ func (l library) records(ctx context.Context) ([]record, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows := make([]record, 0, len(entries))
+	ids := make([]string, 0, len(entries))
 	for _, item := range entries {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		if id, ok := strings.CutSuffix(item.Name(), ".json"); ok && archiveUUID.MatchString(id) {
-			row, err := l.load(id)
-			if err != nil {
-				return nil, err
-			}
-			rows = append(rows, row)
+			ids = append(ids, id)
 		}
+	}
+	return ids, nil
+}
+
+func (l library) loadRecords(ctx context.Context, ids []string) ([]record, error) {
+	rows := make([]record, 0, len(ids))
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		row, err := l.load(id)
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, row)
 	}
 	return rows, nil
 }
 
+func (l library) records(ctx context.Context) ([]record, error) {
+	ids, err := l.recordIDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return l.loadRecords(ctx, ids)
+}
+
 func (l library) gallery(ctx context.Context, request Request, result *Result) error {
-	rows, err := l.records(ctx)
+	ids, err := l.recordIDs(ctx)
+	if err != nil {
+		return err
+	}
+	// Committed records are immutable and their UUID filenames are sorted by
+	// ReadDir. Compare the exact page to skip opening every manifest on polls.
+	digest := sha256.New()
+	io.WriteString(digest, l.dest.identity)
+	for _, id := range ids {
+		io.WriteString(digest, id)
+	}
+	io.WriteString(digest, "\x00"+strconv.Itoa(request.Offset)+"\x00"+request.Query)
+	result.Revision = hex.EncodeToString(digest.Sum(nil))
+	if request.Action == "gallery" && request.Revision == result.Revision {
+		result.NotModified = true
+		return nil
+	}
+	rows, err := l.loadRecords(ctx, ids)
 	if err != nil {
 		return err
 	}
 	result.Count = len(rows)
-	terms := strings.Fields(strings.ToLower(request.Query))
-	matches := rows[:0]
 	for _, row := range rows {
 		result.Bytes += min(row.Bytes, math.MaxInt64-result.Bytes)
-		app := row.Source
-		if row.Source == "claudeCode" {
-			app = "Claude Code"
-		}
-		text := app + " " + strings.Join(row.Paths, " ")
-		if row.Session != nil {
-			text += " " + row.Session.Title + " " + row.Session.SessionID + " " + row.Session.Project
-		}
-		text = strings.ToLower(text)
-		if !slices.ContainsFunc(terms, func(term string) bool { return !strings.Contains(text, term) }) {
-			matches = append(matches, row)
-		}
 	}
-	result.Matching = len(matches)
-	result.Offset = min(max(0, request.Offset)/pageSize*pageSize, max(0, len(matches)-1)/pageSize*pageSize)
-	slices.SortFunc(matches, func(a, b record) int {
+	if terms := strings.Fields(strings.ToLower(request.Query)); len(terms) > 0 {
+		matches := rows[:0]
+		for _, row := range rows {
+			app := row.Source
+			if row.Source == "claudeCode" {
+				app = "Claude Code"
+			}
+			text := app + " " + strings.Join(row.Paths, " ")
+			if row.Session != nil {
+				text += " " + row.Session.Title + " " + row.Session.SessionID + " " + row.Session.Project
+			}
+			text = strings.ToLower(text)
+			if !slices.ContainsFunc(terms, func(term string) bool { return !strings.Contains(text, term) }) {
+				matches = append(matches, row)
+			}
+		}
+		rows = matches
+	}
+	result.Matching = len(rows)
+	result.Offset = min(max(0, request.Offset)/pageSize*pageSize, max(0, len(rows)-1)/pageSize*pageSize)
+	slices.SortFunc(rows, func(a, b record) int {
 		if a.Archived > b.Archived {
 			return -1
 		}
@@ -207,7 +251,7 @@ func (l library) gallery(ctx context.Context, request Request, result *Result) e
 		}
 		return strings.Compare(b.ID, a.ID)
 	})
-	for _, row := range matches[result.Offset:min(result.Offset+pageSize, len(matches))] {
+	for _, row := range rows[result.Offset:min(result.Offset+pageSize, len(rows))] {
 		name := row.filename()
 		if row.Session != nil && row.Session.Title != row.Session.SessionID {
 			name = row.Session.Title

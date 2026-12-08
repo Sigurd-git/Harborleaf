@@ -80,6 +80,24 @@ func (c *transferCounts) add(state string, failed, attention bool, available int
 }
 
 func (s *Store) Status() (Status, error) {
+	return s.status(nil, true, true)
+}
+
+// DesktopStatus returns the volume summary and, when requested, the visible
+// folder's badges and transfer page. Finder and existing callers can still
+// request the complete namespace through Status.
+func (s *Store) DesktopStatus(folder *string, transfers bool) (Status, error) {
+	if folder != nil {
+		value, err := clean(*folder)
+		if err != nil {
+			return Status{}, err
+		}
+		folder = &value
+	}
+	return s.status(folder, transfers, false)
+}
+
+func (s *Store) status(folder *string, transfers, full bool) (Status, error) {
 	s.mu.Lock()
 	locked := true
 	defer func() {
@@ -157,57 +175,38 @@ func (s *Store) Status() (Status, error) {
 		return status, e
 	}
 	rows.Close()
-	status.Transfers, e = s.statusTransferPage(now, running, "")
-	if e != nil {
-		return status, e
-	}
 	if hideFinderMetadata {
-		// Apply the filter before choosing the first 500 transfers so hidden
-		// metadata cannot crowd out user files or displace genuine conflicts.
-		visible.Transfers, e = s.statusTransferPage(now, running, ` AND NOT (`+finderMetadataUploadSQL+`)`)
-		if e != nil {
-			return status, e
-		}
 		status.TransferPresentation = &visible
 	}
-	s.downloads.Range(func(key, value any) bool {
-		p := value.(*downloadProgress)
-		op := Operation{ID: fmt.Sprintf("download-%d", key.(int64)), Path: p.path, Kind: "download", State: "downloading", Bytes: p.bytes.Load(), Size: p.total}
-		status.Transfers = append(status.Transfers, op)
-		if status.TransferPresentation != nil {
-			visible.Transfers = append(visible.Transfers, op)
-		}
-		return true
-	})
-	// Badges need only namespace and availability fields. Decoding the remote
-	// baseline JSON of every node under the I/O mutex made UI polls compete with
-	// saving and dispatch as directories grew.
-	rows, e = s.db.Query(`SELECT id,parent,name,dir,complete,enumerated,conflict FROM nodes WHERE deleted=0 ORDER BY id`)
-	if e != nil {
-		return status, e
-	}
-	nodes := map[int64]*Node{}
-	children := map[int64][]int64{}
-	for rows.Next() {
-		n := &Node{}
-		e := rows.Scan(&n.ID, &n.Parent, &n.Name, &n.Dir, &n.Complete, &n.Enumerated, &n.Conflict)
+	if transfers {
+		status.Transfers, e = s.statusTransferPage(now, running, "")
 		if e != nil {
-			rows.Close()
 			return status, e
 		}
-		nodes[n.ID] = n
-		children[n.Parent] = append(children[n.Parent], n.ID)
+		if hideFinderMetadata {
+			// Filter before choosing the first 500 transfers so hidden metadata
+			// cannot crowd out user files or displace genuine conflicts.
+			visible.Transfers, e = s.statusTransferPage(now, running, ` AND NOT (`+finderMetadataUploadSQL+`)`)
+			if e != nil {
+				return status, e
+			}
+		}
+		s.downloads.Range(func(key, value any) bool {
+			p := value.(*downloadProgress)
+			op := Operation{ID: fmt.Sprintf("download-%d", key.(int64)), Path: p.path, Kind: "download", State: "downloading", Bytes: p.bytes.Load(), Size: p.total}
+			status.Transfers = append(status.Transfers, op)
+			if hideFinderMetadata {
+				visible.Transfers = append(visible.Transfers, op)
+			}
+			return true
+		})
 	}
-	if e = rows.Err(); e != nil {
-		rows.Close()
-		return status, e
-	}
-	rows.Close()
 	rows, e = s.db.Query(`SELECT node,1 FROM pins UNION ALL SELECT node,-1 FROM pin_exclusions`)
 	if e != nil {
 		return status, e
 	}
 	rules := map[int64]pinRule{}
+	hasPins := false
 	for rows.Next() {
 		var id int64
 		var rule pinRule
@@ -216,13 +215,56 @@ func (s *Store) Status() (Status, error) {
 			return status, e
 		}
 		rules[id] = rule
+		hasPins = hasPins || rule == keepPin
 	}
 	if e = rows.Err(); e != nil {
 		rows.Close()
 		return status, e
 	}
 	rows.Close()
+	folderID := int64(-1)
 	paths := map[int64]string{1: ""}
+	if folder != nil {
+		parent, err := s.lookup(*folder)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return status, err
+		}
+		if parent != nil && parent.Dir && !parent.Deleted {
+			folderID = parent.ID
+			paths[folderID] = *folder
+		}
+	}
+	// A summary with no pins does not need the namespace at all. The desktop
+	// file list otherwise needs only that folder unless pin counts span the tree.
+	nodes := map[int64]*Node{}
+	children := map[int64][]int64{}
+	if full || hasPins || folderID >= 0 {
+		query := `SELECT id,parent,name,dir,complete,enumerated,conflict FROM nodes WHERE deleted=0`
+		if full || hasPins {
+			rows, e = s.db.Query(query + ` ORDER BY id`)
+		} else {
+			rows, e = s.db.Query(query+` AND parent=? ORDER BY id`, folderID)
+		}
+		if e != nil {
+			return status, e
+		}
+		for rows.Next() {
+			n := &Node{}
+			if e := rows.Scan(&n.ID, &n.Parent, &n.Name, &n.Dir, &n.Complete, &n.Enumerated, &n.Conflict); e != nil {
+				rows.Close()
+				return status, e
+			}
+			nodes[n.ID] = n
+			if hasPins {
+				children[n.Parent] = append(children[n.Parent], n.ID)
+			}
+		}
+		e = rows.Err()
+		rows.Close()
+		if e != nil {
+			return status, e
+		}
+	}
 	// Everything below uses this immutable namespace snapshot. Badge derivation
 	// and disk accounting must not hold up acknowledged NFS writes.
 	s.mu.Unlock()
@@ -286,15 +328,18 @@ func (s *Store) Status() (Status, error) {
 	}
 	status.MissingPins = []string{}
 	for id, n := range nodes {
-		pin := !s.ignoreFinderFile(n.Name, n.Dir) && isPinned(id)
+		pin := hasPins && !s.ignoreFinderFile(n.Name, n.Dir) && isPinned(id)
 		available := pin && isReady(id)
 		if pin {
 			status.PinTotal++
 			if available {
 				status.PinReady++
-			} else {
+			} else if full {
 				status.MissingPins = append(status.MissingPins, nodePath(id))
 			}
+		}
+		if !full && n.Parent != folderID {
+			continue
 		}
 		badge := "online"
 		if pin {
@@ -330,7 +375,7 @@ func (s *Store) Status() (Status, error) {
 				visible.BadgeOverrides[path] = displayBadge
 			}
 		}
-		if !n.Dir {
+		if full && !n.Dir {
 			status.Cached[path] = n.Complete
 		}
 	}

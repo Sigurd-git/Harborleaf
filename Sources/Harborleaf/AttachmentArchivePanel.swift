@@ -6,7 +6,10 @@ import SwiftUI
 final class ArchiveController: ObservableObject {
     struct Snapshot {
         var policy: ArchivePolicy?
-        var rows: [ArchiveRecord] = []
+        private(set) var rows: [ArchiveRecord] = []
+        private(set) var rowsRevision = 0
+        private(set) var archivedBytes: Int64 = 0
+        private var rowIDs: Set<UUID> = []
         var listing: ArchiveListing?
         var lastAttempt: Date?
         var message: String?
@@ -26,8 +29,19 @@ final class ArchiveController: ObservableObject {
 
         var canPreview: Bool { previewing == nil && (!busy || backingUp) }
         var canChangeArchive: Bool { !busy && previewing == nil }
-        var archivedBytes: Int64 {
-            rows.reduce(0) { total, row in total + min(row.bytes, Int64.max - total) }
+        mutating func replaceRows(_ rows: [ArchiveRecord]) {
+            guard self.rows != rows else { return }
+            self.rows = rows
+            rowIDs = Set(rows.map(\.id))
+            archivedBytes = rows.reduce(0) { total, row in total + min(row.bytes, Int64.max - total) }
+            rowsRevision += 1
+        }
+
+        mutating func addCommitted(_ row: ArchiveRecord) {
+            guard rowIDs.insert(row.id).inserted else { return }
+            rows.insert(row, at: 0)
+            archivedBytes += min(row.bytes, Int64.max - archivedBytes)
+            rowsRevision += 1
         }
     }
     @Published private(set) var snapshots: [UUID: Snapshot] = [:]
@@ -60,7 +74,7 @@ final class ArchiveController: ObservableObject {
                 let rows = try await store.records(policy: policy, profile: profile)
                 let interrupted = try await store.interruptedReleases(policy: policy, profile: profile)
                 guard snapshots[id]?.busy != true else { return }
-                edit(id) { $0.policy = policy; $0.rows = rows; $0.interrupted = interrupted }
+                edit(id) { $0.policy = policy; $0.replaceRows(rows); $0.interrupted = interrupted }
             }
             let attempt = try await store.lastAttempt()
             edit(id) { $0.lastAttempt = attempt }
@@ -147,7 +161,7 @@ final class ArchiveController: ObservableObject {
             for await event in events {
                 edit(id) { snapshot in
                     if case .saved(let row) = event {
-                        if !snapshot.rows.contains(where: { $0.id == row.id }) { snapshot.rows.insert(row, at: 0) }
+                        snapshot.addCommitted(row)
                     } else if backupTasks[id]?.isCancelled != true { snapshot.progress = event }
                 }
             }

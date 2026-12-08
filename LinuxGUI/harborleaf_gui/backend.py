@@ -231,8 +231,8 @@ class Service:
             raise ServiceError("invalid_response")
         return result
 
-    def _status(self, profile, timeout=3):
-        result = self._request(profile, "status", timeout=timeout)
+    def _status(self, profile, timeout=3, endpoint="status"):
+        result = self._request(profile, endpoint, timeout=timeout)
         if result.get("version") != 2 or result.get("volumeID", "").replace("-", "").lower() != profile["volumeID"]:
             raise ServiceError("wrong_service")
         if result.get("transferPresentation"):
@@ -244,6 +244,13 @@ class Service:
 
     def status(self, connection):
         return self._status(self.credentials(connection))
+
+    def desktop_status(self, connection, folder=None, transfers=False):
+        # An engine from before the update ignores these query parameters.
+        query = {"desktop": 1, "transfers": int(transfers)}
+        if folder is not None:
+            query["folder"] = folder
+        return self._status(self.credentials(connection), endpoint="status?" + urlencode(query))
 
     def archive(self, connection, action, **fields):
         profile = self.credentials(connection)
@@ -262,7 +269,7 @@ class Service:
 
     def action(self, connection, action, **fields):
         profile = self.credentials(connection)
-        self._status(profile)
+        self._status(profile, endpoint="status?desktop=1")
         timeout = 180 if action in {"import", "export", "evict", "mergeText", "reviewImages", "resolveImages"} else 30
         merge = fields["merge"] if action == "mergeText" else None
         if merge and (len(merge["text"]) >= MERGE_CHUNK or len(merge["text"].encode("utf-8")) >= MERGE_CHUNK):

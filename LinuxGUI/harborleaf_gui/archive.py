@@ -20,6 +20,10 @@ class ArchivePage(Gtk.Box):
         self.folder = None
         self.offset = self.matches = 0
         self.entries = None
+        self.revision = ""
+        self.writing = None
+        self.refresh_pending = False
+        self.gallery_retry = False
         self.timer = None
         self.active = False
         self.write_key = (connection.id, "archive-write")
@@ -129,27 +133,43 @@ class ArchivePage(Gtk.Box):
 
     def poll(self):
         self.update_actions()
-        self.refresh()
+        if self.writing in ("backup", "rebuild") or self.gallery_retry:
+            self.refresh(conditional=True)
         return GLib.SOURCE_CONTINUE
 
     def page(self, offset):
         self.offset = max(0, offset)
         self.refresh()
 
-    def refresh(self):
-        if not self.active:
+    def refresh(self, conditional=False):
+        if not self.active or self.writing == "configure":
+            return
+        if self.gallery_key in self.window.busy:
+            self.refresh_pending |= not conditional
             return
         query, offset = self.search.get_text(), self.offset
 
-        def done(result):
-            if self.active and (query, offset) == (self.search.get_text(), self.offset):
-                self.render(result)
-            elif self.active:
+        def refresh_pending():
+            if self.refresh_pending:
+                self.refresh_pending = False
                 self.refresh()
 
-        self.run(self.gallery_key, "gallery", done, query=query, offset=offset)
+        def done(result):
+            self.gallery_retry = False
+            if self.active and self.writing != "configure" and not result.get("notModified") \
+                    and (query, offset) == (self.search.get_text(), self.offset):
+                self.render(result)
+            refresh_pending()
+
+        def failed():
+            self.gallery_retry = True
+            refresh_pending()
+
+        self.run(self.gallery_key, "gallery", done, failed, query=query, offset=offset,
+                 revision=self.revision if conditional else "")
 
     def render(self, result):
+        self.revision = result.get("revision", "")
         if self.destination is None or self.destination != result["directory"]:
             self.destination = result["directory"]
             self.directory.set_text(self.destination)
@@ -197,11 +217,13 @@ class ArchivePage(Gtk.Box):
         self.message.set_text(text)
         self.message.set_visible(bool(text))
 
-    def run(self, key, action, done, **fields):
+    def run(self, key, action, done, failure=None, **fields):
         def failed(error):
             if self.active:
                 self.show_message(self.t(ERRORS.get(getattr(error, "code", ""), "Archive operation failed.")))
                 self.update_actions()
+            if failure:
+                failure()
         self.window._job(key, lambda: self.window.service.archive(self.connection, action, **fields), done, failed)
 
     def configure(self):
@@ -210,6 +232,7 @@ class ArchivePage(Gtk.Box):
     def mutate(self, action, **fields):
         if self.write_key in self.window.busy:
             return
+        self.writing = action
         progress = {"backup": "Backing up files… You can preview completed backups.",
                     "inspect": "Finding backup candidates…", "rebuild": "Reading archive manifests on the server…",
                     "configure": "Saving archive folder…"}
@@ -218,6 +241,7 @@ class ArchivePage(Gtk.Box):
             fields.update(source=self.source.get_active_id(), folder=self.folder)
 
         def done(result):
+            self.writing = None
             if not self.active:
                 return
             if action == "configure":
@@ -232,7 +256,11 @@ class ArchivePage(Gtk.Box):
             self.refresh()
             self.update_actions()
 
-        self.run(self.write_key, action, done, **fields)
+        def failed():
+            self.writing = None
+            self.refresh()
+
+        self.run(self.write_key, action, done, failed, **fields)
         self.update_actions()
 
     def open_preview(self):
