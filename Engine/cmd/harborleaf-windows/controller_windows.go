@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Sigurd-git/harborleaf/engine/internal/attachmentarchive"
 	"github.com/Sigurd-git/harborleaf/engine/internal/imageadvice"
 	"github.com/Sigurd-git/harborleaf/engine/internal/imagecompare"
 	"github.com/Sigurd-git/harborleaf/engine/internal/remote"
@@ -31,27 +32,30 @@ type controller struct {
 	preferences preferences
 	drives      map[string]*mount
 	failures    map[string]string
+	window      uintptr
+	archiveWork map[string]archiveWork
 }
 
 type request struct {
-	Action        string          `json:"action"`
-	ID            string          `json:"id"`
-	Profile       profile         `json:"profile"`
-	Password      string          `json:"password"`
-	ClearPassword bool            `json:"clearPassword"`
-	Path          string          `json:"path"`
-	OperationID   string          `json:"operationID"`
-	Resolution    string          `json:"resolution"`
-	ServerSHA256  string          `json:"serverSHA256"`
-	LocalSHA256   string          `json:"localSHA256"`
-	ServerMtime   int64           `json:"serverModifiedAt"`
-	LocalMtime    int64           `json:"localModifiedAt"`
-	Provider      string          `json:"provider"`
-	Model         string          `json:"model"`
-	AI            aiSettings      `json:"ai"`
-	Merge         store.TextMerge `json:"merge"`
-	Draft         io.Reader       `json:"-"`
-	Language      string          `json:"language"`
+	Action        string                    `json:"action"`
+	ID            string                    `json:"id"`
+	Profile       profile                   `json:"profile"`
+	Password      string                    `json:"password"`
+	ClearPassword bool                      `json:"clearPassword"`
+	Path          string                    `json:"path"`
+	OperationID   string                    `json:"operationID"`
+	Resolution    string                    `json:"resolution"`
+	ServerSHA256  string                    `json:"serverSHA256"`
+	LocalSHA256   string                    `json:"localSHA256"`
+	ServerMtime   int64                     `json:"serverModifiedAt"`
+	LocalMtime    int64                     `json:"localModifiedAt"`
+	Provider      string                    `json:"provider"`
+	Model         string                    `json:"model"`
+	AI            aiSettings                `json:"ai"`
+	Merge         store.TextMerge           `json:"merge"`
+	Draft         io.Reader                 `json:"-"`
+	Language      string                    `json:"language"`
+	Archive       attachmentarchive.Request `json:"archive"`
 }
 
 type connectionView struct {
@@ -152,6 +156,9 @@ func (c *controller) draft(r request, previous savedProfile) (savedProfile, erro
 }
 
 func (c *controller) handle(ctx context.Context, r request) (any, error) {
+	if r.Action == "archive" {
+		return c.runArchive(ctx, r.ID, r.Archive)
+	}
 	if r.Action == "modelCatalog" {
 		if r.Provider != "claude" && r.Provider != "codex" {
 			return nil, uiError("invalid_ai_settings")
@@ -245,6 +252,9 @@ func (c *controller) handle(ctx context.Context, r request) (any, error) {
 	m := c.drives[p.ID]
 	switch r.Action {
 	case "test", "save":
+		if r.Action == "save" && c.archiveWork[p.ID] != 0 {
+			return nil, uiError("archive_busy")
+		}
 		if r.Action == "save" && m != nil {
 			return nil, uiError("disconnect_first")
 		}
@@ -269,6 +279,9 @@ func (c *controller) handle(ctx context.Context, r request) (any, error) {
 		delete(c.failures, draft.ID)
 		return map[string]string{"id": draft.ID}, nil
 	case "remove":
+		if c.archiveWork[p.ID] != 0 {
+			return nil, uiError("archive_busy")
+		}
 		if m != nil {
 			return nil, uiError("disconnect_first")
 		}

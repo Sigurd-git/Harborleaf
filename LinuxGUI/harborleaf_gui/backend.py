@@ -245,6 +245,21 @@ class Service:
     def status(self, connection):
         return self._status(self.credentials(connection))
 
+    def archive(self, connection, action, **fields):
+        profile = self.credentials(connection)
+        request = {"remote": profile["remote"], "readOnly": profile.get("readOnly", False),
+                   "root": str(self.store.root / "attachment-archive" / connection.id),
+                   "query": {"action": action, **fields}}
+        try:
+            completed = subprocess.run([self.binary, "attachment-archive"], input=json.dumps(request).encode(),
+                                       capture_output=True, timeout=6 * 3600 + 30)
+        except (OSError, subprocess.TimeoutExpired):
+            raise ServiceError("archive_failed") from None
+        result = self._result(completed.stdout, "archive_failed")
+        if completed.returncode or result.get("code") != "ok":
+            raise ServiceError(result.get("code", "archive_failed"))
+        return result
+
     def action(self, connection, action, **fields):
         profile = self.credentials(connection)
         self._status(profile)

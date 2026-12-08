@@ -14,17 +14,27 @@ final class ArchiveController: ObservableObject {
         var busy = false
         var activity: String?
         var progress: ArchiveProgress?
+        var backingUp = false
         var manualBackup = false
         var backupQueued = false
         var retrieving: UUID?
+        var previewing: UUID?
+        var previewNotice: (message: String, problem: Bool)?
         var previewVersion: [UUID: Int] = [:]
         var presence: [UUID: ArchivePresence] = [:]
         var interrupted: [ArchiveRecord] = []
+
+        var canPreview: Bool { previewing == nil && (!busy || backingUp) }
+        var canChangeArchive: Bool { !busy && previewing == nil }
+        var archivedBytes: Int64 {
+            rows.reduce(0) { total, row in total + min(row.bytes, Int64.max - total) }
+        }
     }
     @Published private(set) var snapshots: [UUID: Snapshot] = [:]
-    var busy: Bool { snapshots.values.contains(where: \.busy) }
+    var busy: Bool { snapshots.values.contains { !$0.canChangeArchive } }
     private let paths: AppPaths
     private var workers: [UUID: ArchiveLibrary] = [:]
+    private var previewWorkers: [UUID: ArchiveLibrary] = [:]
     private var thumbnailWork: (id: UUID, task: Task<Data?, Never>)?
     private var backupTasks: [UUID: Task<Void, Never>] = [:]
     private var queuedBackups: [UUID: ConnectionProfile] = [:]
@@ -107,7 +117,7 @@ final class ArchiveController: ObservableObject {
         let id = profile.id
         guard backupTasks[id] == nil, snapshots[id]?.busy != true else { return }
         edit(id) {
-            $0.policy = policy; $0.manualBackup = manual; $0.backupQueued = false; $0.busy = true
+            $0.policy = policy; $0.manualBackup = manual; $0.backupQueued = false; $0.busy = true; $0.backingUp = true
             $0.activity = label("正在准备备份…", "Getting ready to back up…")
         }
         backupTasks[id] = Task {
@@ -171,20 +181,32 @@ final class ArchiveController: ObservableObject {
     }
 
     func rebuild(_ profile: ConnectionProfile, policy: ArchivePolicy) async {
-        await run(profile.id, activity: label("正在从服务器重建索引…", "Rebuilding the index from the server…")) { store in
+        await run(profile.id, activity: label("正在读取服务器归档清单…", "Reading archive manifests on the server…")) { store in
             let added = try await store.rebuild(policy, profile: profile, secret: self.credential(profile))
-            return self.label("从服务器找回了 \(added) 条记录。", "Recovered \(added) records from the server.")
+            return added == 0
+                ? self.label("没有需要补回的记录。如果在找以前的备份，请核对服务器归档目录。",
+                             "There are no entries to recover. If you’re looking for earlier backups, check the server archive folder.")
+                : self.label("已从服务器清单补回 \(added) 条图库记录。", "Recovered \(added) gallery entries from the server manifests.")
         }
         await load(profile)
     }
     func preview(_ row: ArchiveRecord, profile: ConnectionProfile, policy: ArchivePolicy) async -> URL? {
-        var url: URL?
-        await run(profile.id, retrieving: row.id) { store in
-            url = try await store.openTemporary(row, policy: policy, profile: profile, secret: self.credential(profile))
-            self.edit(profile.id) { $0.previewVersion[row.id, default: 0] += 1 }
+        let id = profile.id
+        guard snapshots[id]?.canPreview == true else { return nil }
+        edit(id) { $0.previewing = row.id; $0.previewNotice = nil }
+        thumbnailWork?.task.cancel()
+        defer { edit(id) { $0.previewing = nil } }
+        // Scan and hash work on the backup actor can be lengthy even before an upload begins.
+        let store = previewWorkers[id] ?? makeWorker(id)
+        previewWorkers[id] = store
+        do {
+            let url = try await store.openTemporary(row, policy: policy, profile: profile, secret: credential(profile))
+            edit(id) { $0.previewVersion[row.id, default: 0] += 1 }
+            return url
+        } catch {
+            if !Task.isCancelled { edit(id) { $0.previewNotice = (error.localizedDescription, true) } }
             return nil
         }
-        return url
     }
     func thumbnail(_ row: ArchiveRecord, profile: ConnectionProfile, policy: ArchivePolicy) async -> Data? {
         while let pending = thumbnailWork {
@@ -218,12 +240,12 @@ final class ArchiveController: ObservableObject {
         if row.isWeChatImage {
             NSWorkspace.shared.activateFileViewerSelecting([url])
             edit(profile.id) {
-                $0.message = self.label("已下载微信原始图片。请用「放回原位」在微信查看。",
-                                        "Downloaded the original WeChat image. Use Restore to Original Location to view it in WeChat.")
+                $0.previewNotice = (self.label("已下载微信原始图片。请用「放回原位」在微信查看。",
+                                               "Downloaded the original WeChat image. Use Restore to Original Location to view it in WeChat."), false)
             }
         } else if !NSWorkspace.shared.open(url) {
             NSWorkspace.shared.activateFileViewerSelecting([url])
-            edit(profile.id) { $0.message = self.label("已下载临时副本并在 Finder 中显示。", "The temporary copy is in Finder.") }
+            edit(profile.id) { $0.previewNotice = (self.label("已下载临时副本并在 Finder 中显示。", "The temporary copy is in Finder."), false) }
         }
     }
     func restore(_ row: ArchiveRecord, profile: ConnectionProfile, policy: ArchivePolicy) async {
@@ -292,10 +314,13 @@ final class ArchiveController: ObservableObject {
     }
     private func worker(_ id: UUID) -> ArchiveLibrary {
         if let value = workers[id] { return value }
-        let value = ArchiveLibrary(paths: paths, connectionID: id, home: AppResources.archiveHome(),
-                                   archiveService: try? AppResources.offlineServiceURL())
+        let value = makeWorker(id)
         workers[id] = value
         return value
+    }
+    private func makeWorker(_ id: UUID) -> ArchiveLibrary {
+        ArchiveLibrary(paths: paths, connectionID: id, home: AppResources.archiveHome(),
+                       archiveService: try? AppResources.offlineServiceURL())
     }
     private func label(_ zh: String, _ en: String) -> String { HarborleafLanguage.selected.resolved == .english ? en : zh }
     private func edit(_ id: UUID, _ body: (inout Snapshot) -> Void) {
@@ -304,14 +329,14 @@ final class ArchiveController: ObservableObject {
     }
     private func run(_ id: UUID, retrieving: UUID? = nil, activity: String? = nil, reserved: Bool = false,
                      _ operation: (ArchiveLibrary) async throws -> String?) async {
-        guard reserved || snapshots[id]?.busy != true else { return }
+        guard reserved || snapshots[id]?.canChangeArchive != false else { return }
         edit(id) {
             $0.busy = true; $0.retrieving = retrieving; $0.message = nil; $0.problem = false
             $0.activity = activity ?? label("正在处理归档文件…", "Working on archive files…")
         }
         thumbnailWork?.task.cancel()
         defer {
-            edit(id) { $0.busy = false; $0.retrieving = nil; $0.activity = nil; $0.progress = nil }
+            edit(id) { $0.busy = false; $0.backingUp = false; $0.retrieving = nil; $0.activity = nil; $0.progress = nil }
             if let profile = queuedBackups.removeValue(forKey: id) { backupNow(profile) }
         }
         do {
@@ -347,7 +372,7 @@ struct AttachmentArchivePanel: View {
                 Button(view.policy == nil ? text("设置归档…", "Set Up Archive…") : text("归档设置…", "Archive Settings…")) {
                     draft = view.policy ?? ArchivePolicy()
                     settings = true
-                }.disabled(view.busy)
+                }.disabled(!view.canChangeArchive)
             }
             if let policy = view.policy {
                 Text(policy.scheduled ? text("定时备份已开启 · 仅在 Harborleaf 运行时执行。", "Scheduled backups on · Harborleaf must be running.") :
@@ -372,14 +397,15 @@ struct AttachmentArchivePanel: View {
                     Text(text("已排队：当前归档操作结束后会开始手动备份。", "Queued: backup will start after the current archive operation."))
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Text(text("图库已有 \(view.rows.count) 条归档记录", "\(view.rows.count) records in the archive gallery"))
+                let bytes = DisplayFormat.bytes(view.archivedBytes)
+                Text(text("图库已有 \(view.rows.count) 条归档记录 · 文件合计 \(bytes)", "\(view.rows.count) archive records · \(bytes) total file size"))
                     .font(.caption).foregroundStyle(.secondary)
                 ViewThatFits(in: .horizontal) {
                     HStack { archiveActions(policy) }
                     VStack(alignment: .leading) { archiveActions(policy) }
                 }
-                Text(text("预览候选：按归档规则扫描这台 Mac，列出匹配文件，不上传。重建索引：从服务器读取归档清单，补回此图库缺失的记录，不改动原件或服务器文件。",
-                          "Preview Candidates scans this Mac for matching files without uploading. Rebuild Index reads the server manifests and adds missing gallery entries; it does not change originals or server files."))
+                Text(text("每个备份在服务器上都有一条清单，记下文件名、原路径、体积和校验值。换机或重装后，点「补回图库记录」可从清单恢复本机列表，再按需预览文件。",
+                          "Each backup has a server manifest with its name, original path, size, and checksum. After switching computers or reinstalling, use Recover Gallery Entries to restore the local list and preview files on demand."))
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 ForEach(view.interrupted) { row in
                     HStack {
@@ -388,7 +414,7 @@ struct AttachmentArchivePanel: View {
                         Spacer()
                         Button(text("放回原件", "Restore Original")) {
                             Task { await controller.recoverRelease(row, profile: profile, policy: policy) }
-                        }.disabled(view.busy)
+                        }.disabled(!view.canChangeArchive)
                     }
                 }
                 if let listing = view.listing {
@@ -456,12 +482,15 @@ struct AttachmentArchivePanel: View {
     @ViewBuilder
     private func archiveActions(_ policy: ArchivePolicy) -> some View {
         Button { gallery = true } label: { Label(text("打开归档图库", "Open Archive Gallery"), systemImage: "square.grid.2x2") }
-        Button(text("预览候选", "Preview Candidates")) { Task { await controller.inspect(profile) } }.disabled(view.busy)
+        Button(text("预览候选", "Preview Candidates")) { Task { await controller.inspect(profile) } }
+            .disabled(!view.canChangeArchive)
+            .help(text("列出这台 Mac 上符合归档规则的文件。", "List files on this Mac that match your archive rules."))
         Button(text("立即备份", "Back Up Now")) { controller.backupNow(profile) }.disabled(view.manualBackup || view.backupQueued)
         if view.manualBackup || view.backupQueued {
             Button(text("取消备份", "Cancel Backup")) { controller.cancelBackup(profile.id) }
         }
-        Button(text("重建索引", "Rebuild Index")) { Task { await controller.rebuild(profile, policy: policy) } }.disabled(view.busy)
+        Button(text("补回图库记录", "Recover Gallery Entries")) { Task { await controller.rebuild(profile, policy: policy) } }
+            .disabled(!view.canChangeArchive)
     }
 
     private var configuration: some View {

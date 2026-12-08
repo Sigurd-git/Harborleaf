@@ -96,6 +96,39 @@ final class AttachmentArchiveTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: f.file(.wechat, f.image)), Data("actual image bytes".utf8))
     }
 
+    func testPreviewOfVerifiedRecordWhileAnotherObjectIsUploading() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        try f.make(.whatsapp, f.video, "first backup")
+        let remote = FixtureArchiveRemote(root: f.root.appendingPathComponent("remote"))
+        let library = ArchiveLibrary(root: f.rootStore, home: f.home)
+        let rule = f.rule()
+        _ = try await library.backup(rule, identity: "test-target", remote: remote, now: f.now)
+        let original = try await library.records()
+        let row = try XCTUnwrap(original.first)
+        try f.make(.whatsapp, "test-chat@lid/2/8/second.mp4", "second backup")
+
+        let uploading = expectation(description: "The next object upload has started")
+        let (permission, resume) = AsyncStream<Void>.makeStream()
+        await remote.beforeNextObject {
+            uploading.fulfill()
+            for await _ in permission { break }
+        }
+        let backup = Task { try await library.backup(rule, identity: "test-target", remote: remote, now: f.now) }
+        defer { resume.finish(); backup.cancel() }
+        await fulfillment(of: [uploading], timeout: 5)
+
+        let duringUpload = try await library.records()
+        XCTAssertEqual(duringUpload, [row])
+        let local = try await library.openTemporary(row, remote: remote)
+        XCTAssertEqual(try Data(contentsOf: local), Data("first backup".utf8))
+        resume.finish()
+        let completed = try await backup.value
+        XCTAssertEqual(completed.uploaded, 1)
+        let records = try await library.records()
+        XCTAssertEqual(records.map(\.bytes).reduce(0, +), Int64("first backupsecond backup".utf8.count))
+    }
+
     func testReleaseRequiresHealthyCopiesNoUnknownLinksAndAQuietApp() async throws {
         let f = try Fixture()
         defer { f.cleanup() }
@@ -387,13 +420,18 @@ final class AttachmentArchiveTests: XCTestCase {
 actor FixtureArchiveRemote: ArchiveRemote {
     let root: URL
     private var dropManifestResponse = false
+    private var objectHook: (@Sendable () async -> Void)?
     init(root: URL) { self.root = root }
     func prepare() throws {
         for name in ["objects", "records"] {
             try FileManager.default.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true)
         }
     }
-    func put(_ source: URL, at path: String, sha: String, size: Int64) throws {
+    func put(_ source: URL, at path: String, sha: String, size: Int64) async throws {
+        if path.hasPrefix("objects/"), let hook = objectHook {
+            objectHook = nil
+            await hook()
+        }
         let url = root.appendingPathComponent(path)
         if !FileManager.default.fileExists(atPath: url.path) { try FileManager.default.copyItem(at: source, to: url) }
         guard try ArchiveFiles.digest(url) == (sha, size) else { throw ArchiveError.checksum }
@@ -415,6 +453,7 @@ actor FixtureArchiveRemote: ArchiveRemote {
     }
     func objectCount() -> Int { (try? FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("objects").path).count) ?? 0 }
     func loseNextManifestResponse() { dropManifestResponse = true }
+    func beforeNextObject(_ hook: @escaping @Sendable () async -> Void) { objectHook = hook }
     func corruptObject(_ sha: String, with text: String = "corrupt") {
         try? Data(text.utf8).write(to: root.appendingPathComponent("objects/" + sha + ".bin"))
     }

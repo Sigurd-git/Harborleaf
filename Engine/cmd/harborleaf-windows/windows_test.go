@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Sigurd-git/harborleaf/engine/internal/attachmentarchive"
 	"golang.org/x/net/webdav"
 	"golang.org/x/sys/windows"
 )
@@ -78,6 +79,55 @@ func TestDesktopSessionChecksOrigin(t *testing.T) {
 		if rec.Code != item.status {
 			t.Errorf("%s from %q: got %d, want %d", item.path, item.origin, rec.Code, item.status)
 		}
+	}
+}
+
+func TestDesktopArchiveWithoutMountingADrive(t *testing.T) {
+	dav := &webdav.Handler{FileSystem: webdav.Dir(t.TempDir()), LockSystem: webdav.NewMemLS()}
+	server := httptest.NewServer(dav)
+	defer server.Close()
+	local := t.TempDir()
+	folder := filepath.Join(local, "chat", "2", "8")
+	if err := os.MkdirAll(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const contents = "Windows attachment archive"
+	if err := os.WriteFile(filepath.Join(folder, "field-notes.txt"), []byte(contents), 0600); err != nil {
+		t.Fatal(err)
+	}
+	id, second := newProfileID(), newProfileID()
+	app := &controller{root: t.TempDir(), preferences: preferences{Profiles: []savedProfile{
+		{profile: profile{ID: id, Name: "Archive", Protocol: "webdav", Address: server.URL}},
+		{profile: profile{ID: second, Name: "New computer", Protocol: "webdav", Address: server.URL}},
+	}}}
+	const origin = "http://127.0.0.1:54321"
+	handler := appHandler(app, "127.0.0.1:54321", "test-session")
+	post := func(connection string, query attachmentarchive.Request) attachmentarchive.Result {
+		t.Helper()
+		data, err := json.Marshal(request{Action: "archive", ID: connection, Archive: query})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, origin+"/test-session/api", bytes.NewReader(data))
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		var result attachmentarchive.Result
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &result) != nil {
+			t.Fatalf("%s: %d %s", query.Action, rec.Code, rec.Body.String())
+		}
+		return result
+	}
+	if result := post(id, attachmentarchive.Request{Action: "backup", Source: "whatsapp", Folder: local}); result.Added != 1 {
+		t.Fatalf("backup: %+v", result)
+	}
+	if result := post(second, attachmentarchive.Request{Action: "rebuild"}); result.Added != 1 {
+		t.Fatalf("recover: %+v", result)
+	}
+	if result := post(second, attachmentarchive.Request{Action: "gallery"}); result.Count != 1 || result.Bytes != int64(len(contents)) ||
+		len(result.Entries) != 1 || result.Entries[0].Name != "field-notes.txt" || !result.Entries[0].Previewable {
+		t.Fatalf("gallery: %+v", result)
 	}
 }
 

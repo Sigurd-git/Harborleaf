@@ -291,6 +291,41 @@ class IsolatedDesktop(unittest.TestCase):
         self.assertEqual(status.get_text(), "Offline")
         self.assertIn("Offline", window.connection_status.get_text())
 
+    def test_attachment_archive_before_mounting(self):
+        ready = self.root / "webdav-ready.json"
+        fixture = subprocess.Popen([FIXTURE_PYTHON, str(REPO / "scripts/protocol-fixture.py"), "webdav",
+                                    "--root", str(self.remote), "--port", "0", "--ready", str(ready),
+                                    "--key", str(self.root / "unused-key"), "--anonymous"])
+        self.addCleanup(self.stop, fixture)
+        wait_for(ready.is_file, "start WebDAV archive fixture")
+        port = json.loads(ready.read_text())["port"]
+        connection = self.new_connection({"type": "webdav", "endpoint": f"http://127.0.0.1:{port}/"})
+        self.store.save([connection])
+        source = self.root / "Media"
+        document = source / "chat" / "2" / "8" / "field notes.txt"
+        document.parent.mkdir(parents=True)
+        data = b"Notes from the Linux archive fixture"
+        document.write_bytes(data)
+        window = self.window()
+        window.show()
+        page = window.archive_page
+        window.pages.set_current_page(window.pages.page_num(page))
+        wait_for(lambda: page.destination == "Harborleaf-Archive", "load the empty archive gallery", tick=events)
+        self.assertNotIn(connection.id, window.mounted)
+        page.source.set_active_id("whatsapp")
+        page.folder = str(source)
+        page.update_actions()
+        page.backup.clicked()
+        wait_for(lambda: len(page.rows) == 1, "show the completed archive in GTK", tick=events)
+        self.assertEqual(page.summary.get_text(), window.t("{count} archive records · {size} total file size",
+                                                            count=1, size=GLib.format_size(len(data))))
+        with patch.object(Gio.AppInfo, "launch_default_for_uri") as launch:
+            page.view.get_selection().select_path(Gtk.TreePath.new_from_indices([0]))
+            page.preview.clicked()
+            wait_for(lambda: launch.called, "open a verified copy through the desktop viewer", tick=events)
+            verified = Gio.File.new_for_uri(launch.call_args.args[0]).get_path()
+        self.assertEqual(Path(verified).read_bytes(), data)
+
     def test_mount_ownership_and_private_profiles(self):
         connection = self.new_connection({"type": "webdav", "endpoint": "http://127.0.0.1:24681/"})
         profile = self.service.credentials(connection)

@@ -95,6 +95,9 @@ func run() error {
 		return errors.New("unable to create the application window")
 	}
 	defer window.Destroy()
+	app.mu.Lock()
+	app.window = uintptr(window.Window())
+	app.mu.Unlock()
 	window.SetSize(760, 560, webview.HintMin)
 	if err := installCloseGuard(uintptr(window.Window()), app); err != nil {
 		return err
@@ -165,7 +168,7 @@ func appHandler(app *controller, host, session string) http.Handler {
 		if query.Action == "imageAdvice" {
 			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(4 * time.Minute))
 		}
-		if query.Action == "review" || query.Action == "reviewImages" || query.Action == "textAdvice" || query.Action == "textDraft" {
+		if query.Action == "review" || query.Action == "reviewImages" || query.Action == "textAdvice" || query.Action == "textDraft" || query.Action == "archive" {
 			// Large comparisons can require multiple downloads or provider calls.
 			// Each individual call handles its own timeout and request cancellation.
 			_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
@@ -205,7 +208,7 @@ func installCloseGuard(window uintptr, app *controller) error {
 			canClose := false
 			if app.mu.TryLock() {
 				app.reap()
-				canClose = len(app.drives) == 0
+				canClose = len(app.drives) == 0 && len(app.archiveWork) == 0
 				language = app.preferences.Language
 				app.mu.Unlock()
 			}

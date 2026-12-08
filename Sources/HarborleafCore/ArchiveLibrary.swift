@@ -234,8 +234,12 @@ public actor ArchiveLibrary {
         let stage = try workingDirectory()
         defer { try? manager.removeItem(at: stage) }
         let existing = Set(try records().filter { $0.target == identity }.map(\.id))
+        let ids: [UUID]
+        do { ids = try await remote.manifestIDs() }
+        catch ArchiveError.missing { return 0 }
+        catch ArchiveError.response(_, 404) { return 0 }
         var restored = 0
-        for id in try await remote.manifestIDs() where !existing.contains(id) {
+        for id in ids where !existing.contains(id) {
             let url = try await remote.fetch(manifestPath(id), into: stage)
             defer { try? manager.removeItem(at: url) }
             let row = try readManifest(url)
@@ -253,17 +257,22 @@ public actor ArchiveLibrary {
         return try await openTemporary(row, remote: location.transport(profile: profile, secret: secret, service: archiveService))
     }
     func openTemporary(_ row: ArchiveRecord, remote: any ArchiveRemote, now: Date = Date()) async throws -> URL {
-        let lock = try begin()
-        defer { end(lock) }
+        // Backups publish an immutable record only after verifying its object.
+        // Preview shares the cache lock with cleanup, so it can read that object while a backup runs.
+        let lock = try lockFile(".preview-lock")
+        defer { _ = close(lock) }
+        let manifest = objects.appendingPathComponent(row.id.uuidString + ".json")
+        guard try ArchiveFiles.file(manifest) != nil, try sameVersion(readManifest(manifest), row) else { throw ArchiveError.missing }
         let folder = cache.appendingPathComponent(row.id.uuidString, isDirectory: true)
-        try manager.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        _ = try ArchiveFiles.directory(folder)
         let target = folder.appendingPathComponent(row.filename)
+        _ = try destinationParent(of: target, create: true)
         if try ArchiveFiles.file(target) == nil {
             let stage = try workingDirectory()
             defer { try? manager.removeItem(at: stage) }
             let downloaded = try await verifiedObject(row.sha256, sha: row.sha256, size: row.bytes, remote: remote, in: stage)
-            try manager.moveItem(at: downloaded, to: target)
+            try Task.checkCancellation()
+            guard try destinationParent(of: target),
+                  renameatx_np(AT_FDCWD, downloaded.path, AT_FDCWD, target.path, UInt32(RENAME_EXCL)) == 0 else { throw ArchiveError.conflict }
         }
         guard try validPreview(target, row: row) else { throw ArchiveError.checksum }
         try manager.setAttributes([.modificationDate: now], ofItemAtPath: folder.path)
@@ -341,6 +350,8 @@ public actor ArchiveLibrary {
     public func trimCache(hours: Int, now: Date = Date()) throws {
         guard !running, (1...720).contains(hours),
               manager.fileExists(atPath: cache.path) || manager.fileExists(atPath: thumbnails.path) else { return }
+        guard let previewLock = try? lockFile(".preview-lock") else { return }
+        defer { _ = close(previewLock) }
         let lock = try begin()
         defer { end(lock) }
         if manager.fileExists(atPath: thumbnails.path) {
@@ -459,6 +470,8 @@ public actor ArchiveLibrary {
     @discardableResult public func removeCachedPreview(_ row: ArchiveRecord, policy: ArchivePolicy, profile: ConnectionProfile) throws -> Bool {
         let lock = try begin()
         defer { end(lock) }
+        let previewLock = try lockFile(".preview-lock")
+        defer { _ = close(previewLock) }
         guard let url = try cachedPreview(row, policy: policy, profile: profile) else { return false }
         // Refuse edited or replaced files; never recursively remove files introduced by a viewer.
         guard let stamp = try ArchiveFiles.file(url), try ArchiveFiles.digest(url, expected: stamp) == (row.sha256, row.bytes),
@@ -655,9 +668,14 @@ public actor ArchiveLibrary {
     }
     private func begin() throws -> Int32 {
         guard !running else { throw ArchiveError.unavailable }
+        let fd = try lockFile(".operation-lock")
+        running = true
+        return fd
+    }
+    private func lockFile(_ name: String) throws -> Int32 {
         try manager.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         _ = try ArchiveFiles.directory(root)
-        let lock = root.appendingPathComponent(".operation-lock")
+        let lock = root.appendingPathComponent(name)
         let fd = open(lock.path, O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw ArchiveError.unavailable }
         var stamp = stat()
@@ -665,7 +683,6 @@ public actor ArchiveLibrary {
             _ = close(fd)
             throw ArchiveError.unavailable
         }
-        running = true
         return fd
     }
     private func end(_ lock: Int32) {

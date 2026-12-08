@@ -18,13 +18,16 @@ var ErrArchiveUploadSize = errors.New("staged archive size does not match")
 // published names. The archive reads it back before calling ordinary Move.
 // Standard SFTP RENAME suffices because neither path replaces another file.
 func StageArchiveUpload(ctx context.Context, backend Backend, name string, input io.Reader, size int64) (Version, error) {
-	b, ok := backend.(*rcloneBackend)
-	if !ok {
-		return Version{}, ErrUnsupported
-	}
 	name, err := relativePath(name)
 	if err != nil || !strings.HasPrefix(path.Base(name), "pending-") || size <= 0 {
 		return Version{}, ErrConflict
+	}
+	if dav, ok := backend.(*webDAV); ok {
+		return dav.putContent(ctx, name, input, size, &Version{}, true)
+	}
+	b, ok := backend.(*rcloneBackend)
+	if !ok {
+		return Version{}, ErrUnsupported
 	}
 	if err := b.checkSSHIdentity(ctx); err != nil {
 		return Version{}, err

@@ -33,6 +33,8 @@ enum ArchiveGallerySmoke {
         var snapshot = ArchiveController.Snapshot()
         snapshot.policy = policy
         snapshot.rows = [row]
+        snapshot.busy = true
+        snapshot.backingUp = true
         let controller = ArchiveController(preview: profile, snapshot: snapshot, root: root)
 
         let size = CGSize(width: 720, height: 520)
@@ -56,7 +58,7 @@ enum ArchiveGallerySmoke {
             return ["status": "blocked", "stage": "keyboard-event", "detail": "AppKit declined to create a synthetic key event"]
         }
         guard wait(timeout: 5, until: { controller.snapshots[profile.id]?.previewVersion[id] == 1 }) else {
-            return ["status": "failed", "stage": "open-from-space", "detail": controller.snapshots[profile.id]?.message ?? "The gallery did not retrieve the selected fixture"]
+            return ["status": "failed", "stage": "open-from-space", "detail": controller.snapshots[profile.id]?.previewNotice?.message ?? "The gallery did not retrieve the selected fixture during backup"]
         }
         guard wait(timeout: 6, until: {
             guard let panel = previewPanel, panel.isVisible, let url = panel.currentPreviewItem?.previewItemURL else { return false }
@@ -67,7 +69,7 @@ enum ArchiveGallerySmoke {
         guard sendSpace(panel), wait(timeout: 3, until: { !panel.isVisible }) else {
             return ["status": "failed", "stage": "close-from-space", "detail": "The Quick Look panel stayed visible after the second space"]
         }
-        return ["status": "passed", "stage": "closed", "detail": "Space retrieved the verified PNG and opened its system preview; a second space closed it"]
+        return ["status": "passed", "stage": "closed", "detail": "During backup, Space opened the verified PNG and a second Space closed it"]
     }
 
     static func markerPNG() throws -> Data {

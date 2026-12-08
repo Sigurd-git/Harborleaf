@@ -62,7 +62,8 @@ struct ArchiveGallery: View {
                     snapshot.rows.isEmpty ? text("图库暂无归档", "Your gallery is empty") : text("没有匹配的归档", "No matching archives"),
                     systemImage: snapshot.rows.isEmpty ? "archivebox" : "magnifyingglass",
                     description: Text(snapshot.rows.isEmpty
-                        ? text("备份完成后，归档会显示在这里。", "Archived items appear here after a backup.")
+                        ? text("文件备份并核验后会逐条显示。曾在另一台电脑备份？可在连接页补回图库记录。",
+                               "Files appear as they finish backing up and pass verification. For earlier backups, recover gallery entries from the connection page.")
                         : text("试试其他关键词或类型。", "Try a different search or file type."))
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -76,6 +77,9 @@ struct ArchiveGallery: View {
             }
             if let message = snapshot.message {
                 Text(message).font(.callout).foregroundStyle(snapshot.problem ? Theme.attention : .secondary).textSelection(.enabled)
+            }
+            if let notice = snapshot.previewNotice {
+                Text(notice.message).font(.callout).foregroundStyle(notice.problem ? Theme.attention : .secondary).textSelection(.enabled)
             }
         }
         .padding(22)
@@ -219,34 +223,35 @@ struct ArchiveGallery: View {
 
     private func itemActions(_ row: ArchiveRecord) -> some View {
         HStack(spacing: 8) {
-            if snapshot.retrieving == row.id { ProgressView().controlSize(.small) }
+            if snapshot.retrieving == row.id || snapshot.previewing == row.id { ProgressView().controlSize(.small) }
             Button { openQuickLook(row) } label: { Label(text("预览", "Preview"), systemImage: "eye") }
                 .help(text("预览所选项目（空格）", "Preview the selection (Space)"))
+                .disabled(!snapshot.canPreview)
             Button(text("放回原位", "Restore to Original Location")) {
                 Task { await controller.restore(row, profile: profile, policy: policy) }
-            }
+            }.disabled(!snapshot.canChangeArchive)
             if !row.source.isSessionSource, snapshot.presence[row.id] == .original || snapshot.presence[row.id] == .restored {
                 Button(text("移出本机原件…", "Remove Local Original…")) { confirmation = row }
+                    .disabled(!snapshot.canChangeArchive)
             }
             Menu {
                 Button(text("临时打开", "Open Temporary Copy")) {
                     Task { await controller.open(row, profile: profile, policy: policy) }
-                }
+                }.disabled(!snapshot.canPreview)
                 Button(text("清除临时预览副本", "Clear Temporary Preview")) {
                     Task { await controller.clearPreview(row, profile: profile, policy: policy) }
-                }
+                }.disabled(!snapshot.canChangeArchive)
             } label: {
                 Image(systemName: "ellipsis.circle").accessibilityLabel(text("归档操作", "Archive Actions"))
             }
             .menuStyle(.borderlessButton).fixedSize()
         }
         .fixedSize()
-        .disabled(snapshot.busy)
     }
 
     private func openQuickLook(_ row: ArchiveRecord) {
         if previewURL != nil { previewURL = nil; return }
-        guard !snapshot.busy, previewTask == nil else { return }
+        guard snapshot.canPreview, previewTask == nil else { return }
         if row.isWeChatImage { unsupportedPreview = true; return }
         previewTask = Task {
             defer { previewTask = nil }
@@ -277,7 +282,7 @@ struct ArchiveGallery: View {
     }
 
     private func status(_ row: ArchiveRecord) -> String {
-        if snapshot.retrieving == row.id { return text("正在取回", "Retrieving") }
+        if snapshot.retrieving == row.id || snapshot.previewing == row.id { return text("正在取回", "Retrieving") }
         switch snapshot.presence[row.id] {
         case .restored: return text("已放回", "Restored")
         case .original: return text("原件在本机", "Original on this Mac")

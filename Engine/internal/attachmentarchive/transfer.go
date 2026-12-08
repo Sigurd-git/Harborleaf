@@ -1,4 +1,4 @@
-package main
+package attachmentarchive
 
 import (
 	"bytes"
@@ -75,7 +75,7 @@ type archiveTransferReply struct {
 	IDs  []string `json:"ids,omitempty"`
 }
 
-func archiveTransferCommand(ctx context.Context, input io.Reader, output io.Writer) error {
+func TransferCommand(ctx context.Context, input io.Reader, output io.Writer) error {
 	var request archiveTransferRequest
 	decoder := json.NewDecoder(io.LimitReader(input, 1<<20))
 	decoder.DisallowUnknownFields()

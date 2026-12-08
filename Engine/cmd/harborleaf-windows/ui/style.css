@@ -222,6 +222,14 @@ progress { width: 100%; height: 5px; display: block; margin: 5px 0 4px; accent-c
 .offline-card { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 10px; padding: 10px 14px; }
 .offline-copy { display: flex; align-items: center; gap: 10px; flex: auto; min-width: 0; }
 .offline-copy .icon { color: var(--focus); }
+.archive-controls { display: grid; gap: 9px; padding: 13px 14px; }
+.archive-destination input { flex: 1 1 170px; min-width: 0; }
+.archive-hint, .archive-status { color: var(--muted); overflow-wrap: anywhere; }
+.archive-status:empty { display: none; }
+.archive-toolbar { flex-wrap: wrap; }
+.archive-toolbar input { min-width: 0; width: min(100%, 200px); }
+.archive-file { align-items: center; }
+.archive-file strong, .archive-file p { overflow-wrap: anywhere; }
 .connection-info > summary, .configuration > summary { padding: 10px 14px; font-weight: 600; border-radius: 8px; }
 .connection-info > summary { font: 400 17px / 1.3 var(--serif); }
 .connection-info dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 14px; margin: 0; padding: 4px 14px 12px; }
