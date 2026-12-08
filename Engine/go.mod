@@ -7,6 +7,7 @@ replace github.com/rclone/rclone v1.75.2 => ./third_party/rclone
 require (
 	github.com/go-git/go-billy/v5 v5.9.0
 	github.com/jchv/go-webview2 v0.0.0-20260205173254-56598839c808
+	github.com/klauspost/compress v1.19.2
 	github.com/mattn/go-sqlite3 v1.14.32
 	github.com/rclone/rclone v1.75.2
 	github.com/shirou/gopsutil/v4 v4.26.6

@@ -14,6 +14,8 @@
 
 用仅授权账号可访问的归档目录。WebDAV 沿用 `harborleaf-v1` 布局，FTP、FTPS 和 SFTP 使用 `harborleaf-transfer-v1`。服务器保存原件和含路径的清单。归档无额外的客户端内容加密；移出本机后，远端副本仍保留。
 
+Codex 的 `.jsonl` 和 `.jsonl.zst` 会话都可归档。macOS 沿用设置的最小文件年龄，会话日志不受最小体积限制。压缩会话可预览开头的内容，归档和放回使用原始 `.jsonl.zst` 文件。图库须使用支持该格式的版本才能显示这些压缩记录。
+
 ## Linux 和 Windows
 
 选中可写连接，打开「附件归档」。服务器归档目录默认是 `Harborleaf-Archive`，能够直接从连接访问。换机后设置为之前使用的目录，再点「补回图库记录」。
@@ -31,6 +33,8 @@ On macOS, select a writable WebDAV, FTP, FTPS, or SFTP connection and open **Att
 - WeChat migration can leave hard links to the same file in `xwechat_files` and the legacy `2.0b4.0.9` `MessageTemp` folder. From the connection page, select **Remove WeChat Migration Links…** to see which archived files have a complete set of links and how much space they use. Quit WeChat before confirming. Harborleaf verifies the server copy and records each path before removing the links together. Files with missing link paths stay on the Mac. **Restore to Original Location** recreates the hard links.
 
 Use a private folder. WebDAV keeps the `harborleaf-v1` layout. FTP, FTPS, and SFTP use `harborleaf-transfer-v1`. The archive stores original bytes and manifests without adding client-side content encryption. Releasing a local original keeps the remote archive.
+
+Both `.jsonl` and `.jsonl.zst` Codex sessions can be archived. On macOS, the configured minimum age applies to session logs regardless of their size. The gallery can preview the beginning of compressed sessions. Backup and restore preserve the original `.jsonl.zst` file. Viewing compressed entries in the gallery requires a version that supports the format.
 
 ## Linux and Windows
 

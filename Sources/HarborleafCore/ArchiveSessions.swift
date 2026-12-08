@@ -1,3 +1,4 @@
+import CodexZstd
 import Darwin
 import Foundation
 
@@ -17,6 +18,7 @@ struct ArchiveSessionPath: Equatable {
     let id: String
     let projectFolder: String?
     let media: ArchiveMedia
+    let compressed: Bool
 
     init?(_ parts: [String], source: ArchiveSource) {
         guard let folder = parts.first, let name = parts.last else { return nil }
@@ -26,17 +28,20 @@ struct ArchiveSessionPath: Equatable {
         case .codex:
             switch folder {
             case "sessions", "archived_sessions":
-                guard extensionName == "jsonl", stem.hasPrefix("rollout-"),
+                let compressed = Self.isCompressed(name)
+                let jsonl = compressed ? stem : name
+                let rolloutStem = (jsonl as NSString).deletingPathExtension
+                guard (jsonl as NSString).pathExtension.lowercased() == "jsonl", rolloutStem.hasPrefix("rollout-"),
                       (folder == "sessions" ? parts.count == 5 && Self.codexDateFolders(Array(parts.dropLast())) : parts.count == 2)
                 else { return nil }
                 // A reverted thread may append `_<rollout-id>` to its original thread ID.
-                let rollout = stem.dropFirst("rollout-".count)
+                let rollout = rolloutStem.dropFirst("rollout-".count)
                 guard rollout.count >= 56, rollout[rollout.index(rollout.startIndex, offsetBy: 19)] == "-",
                       Self.timestampName(String(rollout.prefix(19))) else { return nil }
                 let ids = rollout.dropFirst(20).split(separator: "_", omittingEmptySubsequences: false)
                 guard let first = ids.first, ids.count <= 2, ids.allSatisfy({ Self.identifier(String($0)) != nil }),
                       let id = Self.identifier(String(first)) else { return nil }
-                self.init(id, nil, .session)
+                self.init(id, nil, .session, compressed: compressed)
             case "generated_images":
                 guard parts.count == 3, let id = Self.identifier(parts[1]),
                       ["png", "jpg", "jpeg", "webp", "gif"].contains(extensionName) else { return nil }
@@ -69,11 +74,14 @@ struct ArchiveSessionPath: Equatable {
         }
     }
 
-    private init(_ id: String, _ projectFolder: String?, _ media: ArchiveMedia) {
+    private init(_ id: String, _ projectFolder: String?, _ media: ArchiveMedia, compressed: Bool = false) {
         self.id = id
         self.projectFolder = projectFolder
         self.media = media
+        self.compressed = compressed
     }
+
+    static func isCompressed(_ path: String) -> Bool { path.lowercased().hasSuffix(".jsonl.zst") }
 
     static func identifier(_ value: String) -> String? {
         UUID(uuidString: value)?.uuidString.lowercased()
@@ -106,7 +114,7 @@ struct ArchiveSessionPath: Equatable {
     }
 }
 
-enum ArchiveSessions {
+package enum ArchiveSessions {
     typealias File = (record: ArchiveSessionPath, path: String, url: URL, stamp: ArchiveStamp)
 
     static func candidates(_ files: [File], source: ArchiveSource, root: URL,
@@ -135,44 +143,55 @@ enum ArchiveSessions {
 
     private static func append(_ file: File, _ source: ArchiveSource, _ metadata: ArchiveSessionMetadata,
                                to groups: inout [String: ArchiveCandidate]) {
-        let key = [source.rawValue, file.record.id, file.record.projectFolder ?? "", file.record.media.rawValue, file.stamp.key]
+        let key = [source.rawValue, file.record.id, file.record.projectFolder ?? "", file.record.media.rawValue,
+                   file.record.compressed ? "zstd" : "", file.stamp.key]
             .joined(separator: "\u{0}")
         let paths = (groups[key]?.paths ?? []) + [file.path]
         groups[key] = ArchiveCandidate(source: source, paths: paths.sorted(), stamp: file.stamp, session: metadata)
     }
 
     private static func read(_ file: File, source: ArchiveSource, named: String?) throws -> ArchiveSessionMetadata? {
-        let (head, tail) = try slices(file.url, expected: file.stamp, prefixSize: 1_048_576, suffixSize: 524_288)
-        let opening = jsonLines(head), closing = jsonLines(tail)
+        let (head, tail) = try slices(file.url, expected: file.stamp, prefixSize: 1_048_576,
+                                      suffixSize: source == .codex ? 0 : 524_288, compressed: file.record.compressed)
         var project: String?, started: Date?, prompt: String?, title = named
         if source == .codex {
-            guard let first = opening.first, first["type"] as? String == "session_meta",
-                  let payload = first["payload"] as? [String: Any],
-                  let id = payload["id"] as? String, ArchiveSessionPath.identifier(id) == file.record.id else { return nil }
+            let firstLine = head.prefix { $0 != 10 }
+            guard let first = jsonObject(firstLine) else { return nil }
+            let payload: [String: Any]
+            if first["type"] as? String == "session_meta", let modern = first["payload"] as? [String: Any] {
+                payload = modern
+            } else if first["type"] == nil, date(first["timestamp"] as? String) != nil {
+                payload = first
+            } else { return nil }
+            guard let id = payload["id"] as? String, ArchiveSessionPath.identifier(id) == file.record.id else { return nil }
             project = clean(payload["cwd"] as? String, limit: 1_024)
             started = date(payload["timestamp"] as? String ?? first["timestamp"] as? String)
-            for line in opening {
-                guard let payload = line["payload"] as? [String: Any] else { continue }
-                if line["type"] as? String == "event_msg", payload["type"] as? String == "user_message" {
-                    prompt = clean(payload["message"] as? String, limit: 240)
-                } else if line["type"] as? String == "response_item", payload["role"] as? String == "user" {
-                    prompt = messageText(payload["content"], types: ["input_text", "text"])
+            if title == nil {
+                for bytes in head.split(separator: 10).dropFirst() {
+                    guard let line = jsonObject(bytes) else { continue }
+                    let type = line["type"] as? String
+                    let body = line["payload"] as? [String: Any] ?? line
+                    if type == "event_msg", body["type"] as? String == "user_message" {
+                        prompt = clean(body["message"] as? String, limit: 240)
+                    } else if (type == "response_item" || type == "message"), body["role"] as? String == "user" {
+                        prompt = messageText(body["content"], types: ["input_text", "text"])
+                    }
+                    if let value = prompt, isPrompt(value) { break }
+                    prompt = nil
                 }
-                if let value = prompt, isPrompt(value) { break }
-                prompt = nil
             }
         } else {
             let belongs: ([String: Any]) -> Bool = { line in
                 (line["sessionId"] as? String).flatMap(ArchiveSessionPath.identifier) == file.record.id
             }
-            let entries = opening.filter(belongs)
+            let entries = jsonLines(head).filter(belongs)
             guard !entries.isEmpty else { return nil }
             project = entries.lazy.compactMap { clean($0["cwd"] as? String, limit: 1_024) }.first
             started = entries.lazy.compactMap { date($0["timestamp"] as? String) }.first
             let customTitle: ([String: Any]) -> String? = { line in
                 line["type"] as? String == "custom-title" ? clean(line["customTitle"] as? String, limit: 240) : nil
             }
-            title = closing.reversed().lazy.filter(belongs).compactMap(customTitle).first ??
+            title = jsonLines(tail).reversed().lazy.filter(belongs).compactMap(customTitle).first ??
                 entries.reversed().lazy.compactMap(customTitle).first
             prompt = entries.lazy.compactMap { line -> String? in
                 guard line["type"] as? String == "user", line["isSidechain"] as? Bool != true,
@@ -228,11 +247,19 @@ enum ArchiveSessions {
     }
 
     private static func jsonLines(_ data: Data) -> [[String: Any]] {
-        data.split(separator: 10).compactMap { try? JSONSerialization.jsonObject(with: Data($0)) as? [String: Any] }
+        data.split(separator: 10).compactMap(jsonObject)
+    }
+
+    private static func jsonObject(_ data: Data) -> [String: Any]? {
+        try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    }
+
+    package static func previewPrefix(_ url: URL, bytes: Int) throws -> Data {
+        try slices(url, prefixSize: bytes, suffixSize: 0, compressed: ArchiveSessionPath.isCompressed(url.lastPathComponent)).0
     }
 
     private static func slices(_ url: URL, expected: ArchiveStamp? = nil,
-                               prefixSize: Int, suffixSize: Int) throws -> (Data, Data) {
+                               prefixSize: Int, suffixSize: Int, compressed: Bool = false) throws -> (Data, Data) {
         _ = try ArchiveFiles.directory(url.deletingLastPathComponent())
         let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { throw ArchiveError.unavailable }
@@ -242,9 +269,18 @@ enum ArchiveSessions {
         guard fstat(fd, &s) == 0, s.st_mode & S_IFMT == S_IFREG else { throw ArchiveError.invalid }
         let start = ArchiveStamp(s)
         if let expected, start != expected { throw ArchiveError.changed }
-        let head = try input.read(upToCount: prefixSize) ?? Data()
+        var head: Data
+        if compressed {
+            head = Data(count: prefixSize)
+            var written = 0
+            let status = head.withUnsafeMutableBytes { harborleaf_zstd_prefix(fd, $0.baseAddress, prefixSize, &written) }
+            guard status == 0 else { throw ArchiveError.invalid }
+            head.count = written
+        } else {
+            head = try input.read(upToCount: prefixSize) ?? Data()
+        }
         var tail = Data()
-        if start.size > head.count {
+        if suffixSize > 0, start.size > head.count {
             let offset = max(0, start.size - Int64(suffixSize))
             try input.seek(toOffset: UInt64(offset))
             tail = try input.read(upToCount: suffixSize) ?? Data()

@@ -1,6 +1,7 @@
 package attachmentarchive
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,8 +15,77 @@ import (
 	"time"
 
 	"github.com/Sigurd-git/harborleaf/engine/internal/remote"
+	"github.com/klauspost/compress/zstd"
 	"golang.org/x/net/webdav"
 )
+
+func TestCodexArchivesBothHeadersAndPreservesCompressedObjects(t *testing.T) {
+	const id = "4d3ccc1e-a2d0-409a-a556-bd7faa2569ae"
+	const base = "rollout-2025-01-02T03-04-05-" + id + ".jsonl"
+	legacy := []byte(`{"id":"` + id + `","timestamp":"2025-01-02T03:04:05Z","cwd":"/workspace/legacy"}` + "\n")
+	modern := []byte(`{"type":"session_meta","payload":{"id":"` + id + `","timestamp":"2025-01-02T03:04:05Z","cwd":"/workspace/modern"}}` + "\n")
+	encoder, err := zstd.NewWriter(nil, zstd.WithEncoderConcurrency(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer encoder.Close()
+	compressed := encoder.EncodeAll(legacy, nil)
+	source := t.TempDir()
+	for name, data := range map[string][]byte{
+		"sessions/2025/01/02/" + base:                                        legacy,
+		"sessions/2025/01/02/" + base + ".zst":                               compressed,
+		"archived_sessions/" + base:                                          modern,
+		"archived_sessions/" + base + ".zst":                                 encoder.EncodeAll(modern, nil),
+		"archived_sessions/rollout-2025-01-03T03-04-05-" + id + ".jsonl.zst": []byte("broken frame"),
+		"archived_sessions/rollout-2025-01-04T03-04-05-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.jsonl.zst": compressed,
+	} {
+		file := filepath.Join(source, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	serverRoot := t.TempDir()
+	server := httptest.NewServer(&webdav.Handler{FileSystem: webdav.Dir(serverRoot), LockSystem: webdav.NewMemLS()})
+	defer server.Close()
+	config := remote.Config{Kind: "webdav", Name: "test", Options: map[string]string{"url": server.URL + "/"}}
+	state := t.TempDir()
+	backup := Request{Action: "backup", Source: "codex", Folder: source}
+	if result, err := Run(t.Context(), config, state, backup); err != nil || result.Added != 4 || result.Skipped != 2 {
+		t.Fatalf("Codex backup: %+v, %v", result, err)
+	}
+	archive := filepath.Join(serverRoot, defaultFolder, "harborleaf-v1")
+	oldVisible, err := filepath.Glob(filepath.Join(archive, "records", "*.json"))
+	if err != nil || len(oldVisible) != 2 {
+		t.Fatalf("old manifest list: %v, %v", oldVisible, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(archive, "objects", sum(compressed)+".bin")); err != nil || !bytes.Equal(data, compressed) {
+		t.Fatalf("archived bytes must match the compressed file: %v", err)
+	}
+	rebuilt := t.TempDir()
+	if result, err := Run(t.Context(), config, rebuilt, Request{Action: "rebuild"}); err != nil || result.Added != 4 {
+		t.Fatalf("rebuild: %+v, %v", result, err)
+	}
+	result, err := Run(t.Context(), config, rebuilt, Request{Action: "gallery", Query: "/workspace/legacy"})
+	if err != nil || result.Count != 4 || result.Matching != 2 {
+		t.Fatalf("search: %+v, %v", result, err)
+	}
+	for _, entry := range result.Entries {
+		if entry.Name == base+".zst" {
+			preview, err := Run(t.Context(), config, rebuilt, Request{Action: "preview", ID: entry.ID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if text, err := os.ReadFile(preview.Preview); err != nil || !bytes.Equal(text, legacy) {
+				t.Fatalf("decoded preview: %q, %v", text, err)
+			}
+			return
+		}
+	}
+	t.Fatal("compressed Codex transcript missing in the gallery")
+}
 
 func TestGalleryUsesOneEntryForAnArchivedWeChatMigrationGroup(t *testing.T) {
 	config := remote.Config{Kind: "webdav", Options: map[string]string{"url": "http://127.0.0.1:9/"}}

@@ -5,7 +5,7 @@ protocol ArchiveRemote: Sendable {
     func prepare() async throws
     func put(_ source: URL, at path: String, sha: String, size: Int64) async throws
     func fetch(_ path: String, into directory: URL) async throws -> URL
-    func manifestIDs() async throws -> [UUID]
+    func manifests() async throws -> [ArchiveManifestFile]
 }
 
 extension ArchiveRemote {
@@ -347,7 +347,7 @@ struct ArchiveWebDAV: ArchiveRemote {
         catch { try? FileManager.default.removeItem(at: destination); throw error }
         return destination
     }
-    func manifestIDs() async throws -> [UUID] {
+    func manifests() async throws -> [ArchiveManifestFile] {
         let data = try await propfind(address("records", directory: true), depth: "1")
         let parser = XMLParser(data: data)
         let collector = ArchiveDAVIndex()
@@ -355,12 +355,12 @@ struct ArchiveWebDAV: ArchiveRemote {
         parser.shouldResolveExternalEntities = false
         parser.delegate = collector
         guard parser.parse() else { throw ArchiveError.invalid }
-        return collector.ids.sorted { $0.uuidString < $1.uuidString }
+        return collector.manifests.sorted { $0.filename < $1.filename }
     }
 }
 
 private final class ArchiveDAVIndex: NSObject, XMLParserDelegate {
-    var ids = Set<UUID>(), current: String?
+    var manifests = Set<ArchiveManifestFile>(), current: String?
     func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
                 qualifiedName qName: String?, attributes attributeDict: [String: String]) {
         if namespaceURI == "DAV:", elementName == "href" { current = "" }
@@ -371,8 +371,8 @@ private final class ArchiveDAVIndex: NSObject, XMLParserDelegate {
         current = nil
         let path = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines))?.path ?? ""
         let file = URL(fileURLWithPath: path)
-        guard file.pathExtension == "json", file.deletingLastPathComponent().lastPathComponent == "records",
-              let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent) else { return }
-        ids.insert(id)
+        guard file.deletingLastPathComponent().lastPathComponent == "records",
+              let manifest = ArchiveManifestFile(filename: file.lastPathComponent) else { return }
+        manifests.insert(manifest)
     }
 }

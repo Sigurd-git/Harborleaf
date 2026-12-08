@@ -470,7 +470,7 @@ final class AttachmentArchiveTests: XCTestCase {
         XCTAssertNil(try ArchiveFiles.file(local))
         XCTAssertNil(try ArchiveFiles.file(alias))
         XCTAssertEqual(try Data(contentsOf: originalManifest), originalBytes)
-        let manifests = try await remote.manifestIDs()
+        let manifests = try await remote.manifests()
         XCTAssertEqual(manifests.count, 2)
         let objects = await remote.objectCount()
         XCTAssertEqual(objects, 1)
@@ -561,7 +561,7 @@ final class AttachmentArchiveTests: XCTestCase {
         XCTAssertEqual(rejected.released, [])
         XCTAssertEqual(try ArchiveFiles.file(local)?.links, 2)
         XCTAssertEqual(try String(contentsOf: alias, encoding: .utf8), payload)
-        let before = try await remote.manifestIDs()
+        let before = try await remote.manifests()
         XCTAssertEqual(before.count, 1)
 
         await remote.corruptObject(original.sha256, with: payload)
@@ -570,7 +570,7 @@ final class AttachmentArchiveTests: XCTestCase {
         XCTAssertEqual(released.released.count, 1)
         XCTAssertNil(try ArchiveFiles.file(local))
         XCTAssertNil(try ArchiveFiles.file(alias))
-        let after = try await remote.manifestIDs()
+        let after = try await remote.manifests()
         XCTAssertEqual(after.count, 2)
     }
 
@@ -667,9 +667,9 @@ actor FixtureArchiveRemote: ArchiveRemote {
         try FileManager.default.copyItem(at: file, to: copy)
         return copy
     }
-    func manifestIDs() throws -> [UUID] {
+    func manifests() throws -> [ArchiveManifestFile] {
         try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("records").path)
-            .compactMap { UUID(uuidString: ($0 as NSString).deletingPathExtension) }
+            .compactMap(ArchiveManifestFile.init(filename:))
     }
     func objectCount() -> Int { (try? FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("objects").path).count) ?? 0 }
     func loseNextManifestResponse() { dropManifestResponse = true }

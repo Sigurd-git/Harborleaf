@@ -131,4 +131,56 @@ final class ArchiveSessionTests: XCTestCase {
         catch ArchiveError.conflict {}
         XCTAssertEqual(try Data(contentsOf: codexFile), different)
     }
+
+    func testCodexArchivesBothHeadersAndPreservesCompressedOriginals() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        let modern = "archived_sessions/rollout-2025-01-02T03-04-05-\(f.orphanID).jsonl"
+        let legacyHeader = Data("""
+            {"id":"\(f.codexID)","timestamp":"2025-01-02T03:04:05Z","cwd":"/workspace/harbor"}
+            """.utf8)
+        let modernHeader = Data("""
+            {"type":"session_meta","payload":{"id":"\(f.orphanID)","timestamp":"2025-01-02T03:04:05Z","cwd":"/workspace/compressed"}}
+            """.utf8)
+        // Zstandard frames generated from these headers and a synthetic user message.
+        let legacyFrame = try XCTUnwrap(Data(base64Encoded: "KLUv/SCvrQQAMgoiIGBHrANRrJh2DzEMuKtVUiJEGARy/wkjbMNbKHEIPKwTReKHCKd8zmh98BzHNR5uB3D2WehZgPzjsaVBAYwEK2VDZ+/oMI8oEo/QieuQ5o3kE6EBMfCPCyxlizJFA5SmRNNSqs4eQTtlQ2/+eG/DLLU7QGhOYtbatI0uSZva1AkzK205e3tHBAMEATTH4KcpmAE="))
+        let modernFrame = try XCTUnwrap(Data(base64Encoded: "KLUv/SDVXQUAgswnIVCHVgfIFDdqT7UFWGxyJUHnEY1jqyleH2mhV0jGDERYA4PnjoSzHUNoXOCYlUpgLDOKs8+GZwP36JKb4OzcgPLoPKDd/AbP88bdLOODW+DV2AwJHQXHHj3goFiimEEBLJUQlQ5LrbPHp7P5uXn0thRZLKp2wUpCtLUkg7IkCVEaIiW2JYm17Nmb+4O9KWw4Go+uk59AA10399k5OvOPAgBRrAY9BSEK"))
+        try f.write(.codex, f.codex, data: legacyHeader)
+        try f.write(.codex, modern, data: modernHeader)
+        let compressedPath = f.codex + ".zst"
+        let local = try f.write(.codex, compressedPath, data: legacyFrame)
+        try f.write(.codex, modern + ".zst", data: modernFrame)
+        let invalid = "archived_sessions/rollout-2025-01-03T03-04-05-\(f.codexID).jsonl.zst"
+        try f.write(.codex, invalid, data: modernFrame)
+        try f.write(.codex, "archived_sessions/rollout-2025-01-04T03-04-05-\(f.codexID).jsonl.zst", data: Data("broken frame".utf8))
+        try f.write(.codex, "archived_sessions/rollout-2025-01-05T03-04-05-\(f.codexID).jsonl.zst", data: legacyFrame, daysAgo: 1)
+
+        var policy = f.policy()
+        policy.sources = [.codex]
+        let store = ArchiveLibrary(root: f.directory.appendingPathComponent("local"), home: f.home)
+        let listing = try await store.scan(policy, now: f.now)
+        XCTAssertEqual(Set(listing.candidates.flatMap(\.paths)), Set([f.codex, modern, compressedPath, modern + ".zst"]))
+        let parsed = try XCTUnwrap(listing.candidates.first { $0.paths == [compressedPath] })
+        XCTAssertEqual(parsed.session?.project, "/workspace/harbor")
+        XCTAssertEqual(parsed.session?.title, "Check archived history")
+        XCTAssertNotNil(parsed.session?.started)
+
+        let server = f.directory.appendingPathComponent("remote")
+        let remote = FixtureArchiveRemote(root: server)
+        let backup = try await store.backup(policy, identity: "codex", remote: remote, now: f.now)
+        XCTAssertEqual(backup.uploaded, 4)
+        let manifests = try await remote.manifests()
+        XCTAssertEqual(manifests.filter { $0.filename.hasSuffix(".json") }.count, 2)
+        let recovered = ArchiveLibrary(root: f.directory.appendingPathComponent("recovered"), home: f.home)
+        let added = try await recovered.rebuild(identity: "codex", remote: remote)
+        XCTAssertEqual(added, 4)
+        let rows = try await recovered.records()
+        let row = try XCTUnwrap(rows.first { $0.paths == [compressedPath] })
+        let url = try await recovered.openTemporary(row, remote: remote)
+        XCTAssertEqual(try Data(contentsOf: url), legacyFrame)
+        XCTAssertTrue(String(decoding: try ArchiveSessions.previewPrefix(url, bytes: 512), as: UTF8.self).contains("Check archived history"))
+        try FileManager.default.removeItem(at: local)
+        try await recovered.restore(row, remote: remote)
+        XCTAssertEqual(try Data(contentsOf: local), legacyFrame)
+    }
 }

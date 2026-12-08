@@ -51,6 +51,45 @@ type record struct {
 	WeChatMigration *wechatMigration `json:"wechatMigration,omitempty"`
 }
 
+type manifestFile struct {
+	id              string
+	compressedCodex bool
+}
+
+func parseManifestFile(filename string) (manifestFile, bool) {
+	id, extension, _ := strings.Cut(filename, ".")
+	return manifestFile{id, extension == "codex-zstd"}, archiveUUID.MatchString(id) && (extension == "json" || extension == "codex-zstd")
+}
+
+func (m manifestFile) filename() string {
+	if m.compressedCodex {
+		return m.id + ".codex-zstd"
+	}
+	return m.id + ".json"
+}
+
+func (m manifestFile) slot() string {
+	if m.compressedCodex {
+		return m.filename()
+	}
+	return m.id
+}
+
+func (r record) manifest() manifestFile {
+	return manifestFile{r.ID, r.Source == "codex" && compressedCodex(r.filename())}
+}
+
+func readManifestRecord(data []byte, target string, manifest manifestFile) (record, error) {
+	row, err := parseRecord(data, target, manifest.id)
+	if err != nil {
+		return record{}, err
+	}
+	if row.manifest() != manifest {
+		return record{}, errArchiveChecksum
+	}
+	return row, nil
+}
+
 func parseRecord(data []byte, target, id string) (record, error) {
 	var row record
 	if len(data) >= archiveManifestLimit || json.Unmarshal(data, &row) != nil ||
@@ -139,6 +178,10 @@ func (r record) previewName() string {
 	switch ext {
 	case ".jsonl", ".json":
 		ext = ".txt"
+	case ".zst":
+		if !r.manifest().compressedCodex {
+			return ""
+		}
 	case ".txt", ".pdf", ".csv", ".epub", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
 		".jpeg", ".jpg", ".png", ".heic", ".gif", ".webp", ".mp4", ".mov", ".m4v", ".3gp",
 		".opus", ".m4a", ".aac", ".mp3", ".zip", ".rar", ".7z", ".gz":
@@ -159,6 +202,7 @@ type sourceEntry struct {
 	sessionID  string
 	project    string
 	transcript bool
+	compressed bool
 }
 
 func matchSource(source, filename string) (sourceEntry, bool) {
@@ -210,17 +254,21 @@ func codexEntry(parts []string, ext string) (sourceEntry, bool) {
 	var entry sourceEntry
 	switch parts[0] {
 	case "sessions", "archived_sessions":
-		if ext != ".jsonl" || (parts[0] == "sessions" && (len(parts) != 5 || !codexDates(parts[1:4]))) ||
+		name := parts[len(parts)-1]
+		compressed := compressedCodex(name)
+		if compressed {
+			ext = ".jsonl.zst"
+		}
+		if (ext != ".jsonl" && !compressed) || (parts[0] == "sessions" && (len(parts) != 5 || !codexDates(parts[1:4]))) ||
 			(parts[0] == "archived_sessions" && len(parts) != 2) {
 			return entry, false
 		}
-		name := parts[len(parts)-1]
 		match := rollout.FindStringSubmatch(name[:len(name)-len(ext)])
 		if len(match) != 2 {
 			return entry, false
 		}
 		id, extra, suffix := strings.Cut(match[1], "_")
-		entry = sourceEntry{sessionID: sessionID(id), transcript: true}
+		entry = sourceEntry{sessionID: sessionID(id), transcript: true, compressed: compressed}
 		return entry, entry.sessionID != "" && (!suffix || sessionID(extra) != "")
 	case "generated_images":
 		if len(parts) == 3 && slices.Contains([]string{".png", ".jpg", ".jpeg", ".webp", ".gif"}, ext) {
@@ -228,6 +276,10 @@ func codexEntry(parts []string, ext string) (sourceEntry, bool) {
 		}
 	}
 	return entry, entry.sessionID != ""
+}
+
+func compressedCodex(name string) bool {
+	return strings.HasSuffix(strings.ToLower(name), ".jsonl.zst")
 }
 
 func claudeEntry(parts []string, ext string) (sourceEntry, bool) {

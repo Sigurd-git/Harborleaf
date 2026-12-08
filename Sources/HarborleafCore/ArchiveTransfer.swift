@@ -16,7 +16,7 @@ struct ArchiveTransfer: ArchiveRemote {
 
     private struct Reply: Decodable {
         let code: String
-        let ids: [UUID]?
+        let ids: [String]?
     }
 
     private var byteSink: ArchiveByteSink?
@@ -66,8 +66,11 @@ struct ArchiveTransfer: ArchiveRemote {
         }
     }
 
-    func manifestIDs() async throws -> [UUID] {
-        try await run("list").ids ?? []
+    func manifests() async throws -> [ArchiveManifestFile] {
+        try await run("list-records").ids?.map {
+            guard let manifest = ArchiveManifestFile(filename: $0) else { throw ArchiveError.invalid }
+            return manifest
+        } ?? []
     }
 
     private func run(_ operation: String, path: String? = nil, localPath: String? = nil,

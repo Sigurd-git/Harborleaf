@@ -13,7 +13,8 @@ let package = Package(
         .executable(name: "harborleaf-offline-check", targets: ["HarborleafOfflineCheck"])
     ],
     targets: [
-        .target(name: "HarborleafCore"),
+        .target(name: "CodexZstd", path: "Vendor/zstd", exclude: ["LICENSE", "README.md", "zstddeclib.inc"]),
+        .target(name: "HarborleafCore", dependencies: ["CodexZstd"]),
         .executableTarget(name: "Harborleaf", dependencies: ["HarborleafCore"]),
         .executableTarget(name: "HarborleafCLI", dependencies: ["HarborleafCore"]),
         .executableTarget(name: "HarborleafCheck", dependencies: ["HarborleafCore"]),

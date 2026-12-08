@@ -76,15 +76,17 @@ public actor ArchiveLibrary {
     private func readRecords() throws -> [ArchiveRecord] {
         guard manager.fileExists(atPath: objects.path) else { return [] }
         _ = try ArchiveFiles.directory(objects)
-        return try manager.contentsOfDirectory(at: objects, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
-            .filter { $0.pathExtension == "json" }
+        let rows = try manager.contentsOfDirectory(at: objects, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
+            .filter { ArchiveManifestFile.extensions.contains($0.pathExtension) }
             .map {
                 guard try ArchiveFiles.file($0) != nil else { throw ArchiveError.invalid }
                 let row = try JSONDecoder().decode(ArchiveRecord.self, from: Data(contentsOf: $0))
-                guard $0.deletingPathExtension().lastPathComponent == row.id.uuidString else { throw ArchiveError.invalid }
+                guard $0.lastPathComponent == row.manifest.filename else { throw ArchiveError.invalid }
                 try row.validate(row.target)
                 return row
-            }.sorted { ($0.archived, $0.id.uuidString) > ($1.archived, $1.id.uuidString) }
+            }
+        guard Set(rows.map(\.id)).count == rows.count else { throw ArchiveError.invalid }
+        return rows.sorted { ($0.archived, $0.id.uuidString) > ($1.archived, $1.id.uuidString) }
     }
     public func presence(_ record: ArchiveRecord) -> ArchivePresence {
         do {
@@ -202,7 +204,7 @@ public actor ArchiveLibrary {
         if let match = prior.first(where: { $0.sha256 == sha && $0.bytes == size }) {
             do {
                 _ = try await verifiedObject(sha, sha: sha, size: size, remote: tracked, in: stage)
-                let manifest = try await remote.fetch(manifestPath(match.id), into: stage)
+                let manifest = try await remote.fetch(match.manifest.remotePath, into: stage)
                 guard try sameVersion(readManifest(manifest), match) else { throw ArchiveError.checksum }
                 try checkOriginals(locations, stamp: item.stamp)
                 let entry = Observation(stamp: item.stamp, recordID: match.id)
@@ -224,11 +226,11 @@ public actor ArchiveLibrary {
         let data = try encoder.encode(row), manifest = stage.appendingPathComponent("record")
         try protectedAtomicWrite(data, to: manifest)
         do {
-            try await remote.put(manifest, at: manifestPath(row.id), sha: ArchiveFiles.key(data), size: Int64(data.count))
+            try await remote.put(manifest, at: row.manifest.remotePath, sha: ArchiveFiles.key(data), size: Int64(data.count))
             try insert(row)
         } catch ArchiveError.checksum {
             // A previous attempt may have committed this version before losing its response.
-            let url = try await remote.fetch(manifestPath(row.id), into: stage)
+            let url = try await remote.fetch(row.manifest.remotePath, into: stage)
             let committed = try readManifest(url)
             guard sameVersion(committed, row) else { throw ArchiveError.checksum }
             try insert(committed)
@@ -249,18 +251,18 @@ public actor ArchiveLibrary {
         var rows = try readRecords().filter { $0.target == identity }
         var existing = Set(rows.map(\.id))
         let previous = ArchiveRecord.galleryEntries(rows).count
-        let ids: [UUID]
-        do { ids = try await remote.manifestIDs() }
+        let manifests: [ArchiveManifestFile]
+        do { manifests = try await remote.manifests() }
         catch ArchiveError.missing { return 0 }
         catch ArchiveError.response(_, 404) { return 0 }
-        for id in ids where !existing.contains(id) {
-            let url = try await remote.fetch(manifestPath(id), into: stage)
+        for manifest in manifests where !existing.contains(manifest.id) {
+            let url = try await remote.fetch(manifest.remotePath, into: stage)
             defer { try? manager.removeItem(at: url) }
             let row = try readManifest(url)
             try row.validate(identity)
-            guard row.id == id else { throw ArchiveError.invalid }
+            guard row.manifest == manifest else { throw ArchiveError.invalid }
             try insert(row)
-            existing.insert(id)
+            existing.insert(manifest.id)
             rows.append(row)
         }
         return max(0, ArchiveRecord.galleryEntries(rows).count - previous)
@@ -276,7 +278,7 @@ public actor ArchiveLibrary {
         // Preview shares the cache lock with cleanup, so it can read that object while a backup runs.
         let lock = try lockFile(".preview-lock")
         defer { _ = close(lock) }
-        let manifest = objects.appendingPathComponent(row.id.uuidString + ".json")
+        let manifest = objects.appendingPathComponent(row.manifest.filename)
         guard try ArchiveFiles.file(manifest) != nil, try sameVersion(readManifest(manifest), row) else { throw ArchiveError.missing }
         let folder = cache.appendingPathComponent(row.id.uuidString, isDirectory: true)
         let target = folder.appendingPathComponent(row.filename)
@@ -296,7 +298,7 @@ public actor ArchiveLibrary {
     public func cachedPreview(_ row: ArchiveRecord, policy: ArchivePolicy, profile: ConnectionProfile) throws -> URL? {
         guard policy.connectionID == profile.id else { throw ArchiveError.invalid }
         try row.validate(row.target)
-        let manifest = objects.appendingPathComponent(row.id.uuidString + ".json")
+        let manifest = objects.appendingPathComponent(row.manifest.filename)
         guard try ArchiveFiles.file(manifest) != nil, try readManifest(manifest) == row else { return nil }
         let folder = cache.appendingPathComponent(row.id.uuidString, isDirectory: true)
         guard try destinationParent(of: folder.appendingPathComponent(row.filename)) else { return nil }
@@ -314,7 +316,7 @@ public actor ArchiveLibrary {
                           render: @Sendable (URL) async throws -> Data?) async throws -> Data? {
         guard policy.connectionID == profile.id else { throw ArchiveError.invalid }
         try row.validate(row.target)
-        let manifest = objects.appendingPathComponent(row.id.uuidString + ".json")
+        let manifest = objects.appendingPathComponent(row.manifest.filename)
         guard try ArchiveFiles.file(manifest) != nil, try sameVersion(readManifest(manifest), row) else { return nil }
         let target = thumbnails.appendingPathComponent(row.id.uuidString + ".png")
         if try destinationParent(of: target), let stamp = try ArchiveFiles.file(target), stamp.size <= 2 * 1_048_576 {
@@ -384,9 +386,9 @@ public actor ArchiveLibrary {
             guard UUID(uuidString: folder.lastPathComponent) != nil, values.isDirectory == true, values.isSymbolicLink != true,
                   let date = values.contentModificationDate, now.timeIntervalSince(date) >= Double(hours) * 3600,
                   let id = UUID(uuidString: folder.lastPathComponent) else { continue }
-            let manifest = objects.appendingPathComponent(id.uuidString + ".json")
-            guard try ArchiveFiles.file(manifest) != nil else { continue }
-            let row = try JSONDecoder().decode(ArchiveRecord.self, from: Data(contentsOf: manifest))
+            let names = ArchiveManifestFile.extensions.map { objects.appendingPathComponent(id.uuidString + "." + $0) }
+            guard let manifest = try names.first(where: { try ArchiveFiles.file($0) != nil }) else { continue }
+            let row = try readManifest(manifest)
             try row.validate(row.target)
             let files = try manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
             // If a viewer or the user edited or added anything, leave it alone.
@@ -653,7 +655,7 @@ public actor ArchiveLibrary {
         let stage = try workingDirectory()
         defer { try? manager.removeItem(at: stage) }
         let download = try await verifiedObject(row.sha256, sha: row.sha256, size: row.bytes, remote: remote, in: stage)
-        let remoteManifest = try await remote.fetch(manifestPath(original.id), into: stage)
+        let remoteManifest = try await remote.fetch(original.manifest.remotePath, into: stage)
         guard try sameVersion(readManifest(remoteManifest), original)
         else { throw ArchiveError.checksum }
         if row.id != original.id {
@@ -856,7 +858,7 @@ public actor ArchiveLibrary {
     }
     private func insert(_ row: ArchiveRecord) throws {
         try row.validate(row.target)
-        let file = objects.appendingPathComponent(row.id.uuidString + ".json")
+        let file = objects.appendingPathComponent(row.manifest.filename)
         if try ArchiveFiles.file(file) != nil {
             guard try JSONDecoder().decode(ArchiveRecord.self, from: Data(contentsOf: file)) == row else { throw ArchiveError.conflict }
         } else { try protectedAtomicWrite(encoder.encode(row), to: file) }
@@ -919,7 +921,7 @@ public actor ArchiveLibrary {
         guard data.count < 1_048_576 else { throw ArchiveError.invalid }
         let file = stage.appendingPathComponent("migration-record")
         try protectedAtomicWrite(data, to: file)
-        let path = manifestPath(row.id)
+        let path = row.manifest.remotePath
         var writeError: Error?
         do { try await remote.put(file, at: path, sha: ArchiveFiles.key(data), size: Int64(data.count)) }
         catch { writeError = error }
@@ -934,7 +936,6 @@ public actor ArchiveLibrary {
         try insert(committed)
     }
     private func objectPath(_ sha: String) -> String { "objects/" + sha + ".bin" }
-    private func manifestPath(_ id: UUID) -> String { "records/" + id.uuidString + ".json" }
     private func verifiedObject(_ id: String, sha: String, size: Int64, remote: any ArchiveRemote, in stage: URL) async throws -> URL {
         let url = try await remote.fetch(objectPath(id), into: stage)
         guard try ArchiveFiles.digest(url) == (sha, size) else { throw ArchiveError.checksum }

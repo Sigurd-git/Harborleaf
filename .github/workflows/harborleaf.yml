@@ -58,7 +58,7 @@ jobs:
           HARBORLEAF_REAL_FIXTURE=1 ssh-agent go test -p 1 -mod=readonly "${image_kernel_flags[@]}" ./...
       - name: Test attachment archive actions
         if: ${{ inputs.gallery_only }}
-        run: swift test --filter AttachmentArchiveTests
+        run: swift test --filter 'AttachmentArchiveTests|ArchiveSessionTests'
       - name: Build and verify install archives
         if: ${{ !inputs.gallery_only }}
         run: |

@@ -3,6 +3,7 @@
 package attachmentarchive
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -146,11 +147,16 @@ func (l library) load(id string) (record, error) {
 	if !archiveUUID.MatchString(id) {
 		return record{}, errArchiveRequest
 	}
-	data, err := readLocal(l.root, l.dir("records/"+id+".json"), archiveManifestLimit)
+	manifest := manifestFile{id: id}
+	data, err := readLocal(l.root, l.dir("records/"+manifest.filename()), archiveManifestLimit)
+	if errors.Is(err, fs.ErrNotExist) {
+		manifest.compressedCodex = true
+		data, err = readLocal(l.root, l.dir("records/"+manifest.filename()), archiveManifestLimit)
+	}
 	if err != nil {
 		return record{}, err
 	}
-	return parseRecord(data, l.dest.identity, id)
+	return readManifestRecord(data, l.dest.identity, manifest)
 }
 
 func (l library) recordIDs(ctx context.Context) ([]string, error) {
@@ -166,8 +172,8 @@ func (l library) recordIDs(ctx context.Context) ([]string, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if id, ok := strings.CutSuffix(item.Name(), ".json"); ok && archiveUUID.MatchString(id) {
-			ids = append(ids, id)
+		if manifest, ok := parseManifestFile(item.Name()); ok {
+			ids = append(ids, manifest.id)
 		}
 	}
 	return ids, nil
@@ -268,7 +274,7 @@ func (l library) insert(row record) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	err = saveLocal(l.root, l.dir("records/"+row.ID+".json"), data, false)
+	err = saveLocal(l.root, l.dir("records/"+row.manifest().filename()), data, false)
 	if errors.Is(err, fs.ErrExist) {
 		current, err := l.load(row.ID)
 		if err != nil {
@@ -288,7 +294,7 @@ func (l library) rebuild(ctx context.Context, result *Result) error {
 		return err
 	}
 	defer backend.Close()
-	ids, err := l.dest.manifestIDs(ctx, backend)
+	manifests, err := l.dest.manifests(ctx, backend)
 	if errors.Is(err, remote.ErrNotFound) {
 		return nil
 	}
@@ -296,15 +302,15 @@ func (l library) rebuild(ctx context.Context, result *Result) error {
 		return err
 	}
 	var previous, rows []record
-	for _, id := range ids {
-		if row, err := l.load(id); err == nil {
+	for _, manifest := range manifests {
+		if row, err := l.load(manifest.id); err == nil {
 			previous = append(previous, row)
 			rows = append(rows, row)
 			continue
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		row, err := l.dest.readManifest(ctx, backend, id)
+		row, err := l.dest.readManifest(ctx, backend, manifest)
 		if errors.Is(err, errArchiveChecksum) || errors.Is(err, remote.ErrNotFound) {
 			result.Skipped++
 			continue
@@ -334,31 +340,62 @@ func (l library) preview(ctx context.Context, id string) (string, error) {
 		return "", errPreviewType
 	}
 	target := l.dir(path.Join("previews", id, name))
-	absolute := filepath.Join(l.root.Name(), filepath.FromSlash(target))
+	if err := l.cachePreview(ctx, target, row); err != nil {
+		return "", err
+	}
+	if row.manifest().compressedCodex {
+		file, err := regularFile(l.root, target)
+		if err != nil {
+			return "", err
+		}
+		defer file.Close()
+		const maximum = 2 << 20
+		text, err := codexPrefix(ctx, file, maximum+1)
+		if err != nil {
+			return "", errArchiveChecksum
+		}
+		if len(text) > maximum {
+			length := bytes.LastIndexByte(text[:maximum], '\n') + 1
+			text = append(text[:length], "\n[Excerpt from the beginning of the archived session]\n"...)
+		}
+		target = path.Join(path.Dir(target), "preview.txt")
+		if err := saveLocal(l.root, target, text, false); errors.Is(err, fs.ErrExist) {
+			previous, err := readLocal(l.root, target, int64(len(text))+1)
+			if err != nil || !bytes.Equal(previous, text) {
+				return "", errArchiveChecksum
+			}
+		} else if err != nil {
+			return "", err
+		}
+	}
+	return filepath.Join(l.root.Name(), filepath.FromSlash(target)), nil
+}
+
+func (l library) cachePreview(ctx context.Context, target string, row record) error {
 	if err := verifyLocal(ctx, l.root, target, row); !errors.Is(err, fs.ErrNotExist) {
-		return absolute, err
+		return err
 	}
 	backend, err := remote.New(ctx, l.dest.config)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer backend.Close()
 	file, temporary, err := stagingFile(l.root, path.Dir(target))
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer l.root.Remove(temporary)
 	readErr := l.dest.readObject(ctx, backend, row, file)
 	if err := errors.Join(readErr, file.Close()); err != nil {
-		return "", err
+		return err
 	}
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return err
 	}
 	if err := l.root.Link(temporary, target); err != nil && !errors.Is(err, fs.ErrExist) {
-		return "", err
+		return err
 	}
-	return absolute, verifyLocal(ctx, l.root, target, row)
+	return verifyLocal(ctx, l.root, target, row)
 }
 
 func verifyLocal(ctx context.Context, root *os.Root, name string, row record) error {

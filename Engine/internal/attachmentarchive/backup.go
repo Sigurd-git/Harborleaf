@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Sigurd-git/harborleaf/engine/internal/remote"
+	"github.com/klauspost/compress/zstd"
 )
 
 type candidate struct {
@@ -113,17 +114,27 @@ func readSession(ctx context.Context, root *os.Root, source string, item candida
 		return nil, err
 	}
 	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(cancelReader{ctx, file}, 1<<20))
+	var data []byte
+	if item.kind.compressed {
+		data, err = codexPrefix(ctx, file, 1<<20)
+	} else {
+		data, err = io.ReadAll(io.LimitReader(cancelReader{ctx, file}, 1<<20))
+	}
 	if err != nil {
 		return nil, err
 	}
+	if source == "codex" {
+		first, _, _ := bytes.Cut(data, []byte{'\n'})
+		data = bytes.TrimPrefix(first, []byte{0xef, 0xbb, 0xbf})
+	}
 	for line := range bytes.SplitSeq(data, []byte{'\n'}) {
 		var entry struct {
-			Type      string `json:"type"`
-			SessionID string `json:"sessionId"`
-			Project   string `json:"cwd"`
-			Title     string `json:"customTitle"`
-			Timestamp string `json:"timestamp"`
+			Type      json.RawMessage `json:"type"`
+			ID        string          `json:"id"`
+			SessionID string          `json:"sessionId"`
+			Project   string          `json:"cwd"`
+			Title     string          `json:"customTitle"`
+			Timestamp string          `json:"timestamp"`
 			Payload   struct {
 				ID        string `json:"id"`
 				Project   string `json:"cwd"`
@@ -134,12 +145,19 @@ func readSession(ctx context.Context, root *os.Root, source string, item candida
 			continue
 		}
 		if source == "codex" {
-			if entry.Type != "session_meta" || sessionID(entry.Payload.ID) != item.kind.sessionID {
+			switch string(entry.Type) {
+			case `"session_meta"`:
+				entry.SessionID, entry.Project = entry.Payload.ID, entry.Payload.Project
+				if entry.Payload.Timestamp != "" {
+					entry.Timestamp = entry.Payload.Timestamp
+				}
+			case "":
+				if _, err := time.Parse(time.RFC3339Nano, entry.Timestamp); err != nil {
+					return nil, nil
+				}
+				entry.SessionID = entry.ID
+			default:
 				return nil, nil
-			}
-			entry.SessionID, entry.Project = entry.Payload.ID, entry.Payload.Project
-			if entry.Payload.Timestamp != "" {
-				entry.Timestamp = entry.Payload.Timestamp
 			}
 		}
 		if sessionID(entry.SessionID) != item.kind.sessionID {
@@ -159,6 +177,16 @@ func readSession(ctx context.Context, root *os.Root, source string, item candida
 		return result, nil
 	}
 	return nil, nil
+}
+
+func codexPrefix(ctx context.Context, file io.Reader, limit int64) ([]byte, error) {
+	input := io.LimitReader(cancelReader{ctx, file}, 4<<20)
+	decoder, err := zstd.NewReader(input, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxWindow(64<<20), zstd.WithDecoderMaxMemory(64<<20))
+	if err != nil {
+		return nil, err
+	}
+	defer decoder.Close()
+	return io.ReadAll(io.LimitReader(cancelReader{ctx, decoder}, limit))
 }
 
 func clean(value string, size int) string {
@@ -318,12 +346,12 @@ func (l library) publish(ctx context.Context, backend remote.Backend, row record
 	if err := errors.Join(writeErr, file.Close()); err != nil {
 		return false, err
 	}
-	name := "records/" + row.ID + ".json"
+	name := "records/" + row.manifest().filename()
 	if err := l.dest.put(ctx, backend, name, filepath.Join(l.root.Name(), filepath.FromSlash(temporary)), sum(data), int64(len(data))); err != nil {
 		if !errors.Is(err, errArchiveChecksum) {
 			return false, err
 		}
-		previous, fetchErr := l.dest.readManifest(ctx, backend, row.ID)
+		previous, fetchErr := l.dest.readManifest(ctx, backend, row.manifest())
 		if fetchErr != nil {
 			return false, fetchErr
 		}

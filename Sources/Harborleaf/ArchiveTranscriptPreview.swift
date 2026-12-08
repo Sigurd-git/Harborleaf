@@ -16,10 +16,8 @@ struct ArchiveTranscript: Identifiable, Sendable {
     let partial: Bool
 
     static func read(_ url: URL, row: ArchiveRecord) throws -> ArchiveTranscript {
-        let file = try FileHandle(forReadingFrom: url)
-        defer { try? file.close() }
         let maximum = 2 * 1_048_576
-        let data = try file.read(upToCount: maximum + 1) ?? Data()
+        let data = try ArchiveSessions.previewPrefix(url, bytes: maximum + 1)
         let cropped = data.count > maximum
         var lines = data.prefix(maximum).split(separator: 0x0A)
         if cropped, data[maximum - 1] != 0x0A, !lines.isEmpty { lines.removeLast() }
@@ -48,6 +46,7 @@ struct ArchiveTranscript: Identifiable, Sendable {
            let payload = object["payload"] as? [String: Any], [nil, "message"].contains(payload["type"] as? String) {
             return payload
         }
+        if source == .codex, object["type"] as? String == "message" { return object }
         if source == .claudeCode, let type = object["type"] as? String, type == "user" || type == "assistant" {
             return object["message"] as? [String: Any]
         }

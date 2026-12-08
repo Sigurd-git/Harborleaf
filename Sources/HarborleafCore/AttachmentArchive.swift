@@ -150,6 +150,9 @@ public struct ArchiveRecord: Codable, Identifiable, Equatable, Sendable {
     public internal(set) var session: ArchiveSessionMetadata? = nil
     var wechatMigration: WeChatArchiveMigration? = nil
     package var hasWeChatMigration: Bool { wechatMigration != nil }
+    var manifest: ArchiveManifestFile {
+        ArchiveManifestFile(id: id, compressedCodex: source == .codex && paths.first.map(ArchiveSessionPath.isCompressed) == true)
+    }
     public var modified: Date { stamp.date }
     public var filename: String { ArchiveFiles.name(paths) }
     public var media: ArchiveMedia { paths.first.map(source.media) ?? .document }
@@ -185,6 +188,27 @@ public struct ArchiveRecord: Codable, Identifiable, Equatable, Sendable {
                   paths.allSatisfy({ ArchiveFiles.parts($0).flatMap { ArchiveSessionPath($0, source: source) } == firstPath })
             else { throw ArchiveError.invalid }
         } else if session != nil { throw ArchiveError.invalid }
+    }
+}
+
+struct ArchiveManifestFile: Hashable {
+    static let extensions = ["json", "codex-zstd"]
+    let id: UUID
+    let compressedCodex: Bool
+    var filename: String { id.uuidString + (compressedCodex ? ".codex-zstd" : ".json") }
+    var remotePath: String { "records/" + filename }
+
+    init(id: UUID, compressedCodex: Bool) {
+        self.id = id
+        self.compressedCodex = compressedCodex
+    }
+
+    init?(filename: String) {
+        // Older apps list only .json manifests. Keep new path types out of their catalog.
+        let name = filename as NSString
+        guard Self.extensions.contains(name.pathExtension),
+              let id = UUID(uuidString: name.deletingPathExtension), id.uuidString == name.deletingPathExtension else { return nil }
+        self.init(id: id, compressedCodex: name.pathExtension == "codex-zstd")
     }
 }
 

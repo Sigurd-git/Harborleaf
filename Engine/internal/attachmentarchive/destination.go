@@ -150,27 +150,27 @@ func (d destination) prepare(ctx context.Context, backend remote.Backend) error 
 	return nil
 }
 
-func (d destination) manifestIDs(ctx context.Context, backend remote.Backend) ([]string, error) {
+func (d destination) manifests(ctx context.Context, backend remote.Backend) ([]manifestFile, error) {
 	if !d.dav() {
-		return listArchiveManifests(ctx, backend, d.base)
+		return listArchiveManifests(ctx, backend, d.base, true)
 	}
 	entries, err := backend.List(ctx, path.Join(d.base, "records"))
 	if err != nil {
 		return nil, err
 	}
-	var ids []string
+	var manifests []manifestFile
 	for _, entry := range entries {
-		if id, ok := strings.CutSuffix(path.Base(entry.Path), ".json"); ok && !entry.IsDir && archiveUUID.MatchString(id) {
-			ids = append(ids, id)
+		if manifest, ok := parseManifestFile(path.Base(entry.Path)); ok && !entry.IsDir {
+			manifests = append(manifests, manifest)
 		}
 	}
-	return ids, nil
+	return manifests, nil
 }
 
-func (d destination) readManifest(ctx context.Context, backend remote.Backend, id string) (record, error) {
+func (d destination) readManifest(ctx context.Context, backend remote.Backend, manifest manifestFile) (record, error) {
 	var data []byte
 	if d.dav() {
-		input, err := backend.Open(ctx, path.Join(d.base, "records", id+".json"), 0, -1)
+		input, err := backend.Open(ctx, path.Join(d.base, "records", manifest.filename()), 0, -1)
 		if err != nil {
 			return record{}, err
 		}
@@ -180,7 +180,7 @@ func (d destination) readManifest(ctx context.Context, backend remote.Backend, i
 			return record{}, err
 		}
 	} else {
-		entry, err := readArchiveSlot(ctx, backend, path.Join(d.base, "records", id), "")
+		entry, err := readArchiveSlot(ctx, backend, path.Join(d.base, "records", manifest.slot()), "")
 		if err != nil {
 			return record{}, err
 		}
@@ -190,7 +190,7 @@ func (d destination) readManifest(ctx context.Context, backend remote.Backend, i
 		}
 		data = content.Bytes()
 	}
-	return parseRecord(data, d.identity, id)
+	return readManifestRecord(data, d.identity, manifest)
 }
 
 func (d destination) readObject(ctx context.Context, backend remote.Backend, row record, output io.Writer) error {

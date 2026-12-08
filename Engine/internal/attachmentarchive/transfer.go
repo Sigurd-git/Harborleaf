@@ -150,8 +150,21 @@ func runArchiveTransfer(ctx context.Context, request archiveTransferRequest) ([]
 			}
 		}
 		return nil, nil
-	case "list":
-		return listArchiveManifests(ctx, backend, base)
+	case "list", "list-records":
+		includeCompressed := request.Operation == "list-records"
+		manifests, err := listArchiveManifests(ctx, backend, base, includeCompressed)
+		if err != nil {
+			return nil, err
+		}
+		var names []string
+		for _, manifest := range manifests {
+			if includeCompressed {
+				names = append(names, manifest.filename())
+			} else {
+				names = append(names, manifest.id)
+			}
+		}
+		return names, nil
 	case "put", "fetch":
 		slot, objectHash, err := archiveSlot(base, request.Path)
 		if err != nil || !filepath.IsAbs(request.LocalPath) || strings.ContainsRune(request.LocalPath, 0) {
@@ -204,9 +217,8 @@ func archiveSlot(base, name string) (string, string, error) {
 			return path.Join(base, group, hash[:2], hash), hash, nil
 		}
 	case "records":
-		id, ok := strings.CutSuffix(leaf, ".json")
-		if ok && archiveUUID.MatchString(id) {
-			return path.Join(base, group, id), "", nil
+		if manifest, ok := parseManifestFile(leaf); ok {
+			return path.Join(base, group, manifest.slot()), "", nil
 		}
 	}
 	return "", "", errArchiveRequest
@@ -329,23 +341,31 @@ func archiveManifestVersion(ctx context.Context, backend remote.Backend, commit 
 	return json.Marshal(fields)
 }
 
-func listArchiveManifests(ctx context.Context, backend remote.Backend, base string) ([]string, error) {
+func listArchiveManifests(ctx context.Context, backend remote.Backend, base string, includeCompressed bool) ([]manifestFile, error) {
 	entries, err := listArchiveFolder(ctx, backend, path.Join(base, "records"))
 	if err != nil {
 		return nil, err
 	}
-	var result []string
+	var result []manifestFile
 	for _, entry := range entries {
-		id := path.Base(entry.Path)
-		if !entry.IsDir || !archiveUUID.MatchString(id) {
+		name := path.Base(entry.Path)
+		if !entry.IsDir {
 			continue
+		}
+		manifest := manifestFile{id: name}
+		if !archiveUUID.MatchString(name) {
+			parsed, ok := parseManifestFile(name)
+			if !includeCompressed || !ok || !parsed.compressedCodex {
+				continue
+			}
+			manifest = parsed
 		}
 		if _, err := readArchiveSlot(ctx, backend, entry.Path, ""); errors.Is(err, remote.ErrNotFound) {
 			continue
 		} else if err != nil {
 			return nil, err
 		}
-		result = append(result, id)
+		result = append(result, manifest)
 	}
 	return result, nil
 }
