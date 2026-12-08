@@ -3,17 +3,17 @@
   <channel>
     <title>Harborleaf</title>
     <item>
-      <title>Harborleaf 0.2.38</title>
-      <pubDate>Tue, 08 Dec 2026 10:59:59 GMT</pubDate>
-      <sparkle:version>44</sparkle:version>
-      <sparkle:shortVersionString>0.2.38</sparkle:shortVersionString>
+      <title>Harborleaf 0.2.39</title>
+      <pubDate>Tue, 08 Dec 2026 15:43:17 GMT</pubDate>
+      <sparkle:version>45</sparkle:version>
+      <sparkle:shortVersionString>0.2.39</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
       <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-      <enclosure url="https://github.com/Sigurd-git/Harborleaf/releases/download/v0.2.38/Harborleaf-0.2.38-arm64-local.dmg" length="57257317" type="application/octet-stream" sparkle:edSignature="LJA66b0MTzlhxUO4AedJvXgoo5bAQS4ye89S0ONhSaaU642aM1UPQDtsAl0HN7SOCGIdC+bmCLGviuqcHWPuCA==" />
+      <enclosure url="https://github.com/Sigurd-git/Harborleaf/releases/download/v0.2.39/Harborleaf-0.2.39-arm64-local.dmg" length="57291399" type="application/octet-stream" sparkle:edSignature="AVPXO39/rf1cgA13GdEEjD+rK40fJ6LjEK3IdnOaljd7CbGXwvlJCJ0SWITgZnoBpMvU/8dBcFhSQZ69E/uvCQ==" />
     </item>
   </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: 8ToZiTXjuyShffajwBZVfzCeNspTdodm+egwcziwXBlKtCS6X1YWNwmfJanQCaSc8V8KylqOUDp5IB3q1cH6CA==
+edSignature: ezf5oQpYlmJYJfeGaSAlvoMdFyy7qKcxfgNK0sDIq0XTwKRERogYG18KIP3IlcdeI6KDRT3xUQMQ3U0z5vTBCA==
 length: 853
 -->
