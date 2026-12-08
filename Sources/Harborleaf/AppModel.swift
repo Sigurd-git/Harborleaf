@@ -94,6 +94,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var trashErrors: [UUID: String] = [:]
 
     let paths: AppPaths
+    lazy var archives = ArchiveController(paths: paths)
     let settings = AppSettings()
     private let finderBridge: FinderBridge
     private var manualEjections: Set<UUID> = []
@@ -106,6 +107,7 @@ final class AppModel: ObservableObject {
     private let secrets = SecretStore()
     private var startupTask: Task<Void, Never>?
     private var pollTask: Task<Void, Never>?
+    private var archiveTask: Task<Void, Never>?
     private var terminationTask: Task<Void, Never>?
     private var terminationNotice: NSAlert?
     private var started = false
@@ -307,6 +309,12 @@ final class AppModel: ObservableObject {
             profiles = try ProfileStore(paths: paths).load()
             storageReady = true
             selection = profiles.first?.id
+            archiveTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    if let self, !self.quitting { await self.archives.tick(self.profiles) }
+                    try? await Task.sleep(for: .seconds(60))
+                }
+            }
             if profiles.isEmpty, !UserDefaults.standard.bool(forKey: "welcomeGuideSeen") { showingGuide = true }
         } catch {
             showError(L("连接文件未载入"), error)
@@ -1217,6 +1225,10 @@ final class AppModel: ObservableObject {
             terminationAlert(L("请先等当前操作完成，或关闭编辑窗口，再退出 Harborleaf。还没上传的文件会继续上传。"))
             return .terminateCancel
         }
+        if archives.busy {
+            terminationAlert(L("附件归档正在运行。请等它完成再退出。"))
+            return .terminateCancel
+        }
         // No live engine work can start during this synchronous main-actor check.
         if sessionIDs.isEmpty && !snapshots.values.contains(where: { $0.hasPendingWrites || [.mounted, .connecting, .draining, .recovering].contains($0.phase) }) {
             do {
@@ -1226,6 +1238,7 @@ final class AppModel: ObservableObject {
                         throw HarborleafError.pending(L("\(profile.name) 还有文件没上传。请先连接并等上传完成，再退出。"))
                     }
                 }
+                archiveTask?.cancel()
                 return .terminateNow
             } catch {
                 // A pending cache with no engine session cannot be drained by quitting.
@@ -1247,6 +1260,7 @@ final class AppModel: ObservableObject {
                 self.terminationAlert(failure + L("\n\n请按上述原因处理后重试退出。"), retry: true)
             } else {
                 self.pollTask?.cancel()
+                self.archiveTask?.cancel()
                 application.reply(toApplicationShouldTerminate: true)
             }
         }

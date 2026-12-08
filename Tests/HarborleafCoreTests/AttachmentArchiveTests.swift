@@ -1,0 +1,238 @@
+import Darwin
+import Foundation
+import XCTest
+@testable import HarborleafCore
+
+final class AttachmentArchiveTests: XCTestCase {
+    private struct Fixture {
+        let root: URL
+        var home: URL { root.appendingPathComponent("home") }
+        var rootStore: URL { root.appendingPathComponent("store") }
+        let now = Date()
+        let image = "test-account/msg/attach/test-chat/2026-01/Img/test.dat"
+        let imageHD = "test-account/msg/attach/test-chat/2026-01/Img/test_h.dat"
+        let video = "test-chat@lid/2/8/video.mp4"
+        func file(_ source: ArchiveSource, _ path: String) -> URL { source.root(home).appendingPathComponent(path) }
+        func make(_ source: ArchiveSource, _ path: String, _ bytes: String) throws {
+            let file = file(source, path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(bytes.utf8).write(to: file)
+            try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-100 * 86_400)], ofItemAtPath: file.path)
+        }
+        func cleanup() { try? FileManager.default.removeItem(at: root) }
+        init() throws {
+            root = FileManager.default.temporaryDirectory.appendingPathComponent("HLArchiveTests-" + UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        }
+        func rule() -> ArchivePolicy {
+            var rule = ArchivePolicy()
+            rule.connectionID = UUID()
+            rule.sources = [.wechat, .whatsapp]
+            rule.minimumMiB = 0
+            return rule
+        }
+    }
+
+    func testScanGroupsOriginalsAndIgnoresDatabasesThumbnailsAndSymlinks() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        try f.make(.wechat, f.image, "image bytes")
+        try FileManager.default.linkItem(at: f.file(.wechat, f.image), to: f.file(.wechat, f.imageHD))
+        try f.make(.wechat, "test-account/msg/attach/test-chat/2026-01/Img/test_t.dat", "thumb")
+        try f.make(.wechat, "test-account/msg/db/store.sqlite", "database")
+        try f.make(.whatsapp, f.video, "video bytes")
+        try FileManager.default.createSymbolicLink(at: f.file(.whatsapp, "test-chat@lid/2/8/link.pdf"), withDestinationURL: f.file(.whatsapp, f.video))
+        let lib = ArchiveLibrary(root: f.rootStore, home: f.home)
+        let result = try await lib.scan(f.rule(), now: f.now)
+        XCTAssertEqual(result.candidates.count, 2)
+        XCTAssertEqual(result.candidates.first { $0.source == .wechat }?.paths, [f.image, f.imageHD])
+        XCTAssertTrue(result.issues.isEmpty)
+        var videoOnly = f.rule()
+        videoOnly.media = [.video]
+        let movies = try await lib.scan(videoOnly, now: f.now)
+        XCTAssertEqual(movies.candidates.map(\.filename), ["video.mp4"])
+    }
+
+    func testIncrementalRebuildExpiryAndRestoreDoNotOverwrite() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        try f.make(.wechat, f.image, "actual image bytes")
+        try FileManager.default.linkItem(at: f.file(.wechat, f.image), to: f.file(.wechat, f.imageHD))
+        try f.make(.whatsapp, f.video, "same bytes")
+        try f.make(.whatsapp, "test-chat@lid/2/8/copy.mp4", "same bytes")
+        let remote = FixtureArchiveRemote(root: f.root.appendingPathComponent("remote"))
+        let lib = ArchiveLibrary(root: f.rootStore, home: f.home)
+        let rule = f.rule()
+        let first = try await lib.backup(rule, identity: "test-target", remote: remote, now: f.now)
+        XCTAssertEqual(first.uploaded, 3)
+        let count = await remote.objectCount()
+        XCTAssertEqual(count, 2)
+        let second = try await lib.backup(rule, identity: "test-target", remote: remote, now: f.now)
+        XCTAssertEqual(second.uploaded, 0)
+        XCTAssertEqual(second.unchanged, 3)
+        let portable = ArchiveLibrary(root: f.root.appendingPathComponent("fresh"), home: f.home)
+        let rebuilt = try await portable.rebuild(identity: "test-target", remote: remote)
+        XCTAssertEqual(rebuilt, 3)
+        let rows = try await portable.records()
+        XCTAssertTrue(rows.contains { $0.matches("video whatsapp") })
+        let image = try XCTUnwrap(rows.first { $0.source == .wechat })
+        let download = try await portable.openTemporary(image, remote: remote, now: f.now)
+        XCTAssertEqual(try Data(contentsOf: download), Data("actual image bytes".utf8))
+        try await portable.trimCache(hours: 1, now: f.now.addingTimeInterval(3601))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: download.path))
+        try FileManager.default.removeItem(at: f.file(.wechat, f.image))
+        try FileManager.default.removeItem(at: f.file(.wechat, f.imageHD))
+        try Data("different file".utf8).write(to: f.file(.wechat, f.imageHD))
+        do { try await portable.restore(image, remote: remote); XCTFail("Must protect conflicting file") }
+        catch ArchiveError.conflict {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.file(.wechat, f.image).path))
+        XCTAssertEqual(try Data(contentsOf: f.file(.wechat, f.imageHD)), Data("different file".utf8))
+        try FileManager.default.removeItem(at: f.file(.wechat, f.imageHD))
+        try await portable.restore(image, remote: remote)
+        let a = try XCTUnwrap(ArchiveFiles.file(f.file(.wechat, f.image)))
+        let b = try XCTUnwrap(ArchiveFiles.file(f.file(.wechat, f.imageHD)))
+        XCTAssertEqual(a.key, b.key)
+        XCTAssertEqual(a.links, 2)
+        XCTAssertEqual(try Data(contentsOf: f.file(.wechat, f.image)), Data("actual image bytes".utf8))
+    }
+
+    func testReleaseRequiresHealthyCopiesNoUnknownLinksAndAQuietApp() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        try f.make(.wechat, f.image, "original")
+        let unknown = f.home.appendingPathComponent("outside-scan")
+        try FileManager.default.linkItem(at: f.file(.wechat, f.image), to: unknown)
+        try f.make(.whatsapp, f.video, "movie")
+        let remote = FixtureArchiveRemote(root: f.root.appendingPathComponent("remote"))
+        let lib = ArchiveLibrary(root: f.rootStore, home: f.home)
+        _ = try await lib.backup(f.rule(), identity: "test-target", remote: remote, now: f.now)
+        let rows = try await lib.records()
+        let image = try XCTUnwrap(rows.first { $0.source == .wechat })
+        let movie = try XCTUnwrap(rows.first { $0.source == .whatsapp })
+        let external = f.root.appendingPathComponent("external-fixture")
+        try FileManager.default.createDirectory(at: external, withIntermediateDirectories: false)
+        do { _ = try await lib.release(image, remote: remote, external: external, canRelease: { true }, checkExternal: false); XCTFail("Unknown link") }
+        catch ArchiveError.changed {}
+        do { _ = try await lib.release(movie, remote: remote, external: external, canRelease: { false }, checkExternal: false); XCTFail("App still open") }
+        catch ArchiveError.changed {}
+        do { _ = try await lib.release(movie, remote: remote, external: external, canRelease: { true }); XCTFail("Not an independent drive") }
+        catch ArchiveError.independentCopy {}
+        await remote.corruptObject(movie.sha256)
+        do { _ = try await lib.release(movie, remote: remote, external: external, canRelease: { true }, checkExternal: false); XCTFail("Remote is corrupt") }
+        catch ArchiveError.checksum {}
+        XCTAssertEqual(try Data(contentsOf: f.file(.whatsapp, f.video)), Data("movie".utf8))
+        await remote.corruptObject(movie.sha256, with: "movie")
+        _ = try await lib.release(movie, remote: remote, external: external, canRelease: { true }, checkExternal: false)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.file(.whatsapp, f.video).path))
+        let backup = external.appendingPathComponent("Harborleaf-Archive/\(movie.id.uuidString)/attachment")
+        XCTAssertEqual(try Data(contentsOf: backup), Data("movie".utf8))
+        try await lib.restore(movie, remote: remote)
+        XCTAssertEqual(try Data(contentsOf: f.file(.whatsapp, f.video)), Data("movie".utf8))
+    }
+
+    func testInterruptedReleaseReturnsItsHeldOriginalWithoutNetworkReads() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        try f.make(.wechat, f.image, "original")
+        try FileManager.default.linkItem(at: f.file(.wechat, f.image), to: f.file(.wechat, f.imageHD))
+        let remote = FixtureArchiveRemote(root: f.root.appendingPathComponent("remote"))
+        let lib = ArchiveLibrary(root: f.rootStore, home: f.home)
+        _ = try await lib.backup(f.rule(), identity: "test-target", remote: remote, now: f.now)
+        let rows = try await lib.records()
+        let row = try XCTUnwrap(rows.first)
+        let source = f.file(.wechat, f.image)
+        let original = try XCTUnwrap(ArchiveFiles.file(source))
+        struct FixtureJournal: Encodable { let entry: ArchiveRecord; let original: ArchiveStamp }
+        let operation = f.rootStore.appendingPathComponent("releases/\(row.id.uuidString).json")
+        try protectedAtomicWrite(JSONEncoder().encode(FixtureJournal(entry: row, original: original)), to: operation)
+        let held = source.deletingLastPathComponent().appendingPathComponent(".harborleaf-held-" + row.id.uuidString)
+        try FileManager.default.linkItem(at: source, to: held)
+        try FileManager.default.moveItem(at: source, to: URL(fileURLWithPath: held.path + "-0"))
+        await remote.corruptObject(row.sha256)
+        try await lib.recoverRelease(row, remote: remote)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: operation.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: held.path))
+        XCTAssertEqual(try ArchiveFiles.file(source)?.key, original.key)
+        XCTAssertEqual(try ArchiveFiles.file(source)?.links, 2)
+    }
+
+    func testScheduleIsOptInAndCatchUpChecksLastAttempt() throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        var rule = f.rule()
+        XCTAssertFalse(rule.due(after: nil, now: f.now))
+        rule.scheduled = true
+        XCTAssertTrue(rule.due(after: nil, now: f.now))
+        XCTAssertFalse(rule.due(after: f.now.addingTimeInterval(-60), now: f.now))
+        XCTAssertTrue(rule.due(after: f.now.addingTimeInterval(-86_400), now: f.now))
+    }
+
+    func testLiveWebDAVArchiveRoundTrip() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let profile: ConnectionProfile
+        let secret: ConnectionSecret
+        if let name = env["HL_ARCHIVE_SMOKE_PROFILE"] {
+            profile = try XCTUnwrap(ProfileStore().load().first { $0.name == name && $0.kind == .webdav })
+            secret = try SecretStore().read(profile.id)
+        } else if let address = env["HL_ARCHIVE_SMOKE_ENDPOINT"] {
+            profile = ConnectionProfile(name: "Local test", endpoint: address)
+            secret = ConnectionSecret()
+        } else {
+            throw XCTSkip("Set HL_ARCHIVE_SMOKE_ENDPOINT for an isolated WebDAV server")
+        }
+        let f = try Fixture()
+        defer { f.cleanup() }
+        let path = "test-account/msg/file/2026-01/归档 smoke #1.pdf"
+        try f.make(.wechat, path, "%PDF-1.4 synthetic archive fixture")
+        var rule = f.rule()
+        rule.connectionID = profile.id
+        rule.sources = [.wechat]
+        rule.directory = "Harborleaf-Archive-Smoke-" + UUID().uuidString
+        let lib = ArchiveLibrary(root: f.rootStore, home: f.home)
+        let report = try await lib.backup(rule, profile: profile, secret: secret)
+        XCTAssertEqual(report.uploaded, 1, report.issues.joined(separator: "; "))
+        let fresh = ArchiveLibrary(root: f.root.appendingPathComponent("fresh"), home: f.home)
+        let rebuilt = try await fresh.rebuild(rule, profile: profile, secret: secret)
+        XCTAssertEqual(rebuilt, 1)
+        let rows = try await fresh.records(policy: rule, profile: profile)
+        let record = try XCTUnwrap(rows.first)
+        try FileManager.default.removeItem(at: f.file(.wechat, path))
+        try await fresh.restore(record, policy: rule, profile: profile, secret: secret)
+        XCTAssertEqual(try Data(contentsOf: f.file(.wechat, path)), Data("%PDF-1.4 synthetic archive fixture".utf8))
+        let repeatRun = try await lib.backup(rule, profile: profile, secret: secret)
+        XCTAssertTrue(repeatRun.issues.isEmpty, repeatRun.issues.joined(separator: "; "))
+        XCTAssertEqual(repeatRun.uploaded, 0)
+        XCTAssertEqual(repeatRun.unchanged, 1)
+        // A dedicated fixture namespace only. The test never deletes remotely.
+    }
+}
+
+private actor FixtureArchiveRemote: ArchiveRemote {
+    let root: URL
+    init(root: URL) { self.root = root }
+    func prepare() throws {
+        for name in ["objects", "records"] {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+    }
+    func put(_ source: URL, at path: String, sha: String, size: Int64) throws {
+        let url = root.appendingPathComponent(path)
+        if !FileManager.default.fileExists(atPath: url.path) { try FileManager.default.copyItem(at: source, to: url) }
+        guard try ArchiveFiles.digest(url) == (sha, size) else { throw ArchiveError.checksum }
+    }
+    func fetch(_ path: String, into directory: URL) throws -> URL {
+        let file = root.appendingPathComponent(path)
+        guard FileManager.default.fileExists(atPath: file.path) else { throw ArchiveError.response("GET", 404) }
+        let copy = directory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.copyItem(at: file, to: copy)
+        return copy
+    }
+    func manifestIDs() throws -> [UUID] {
+        try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("records").path)
+            .compactMap { UUID(uuidString: ($0 as NSString).deletingPathExtension) }
+    }
+    func objectCount() -> Int { (try? FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("objects").path).count) ?? 0 }
+    func corruptObject(_ sha: String, with text: String = "corrupt") {
+        try? Data(text.utf8).write(to: root.appendingPathComponent("objects/" + sha + ".bin"))
+    }
+}

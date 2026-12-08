@@ -58,6 +58,9 @@ struct ConnectionDetail: View {
                            model.trashItems[profile.id]?.isEmpty == false || model.trashErrors[profile.id] != nil {
                             TrashPanel(model: model, profile: profile)
                         }
+                        if ArchiveController.supports(profile) {
+                            AttachmentArchivePanel(controller: model.archives, profile: profile).id(profile.id)
+                        }
                         configuration
                         footer
                     }

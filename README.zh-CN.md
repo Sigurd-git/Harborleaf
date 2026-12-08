@@ -76,6 +76,8 @@ Harborleaf 会保留服务器版和本机版。如果需要协助，可以开启
 - Finder 右键菜单提供「下载到这台 Mac，断网也能用」「不再保留在这台 Mac」「腾出这台 Mac 的空间」「立即同步」和「永久删除…」，文件旁的图标表示它是否已下载、是否已上传。
 - 删除一律是永久删除，Harborleaf 不提供回收站。
 
+在 macOS 的 WebDAV 连接详情页可以选用[附件归档](docs/attachment-archive.md)，定时备份微信和 WhatsApp 的附件，之后通过 Harborleaf 搜索、临时打开或放回原位。
+
 ## 从源码构建 macOS 应用
 
 需要 Xcode 与 Swift 6、Go（CGO 与 SQLite，工具链版本固定在 `release.json`）和 [uv](https://docs.astral.sh/uv/)。应用本身不依赖 Python，Python 只用于构建清单和测试脚本。

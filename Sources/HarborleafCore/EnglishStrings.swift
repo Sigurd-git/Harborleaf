@@ -1,6 +1,14 @@
 // English text for Harborleaf messages. Placeholders use the order of the original substitutions.
 enum EnglishStrings {
     static let values: [String: String] = [
+        "附件归档正在运行。请等它完成再退出。": "Attachment archiving is running. Wait for it to finish before quitting.",
+        "归档设置或路径无效。": "The archive settings or path are invalid.",
+        "本机文件已经变化，请重新扫描。": "The local file changed. Scan again.",
+        "原路径已有不同的文件。Harborleaf 没有覆盖它。": "A different file is already at the original path. Harborleaf did not replace it.",
+        "归档的大小或校验值不匹配。": "The archived file size or checksum does not match.",
+        "移出原件需要另一块已连接的硬盘。": "Connect a separate disk before releasing locally.",
+        "无法读取归档或附件目录。请检查访问权限。": "The archive or attachment folder could not be read. Check access permissions.",
+
         "无法确定 AI 工具路径。": "The AI tool path could not be determined.",
         "无法从 AI 工具读取模型列表。": "Could not read the model list from the AI tool.",
         "CLI 推荐模型：%1$@": "CLI recommended model: %1$@",

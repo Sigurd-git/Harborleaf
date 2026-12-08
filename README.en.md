@@ -76,6 +76,8 @@ Choose English, Simplified Chinese, or the system language in **Settings → Gen
 - **Control sync from Finder.** The context menu lets you keep items offline, stop keeping them, free local space, sync now, or delete permanently. File badges show whether an item has downloaded and whether changes have uploaded.
 - **Permanent deletion.** Deleting an item is permanent. Harborleaf does not provide a recycle bin.
 
+The macOS WebDAV connection page offers optional [attachment archiving](docs/attachment-archive.md) for WeChat and WhatsApp, with scheduled backups, search, temporary copies, and restore to chat.
+
 ## Build the macOS app from source
 
 Install Xcode with Swift 6, Go with CGO and SQLite support, and uv. The Go toolchain version is pinned in `release.json`. The build and test scripts use Python. The macOS app runs independently of Python. [Install uv](https://docs.astral.sh/uv/)

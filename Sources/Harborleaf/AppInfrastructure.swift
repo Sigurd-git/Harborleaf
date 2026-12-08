@@ -46,6 +46,16 @@ enum AppResources {
         #endif
         return AppPaths()
     }
+    static func archiveHome() -> URL {
+        #if DEBUG
+        let paths = applicationPaths()
+        if Bundle.main.bundleIdentifier == "com.sigurd.harborleaf.validation", paths.root.path.contains("/.test-work/ui/") {
+            return paths.root.deletingLastPathComponent().appendingPathComponent("archive-fixture-home", isDirectory: true)
+        }
+        #endif
+        return FileManager.default.homeDirectoryForCurrentUser
+    }
+
     static func offlineServiceURL() throws -> URL {
         let candidates = [Bundle.main.resourceURL?.appendingPathComponent("harborleaf-service"),
                           URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Engine/bin/harborleaf-service")]
