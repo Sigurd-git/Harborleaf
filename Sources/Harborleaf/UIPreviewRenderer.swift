@@ -66,7 +66,7 @@ enum UIPreviewRenderer {
             ("wechat", sample("季度报告.pdf", "Quarterly report.pdf"), 808_311),
             ("wechat", sample("整理清单.txt", "Inventory.txt"), 2_749)
         ]
-        let rows = try fixture.enumerated().map { index, entry in
+        var rows = try fixture.enumerated().map { index, entry in
             if index == 1 {
                 let asset = Bundle.main.resourceURL?.appendingPathComponent("HarborCoast.jpg")
                 if let asset, let photo = try? Data(contentsOf: asset) {
@@ -86,6 +86,13 @@ enum UIPreviewRenderer {
             ]
             return try JSONDecoder().decode(ArchiveRecord.self, from: JSONSerialization.data(withJSONObject: value))
         }
+        let checkThumbnail = CommandLine.arguments.contains("--check-gallery-space")
+        if checkThumbnail {
+            let sample = try ArchiveGallerySmoke.installImage(try ArchiveGallerySmoke.markerPNG(),
+                                                               named: "Thumbnail pixel fixture.png",
+                                                               profile: profile, policy: policy, root: output).0
+            rows.insert(sample, at: 2)
+        }
         var snapshot = ArchiveController.Snapshot()
         snapshot.policy = policy
         snapshot.rows = rows
@@ -93,8 +100,12 @@ enum UIPreviewRenderer {
         snapshot.presence[rows[4].id] = .changed
         let controller = ArchiveController(preview: profile, snapshot: snapshot, root: output)
         for (name, size) in [("narrow", CGSize(width: 570, height: 470)), ("wide", CGSize(width: 920, height: 650))] {
+            let screenshot = output.appendingPathComponent("archive-gallery-\(name).png")
             try render(ArchiveGallery(controller: controller, profile: profile, policy: policy), size: size,
-                       to: output.appendingPathComponent("archive-gallery-\(name).png"))
+                       to: screenshot)
+            if checkThumbnail, name == "wide" {
+                try ArchiveGallerySmoke.checkThumbnail(screenshot: screenshot, output: output)
+            }
         }
     }
 

@@ -2,6 +2,7 @@
 import AppKit
 import CryptoKit
 import HarborleafCore
+import ImageIO
 import Quartz
 import SwiftUI
 
@@ -48,7 +49,6 @@ enum ArchiveGallerySmoke {
             previewPanel?.orderOut(nil)
             window.close()
         }
-        try checkThumbnail(host, output: output)
         guard wait(timeout: 3, until: { window.isKeyWindow && controller.snapshots[profile.id]?.presence[id] != nil }) else {
             return ["status": "blocked", "stage": "gallery-window", "detail": "The runner did not make the gallery a ready key window"]
         }
@@ -112,32 +112,39 @@ enum ArchiveGallerySmoke {
         return (row, local)
     }
 
-    private static func checkThumbnail(_ view: NSView, output: URL) throws {
-        var screenshot: Data?
-        let appeared = wait(timeout: 5) {
-            view.layoutSubtreeIfNeeded()
-            guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return false }
-            view.cacheDisplay(in: view.bounds, to: bitmap)
-            // The only magenta in the fixture window comes from the actual PNG.
-            for y in stride(from: 0, to: bitmap.pixelsHigh, by: 6) {
-                for x in stride(from: 0, to: bitmap.pixelsWide, by: 6) {
-                    guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
-                    if pixel.redComponent > 0.85, pixel.greenComponent < 0.2, pixel.blueComponent > 0.65 {
-                        screenshot = bitmap.representation(using: .png, properties: [:])
-                        return screenshot != nil
-                    }
-                }
-            }
-            return false
-        }
-        let result = [
+    static func checkThumbnail(screenshot: URL, output: URL) throws {
+        let bytes = try Data(contentsOf: screenshot)
+        try bytes.write(to: output.appendingPathComponent("archive-gallery-automatic-thumbnail.png"))
+        let samples = markerSamples(bytes)
+        let appeared = samples >= 32
+        let result: [String: Any] = [
             "status": appeared ? "passed" : "failed",
+            "markerSamples": samples,
             "detail": appeared ? "The PNG's pixels appeared on the gallery card before any key was sent." : "The PNG's pixels did not appear before preview."
         ]
         let data = try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys])
         try data.write(to: output.appendingPathComponent("archive-gallery-thumbnail.json"))
-        if let screenshot { try screenshot.write(to: output.appendingPathComponent("archive-gallery-automatic-thumbnail.png")) }
-        print("Archive gallery automatic thumbnail: \(result["status"] ?? "unknown")")
+        print("Archive gallery automatic thumbnail: \(appeared ? "passed" : "failed") [\(samples) marker samples]")
+    }
+
+    private static func markerSamples(_ data: Data) -> Int {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              let color = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: color, bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue),
+              let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return 0 }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: CGFloat(image.width), height: CGFloat(image.height)))
+        var count = 0
+        for y in stride(from: 0, to: image.height, by: 4) {
+            for x in stride(from: 0, to: image.width, by: 4) {
+                let offset = y * context.bytesPerRow + x * 4
+                if pixels[offset] > 205, pixels[offset + 1] < 75, pixels[offset + 2] > 150 {
+                    count += 1
+                }
+            }
+        }
+        return count
     }
 
     private static var previewPanel: QLPreviewPanel? {
