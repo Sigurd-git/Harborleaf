@@ -1,22 +1,23 @@
 # macOS 附件归档 / Attachment Archive
 
-在 Harborleaf 中选中一条可写的 WebDAV 连接，在详情页找到「附件归档」。每条连接分别设置，默认不运行。首版支持 HTTPS 和使用数字地址的私有网络 HTTP（如本机与局域网）；公共服务请配置 HTTPS。无需先挂载到 Finder。FTP、SFTP、微信内提示和 Codex / Claude Code 会话不在本版范围。
+在 macOS 的 Harborleaf 中选中可写的 WebDAV、FTP、FTPS 或 SFTP 连接，在详情页找到「附件归档」。归档设置按连接保存，开启后可直接运行，无需先挂载到 Finder。对公网服务使用 HTTPS、FTPS 或 SFTP。明文 HTTP 和 FTP 仅允许回环和受支持的私网数字地址。
 
-1. 选择 WebDAV 归档目录、来源应用、附件类型、文件年龄和大小。微信只处理已知文档、原图和原视频路径；WhatsApp 只处理已知媒体目录。当前规则不读取消息数据库，不从数据库推断聊天名；加密格式的微信图片可以原样还回应用。
-2. 点「预览候选」查看数量和预计空间，再选「立即备份」或开启「定时增量备份」。定时只上传；Harborleaf 运行才会检查计划，重开时按上次尝试时间补查。可通过 Harborleaf 现有的登录启动设置让它自动运行。
-3. 在本连接内按文件名、来源应用或日期搜索。「临时打开」使用 Harborleaf 的缓存；修改过的临时副本不会按期清除。微信专用图片格式在 Finder 中显示，如需观看请点「放回原位」后从原聊天打开。「放回原位」校验完整文件，并且不覆盖原路径上不同的文件。若应用删除了原目录，先在 app 中重新建立该目录，Harborleaf 不会盲目重建一个账户。
-4. 「移出本机」只在手动确认后运行。先退出对应聊天应用，接上独立硬盘。Harborleaf 校验 WebDAV 对象和清单，在外置盘的 `Harborleaf-Archive` 下另存并验证副本，最后才移出。无法覆盖所有硬链接时保留本机文件。若移出中断，连接页提示「放回原件」；成功前不会清除中断记录。
-5. 本机索引丢失时，用相同的 WebDAV 端点、账号和归档目录建立连接，选择「重建索引」。外置盘的每个备份目录对应一个归档条目；其中 `attachment` 是原始字节，`record.json` 包含原路径、文件大小和 SHA-256，也可据此手动恢复。
+1. 选择归档目录、来源应用、类型、文件年龄和大小。要归档较小的 WhatsApp 视频，可将最小体积设为 `0 MiB` 并选中视频。微信和 WhatsApp 仅扫描已知的原件目录，消息数据库、聊天记录和缩略图留在本机。选择 Codex 或 Claude Code 后，可以备份符合规则的会话原件和可识别资源，并按标题、项目、时间和会话 ID 搜索。
+2. 点「预览候选」查看候选和预计可释放空间，再选「立即备份」或开「定时增量备份」。Harborleaf 运行时按计划上传并完整读回校验，重开时按上次尝试时间检查。想在登录后运行，可以开启 Harborleaf 的登录启动设置。
+3. 在本连接搜索或打开归档图库。选中条目按空格可以使用 macOS 快速查看，首次预览需要取回并校验原件。「临时打开」使用 Harborleaf 的缓存，修改过的临时副本会保留。微信专用图片可放回后从原聊天查看。
+4. 「放回原位」会校验完整字节，必要时补齐原路径目录，并保留路径上已有的不同内容。回填聊天附件后，可以回到原聊天打开。回填 Codex 或 Claude Code 时请先结束正在写入的会话。Harborleaf 保留会话索引和本机记录，原客户端的续接仍取决于版本和本机状态。
+5. 移出聊天原件需要单独确认。先退出对应应用，再选择一块独立的本机外盘。Harborleaf 验证远端对象和清单，在外盘的 `Harborleaf-Archive` 下另存并验证副本，然后才移出原件。存在未归档硬链接时保留原件。若操作中断，可以在连接页放回原件。会话日志和资源支持备份及回填，移出入口仅用于聊天附件。
+6. 本机索引丢失时，用相同的协议、端点、账号和归档目录建立连接，再选择「重建索引」。外盘备份中的 `attachment` 是原始字节，`record.json` 保存原相对路径、大小和 SHA-256。
 
-存储使用专用 `harborleaf-v1` 目录。附件按 SHA-256 存储，条目写入独立清单，不因聊天清理而删除。使用私有 WebDAV 目录：服务器保存原始文件及含原路径的清单，Harborleaf 不另做内容加密、不创建公开链接。请检查该目录的访问权限和服务器端备份。
+用仅授权账号可访问的归档目录。WebDAV 沿用 `harborleaf-v1` 布局，FTP、FTPS 和 SFTP 使用 `harborleaf-transfer-v1`。服务器保存原件和含路径的清单。归档无额外的客户端内容加密；移出本机后，远端副本仍保留。
 
 ---
 
-On macOS, select a writable WebDAV connection and open **Attachment Archive** in its connection page. Each connection is configured separately; scheduled backups are off by default. Use HTTPS for public servers. HTTP is supported only for loopback or numeric addresses on private networks. The archive does not require a Finder mount.
+On macOS, select a writable WebDAV, FTP, FTPS, or SFTP connection and open **Attachment Archive** in its connection page. Scheduled backups are off by default. Use HTTPS, FTPS, or SFTP for public servers. Plain HTTP and FTP require loopback or a supported private-network address. Archiving works without mounting the connection in Finder.
 
-- Choose the archive folder, source apps, file types, age, and minimum size. The archive does not read chat databases or index conversation names. Choose **Preview Candidates**, **Back Up Now**, or **Scheduled Incremental Backup**. A schedule runs while Harborleaf is open. The existing launch-at-login setting can start Harborleaf.
-- Search this connection by filename, app, or date. **Open Temporary Copy** downloads into Harborleaf’s cache; edited copies are preserved. WeChat-specific images can be restored and viewed in WeChat. **Restore to Chat** verifies the file and never replaces different contents at the original path.
-- To free space, quit the chat app and choose **Release Local Original**. You must choose a separate disk; Harborleaf verifies the WebDAV copy and the disk copy before releasing the original. It leaves files with additional hard links in place. If interrupted, **Restore Original** rolls the release back.
-- **Rebuild Index** reconstructs the catalog from the same WebDAV endpoint, account, and archive folder. The separate drive holds the original bytes and a manifest with the original path, size, and SHA-256.
+- Choose the archive folder, source apps, file types, age, and minimum size. A minimum size of `0 MiB` includes small WhatsApp videos. Chat databases and thumbnails stay on the Mac. Codex and Claude Code transcripts and recognized resources can be searched by title, project, date, or session ID. Choose **Preview Candidates**, **Back Up Now**, or **Scheduled Incremental Backup**. A schedule runs while Harborleaf is open.
+- Open the gallery, select an entry, and press Space for Quick Look. The first preview downloads and verifies the file. **Open Temporary Copy** uses Harborleaf’s cache and preserves edited copies. Use **Restore to Original Location** for WeChat-specific images, then open them from the chat. Restore verifies the file, recreates missing folders, and preserves different contents at the destination.
+- To free space, quit the chat app and choose **Release Local Original**. Choose an external physical drive. Harborleaf verifies the remote copy and the external copy before releasing the original. It leaves files with unaccounted hard links in place. Interrupted releases can be rolled back from the connection page. Codex and Claude Code transcripts and resources can be backed up and restored. The option to release a local original applies to chat attachments.
+- **Rebuild Index** reconstructs the catalog from the same protocol, endpoint, account, and folder. The external drive holds the original bytes and a manifest with the relative path, size, and SHA-256.
 
-Use a private folder. Harborleaf stores the original bytes with no added content encryption and creates no public links. This release does not include FTP/SFTP archiving, chat annotations, or Codex/Claude Code histories.
+Use a private folder. WebDAV keeps the `harborleaf-v1` layout. FTP, FTPS, and SFTP use `harborleaf-transfer-v1`. The archive stores original bytes and manifests without adding client-side content encryption. Releasing a local original keeps the remote archive.

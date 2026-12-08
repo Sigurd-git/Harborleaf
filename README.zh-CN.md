@@ -76,7 +76,7 @@ Harborleaf 会保留服务器版和本机版。如果需要协助，可以开启
 - Finder 右键菜单提供「下载到这台 Mac，断网也能用」「不再保留在这台 Mac」「腾出这台 Mac 的空间」「立即同步」和「永久删除…」，文件旁的图标表示它是否已下载、是否已上传。
 - 删除一律是永久删除，Harborleaf 不提供回收站。
 
-在 macOS 的 WebDAV 连接详情页可以选用[附件归档](docs/attachment-archive.md)，定时备份微信和 WhatsApp 的附件，之后通过 Harborleaf 搜索、临时打开或放回原位。
+macOS 的连接详情页可以选用附件归档。定时备份微信、WhatsApp 附件以及 Codex、Claude Code 会话。在图库搜索，按空格快速查看，需要时放回原位。支持 WebDAV、FTP、FTPS 和 SFTP。[附件归档指南](docs/attachment-archive.md)
 
 ## 从源码构建 macOS 应用
 

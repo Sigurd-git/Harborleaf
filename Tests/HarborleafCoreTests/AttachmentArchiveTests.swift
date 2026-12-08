@@ -209,6 +209,34 @@ final class AttachmentArchiveTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: held.path))
     }
 
+    func testExternalCopyDisappearingBeforeCommitRestoresTheLocalName() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        try f.make(.whatsapp, f.video, "movie")
+        let remote = FixtureArchiveRemote(root: f.root.appendingPathComponent("remote"))
+        let lib = ArchiveLibrary(root: f.rootStore, home: f.home)
+        _ = try await lib.backup(f.rule(), identity: "test-target", remote: remote, now: f.now)
+        let rows = try await lib.records()
+        let row = try XCTUnwrap(rows.first)
+        let source = f.file(.whatsapp, f.video)
+        let held = source.deletingLastPathComponent().appendingPathComponent(".harborleaf-held-" + row.id.uuidString)
+        let external = f.root.appendingPathComponent("external")
+        let disconnected = f.root.appendingPathComponent("disconnected")
+        try FileManager.default.createDirectory(at: external, withIntermediateDirectories: false)
+        do {
+            _ = try await lib.release(row, remote: remote, external: external, canRelease: {
+                if FileManager.default.fileExists(atPath: held.path) {
+                    try? FileManager.default.moveItem(at: external, to: disconnected)
+                }
+                return true
+            }, checkExternal: false)
+            XCTFail("Release must recheck the independent copy before commit")
+        } catch ArchiveError.unavailable {}
+        XCTAssertTrue(FileManager.default.fileExists(atPath: disconnected.path))
+        XCTAssertEqual(try Data(contentsOf: source), Data("movie".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: held.path))
+    }
+
     func testInterruptedReleaseReturnsItsHeldOriginalWithoutNetworkReads() async throws {
         let f = try Fixture()
         defer { f.cleanup() }
