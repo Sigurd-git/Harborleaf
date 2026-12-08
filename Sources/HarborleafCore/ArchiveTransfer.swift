@@ -1,0 +1,95 @@
+import Foundation
+
+struct ArchiveTransfer: ArchiveRemote {
+    private struct Request: Encodable {
+        let remote: OfflineServiceConfiguration.Remote
+        let directory: String
+        let operation: String
+        let path: String?
+        let localPath: String?
+        let sha256: String?
+        let size: Int64?
+        let password: String?
+        let passphrase: String?
+    }
+
+    private struct Reply: Decodable {
+        let code: String
+        let ids: [UUID]?
+    }
+
+    private let service: URL
+    private let remote: OfflineServiceConfiguration.Remote
+    private let directory: String
+    private let secret: ConnectionSecret?
+    private let environment: [String: String]
+
+    init(profile: ConnectionProfile, secret: ConnectionSecret, service: URL, directory: String,
+         sshIdentity: [String: String]?) throws {
+        self.service = service
+        self.directory = directory
+        let prefix = "RCLONE_CONFIG_" + profile.remoteName.uppercased() + "_"
+        let settings = try RemoteConfiguration.environment(profile: profile, obscuredPassword: "", obscuredKeyPassphrase: "")
+        let options = Dictionary(uniqueKeysWithValues: settings.map { (String($0.key.dropFirst(prefix.count)).lowercased(), $0.value) })
+        remote = .init(kind: profile.kind.rawValue, name: profile.remoteName, root: profile.remotePath,
+                       options: options, sshIdentity: sshIdentity)
+        self.secret = profile.usesOpenSSH ? nil : secret
+        if profile.usesOpenSSH {
+            let path = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+            environment = ["SSH_ASKPASS_REQUIRE": "never", "PATH": path + ":/opt/homebrew/bin:/usr/local/bin"]
+        } else {
+            environment = [:]
+        }
+    }
+
+    func prepare() async throws {
+        _ = try await run("prepare")
+    }
+
+    func put(_ source: URL, at path: String, sha: String, size: Int64) async throws {
+        _ = try await run("put", path: path, localPath: source.path, sha: sha, size: size)
+    }
+
+    func fetch(_ path: String, into directory: URL) async throws -> URL {
+        let download = directory.appendingPathComponent("download-" + UUID().uuidString)
+        do {
+            _ = try await run("fetch", path: path, localPath: download.path)
+            return download
+        } catch {
+            try? FileManager.default.removeItem(at: download)
+            throw error
+        }
+    }
+
+    func manifestIDs() async throws -> [UUID] {
+        try await run("list").ids ?? []
+    }
+
+    private func run(_ operation: String, path: String? = nil, localPath: String? = nil,
+                     sha: String? = nil, size: Int64? = nil) async throws -> Reply {
+        let request = Request(remote: remote, directory: directory, operation: operation, path: path, localPath: localPath,
+                              sha256: sha, size: size, password: secret?.password, passphrase: secret?.keyPassphrase)
+        let output: ProcessOutput
+        do {
+            output = try await ProcessRunner.run(executable: service, arguments: ["archive-transfer"], environment: environment,
+                                                 input: JSONEncoder().encode(request), timeout: 6 * 3600, killTree: true)
+        } catch {
+            try Task.checkCancellation()
+            throw ArchiveError.transfer(ConnectionDiagnosis.serviceStart.message)
+        }
+        try Task.checkCancellation()
+        guard output.status == 0, let reply = try? JSONDecoder().decode(Reply.self, from: Data(output.output.utf8)) else {
+            throw ArchiveError.transfer(ConnectionDiagnosis.serviceStart.message)
+        }
+        switch reply.code {
+        case "ok": return reply
+        case "invalid": throw ArchiveError.invalid
+        case "checksum": throw ArchiveError.checksum
+        case "conflict": throw ArchiveError.conflict
+        case "missing": throw ArchiveError.missing
+        default:
+            let message = ConnectionDiagnosis(rawValue: reply.code)?.message ?? L("无法完成归档传输，请检查连接和远端文件夹。")
+            throw ArchiveError.transfer(message)
+        }
+    }
+}

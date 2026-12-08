@@ -1,0 +1,373 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"math"
+	"net/textproto"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/Sigurd-git/harborleaf/engine/internal/remote"
+	"github.com/rclone/rclone/fs/config/obscure"
+)
+
+var errArchiveChecksum = errors.New("archive checksum mismatch")
+var errArchiveRequest = errors.New("invalid archive request")
+var archiveUUID = regexp.MustCompile(`^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$`)
+
+const archiveManifestLimit = 1 << 20
+
+type archiveTransferRequest struct {
+	Operation  string        `json:"operation"`
+	Remote     remote.Config `json:"remote"`
+	Directory  string        `json:"directory"`
+	Path       string        `json:"path,omitempty"`
+	LocalPath  string        `json:"localPath,omitempty"`
+	SHA256     string        `json:"sha256,omitempty"`
+	Size       int64         `json:"size,omitempty"`
+	Password   string        `json:"password,omitempty"`
+	Passphrase string        `json:"passphrase,omitempty"`
+}
+
+type archiveTransferReply struct {
+	Code string   `json:"code"`
+	IDs  []string `json:"ids,omitempty"`
+}
+
+func archiveTransferCommand(ctx context.Context, input io.Reader, output io.Writer) error {
+	var request archiveTransferRequest
+	decoder := json.NewDecoder(io.LimitReader(input, 1<<20))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil {
+		return json.NewEncoder(output).Encode(archiveTransferReply{Code: "invalid"})
+	}
+	ids, err := runArchiveTransfer(ctx, request)
+	reply := archiveTransferReply{Code: "ok", IDs: ids}
+	switch {
+	case err == nil:
+	case errors.Is(err, errArchiveRequest):
+		reply.Code = "invalid"
+	case errors.Is(err, errArchiveChecksum):
+		reply.Code = "checksum"
+	case errors.Is(err, remote.ErrNotFound):
+		reply.Code = "missing"
+	case errors.Is(err, remote.ErrConflict):
+		reply.Code = "conflict"
+	default:
+		reply.Code = remote.DiagnosticCode(err)
+		if reply.Code == "" {
+			reply.Code = "transfer"
+		}
+	}
+	// Only fixed diagnostic codes leave the process. Server text may contain credentials.
+	return json.NewEncoder(output).Encode(reply)
+}
+
+func runArchiveTransfer(ctx context.Context, request archiveTransferRequest) ([]string, error) {
+	if !safeArchiveFolder(request.Directory) || (request.Remote.Kind != "ftp" && request.Remote.Kind != "sftp") {
+		return nil, errArchiveRequest
+	}
+	request.Remote.Options = cloneArchiveOptions(request.Remote.Options)
+	for key, secret := range map[string]string{"pass": request.Password, "key_file_pass": request.Passphrase} {
+		if secret != "" {
+			value, err := obscure.Obscure(secret)
+			if err != nil {
+				return nil, err
+			}
+			request.Remote.Options[key] = value
+		}
+	}
+	backend, err := remote.New(ctx, request.Remote)
+	if err != nil {
+		return nil, err
+	}
+	defer backend.Close()
+	base := request.Directory
+	switch request.Operation {
+	case "prepare":
+		root, err := backend.Stat(ctx, "")
+		if err != nil {
+			return nil, err
+		}
+		if !root.Exists {
+			return nil, remote.ErrNotFound
+		}
+		if !root.IsDir {
+			return nil, remote.ErrConflict
+		}
+		for _, folder := range []string{path.Join(base, "objects"), path.Join(base, "records")} {
+			if err := archiveFolder(ctx, backend, folder, true); err != nil {
+				return nil, err
+			}
+		}
+		return nil, nil
+	case "list":
+		return listArchiveManifests(ctx, backend, base)
+	case "put", "fetch":
+		slot, objectHash, err := archiveSlot(base, request.Path)
+		if err != nil || !filepath.IsAbs(request.LocalPath) || strings.ContainsRune(request.LocalPath, 0) {
+			return nil, errArchiveRequest
+		}
+		if request.Operation == "put" {
+			return nil, putArchiveFile(ctx, backend, slot, objectHash, request)
+		}
+		return nil, fetchArchiveFile(ctx, backend, slot, objectHash, request.LocalPath)
+	default:
+		return nil, errArchiveRequest
+	}
+}
+
+func cloneArchiveOptions(options map[string]string) map[string]string {
+	result := make(map[string]string, len(options)+2)
+	for key, value := range options {
+		result[key] = value
+	}
+	return result
+}
+
+func safeArchiveFolder(name string) bool {
+	for _, component := range strings.Split(name, "/") {
+		if component == "" || strings.HasPrefix(component, ".") || strings.ContainsAny(component, "\\\x00\r\n") {
+			return false
+		}
+	}
+	return path.Base(path.Dir(name)) == "harborleaf-transfer-v1" && validArchiveHex(path.Base(name), 64)
+}
+
+func validArchiveHex(value string, width int) bool {
+	if len(value) != width {
+		return false
+	}
+	for _, char := range value {
+		if (char < '0' || char > '9') && (char < 'a' || char > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func archiveSlot(base, name string) (string, string, error) {
+	group, leaf, _ := strings.Cut(name, "/")
+	switch group {
+	case "objects":
+		hash, ok := strings.CutSuffix(leaf, ".bin")
+		if ok && validArchiveHex(hash, 64) {
+			return path.Join(base, group, hash[:2], hash), hash, nil
+		}
+	case "records":
+		id, ok := strings.CutSuffix(leaf, ".json")
+		if ok && archiveUUID.MatchString(id) {
+			return path.Join(base, group, id), "", nil
+		}
+	}
+	return "", "", errArchiveRequest
+}
+
+func ftpInvalidPath(err error) bool {
+	var status *textproto.Error
+	return errors.As(err, &status) && status.Code == 501
+}
+
+func archiveFolder(ctx context.Context, backend remote.Backend, dir string, create bool) error {
+	value, err := backend.Stat(ctx, dir)
+	if parent := path.Dir(dir); ftpInvalidPath(err) && parent != "." {
+		// Some FTP servers report 501 for listing a missing directory.
+		// Check from the nearest visible parent instead of treating all FTP
+		// syntax failures as proof that the archive path is unoccupied.
+		if err := archiveFolder(ctx, backend, parent, create); err != nil {
+			return err
+		}
+		value, err = backend.Stat(ctx, dir)
+	}
+	if err == nil {
+		if !value.IsDir {
+			return remote.ErrConflict
+		}
+		return nil
+	}
+	if !create || !errors.Is(err, remote.ErrNotFound) {
+		return err
+	}
+	// Both configured transfer backends create missing parent directories.
+	if err := backend.Mkdir(ctx, dir); err != nil {
+		if version, check := backend.Stat(ctx, dir); check == nil && version.IsDir {
+			return nil // A concurrent backup created this folder.
+		}
+		return err
+	}
+	return nil
+}
+
+func listArchiveFolder(ctx context.Context, backend remote.Backend, name string) ([]remote.Entry, error) {
+	entries, err := backend.List(ctx, name)
+	if ftpInvalidPath(err) {
+		if state := archiveFolder(ctx, backend, name, false); state != nil {
+			return nil, state
+		}
+	}
+	return entries, err
+}
+
+type archiveCommit struct {
+	entry remote.Entry
+	sha   string
+}
+
+// A slot is append-only. FTP does not promise rename-if-absent. Commit to a
+// fresh random name, and reject slots containing incompatible publications.
+// A failed upload can leave a pending file, which is never an archive entry.
+func readArchiveSlot(ctx context.Context, backend remote.Backend, slot, objectHash string) (*archiveCommit, error) {
+	entries, err := listArchiveFolder(ctx, backend, slot)
+	if err != nil {
+		return nil, err
+	}
+	var result *archiveCommit
+	for _, entry := range entries {
+		hash, nonce, _ := strings.Cut(path.Base(entry.Path), "-")
+		if !validArchiveHex(hash, 64) || !validArchiveHex(nonce, 32) {
+			continue
+		}
+		if entry.IsDir || entry.Size <= 0 || entry.Size == math.MaxInt64 ||
+			(objectHash != "" && hash != objectHash) || (objectHash == "" && entry.Size >= archiveManifestLimit) ||
+			(result != nil && (result.sha != hash || result.entry.Size != entry.Size)) {
+			return nil, errArchiveChecksum
+		}
+		if result == nil {
+			result = &archiveCommit{entry: entry, sha: hash}
+		}
+	}
+	if result == nil {
+		return nil, remote.ErrNotFound
+	}
+	return result, nil
+}
+
+func listArchiveManifests(ctx context.Context, backend remote.Backend, base string) ([]string, error) {
+	entries, err := listArchiveFolder(ctx, backend, path.Join(base, "records"))
+	if err != nil {
+		return nil, err
+	}
+	var result []string
+	for _, entry := range entries {
+		id := path.Base(entry.Path)
+		if !entry.IsDir || !archiveUUID.MatchString(id) {
+			continue
+		}
+		if _, err := readArchiveSlot(ctx, backend, entry.Path, ""); errors.Is(err, remote.ErrNotFound) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		result = append(result, id)
+	}
+	return result, nil
+}
+
+func putArchiveFile(ctx context.Context, backend remote.Backend, slot, objectHash string, request archiveTransferRequest) error {
+	if !validArchiveHex(request.SHA256, 64) || request.Size <= 0 || request.Size == math.MaxInt64 ||
+		(objectHash != "" && objectHash != request.SHA256) || (objectHash == "" && request.Size >= archiveManifestLimit) {
+		return errArchiveRequest
+	}
+	verifyPrior := func(existing *archiveCommit) error {
+		if existing.sha != request.SHA256 || existing.entry.Size != request.Size {
+			return errArchiveChecksum
+		}
+		return readArchiveFile(ctx, backend, existing.entry.Path, existing.sha, existing.entry.Size, io.Discard)
+	}
+	if existing, err := readArchiveSlot(ctx, backend, slot, objectHash); err == nil {
+		return verifyPrior(existing)
+	} else if !errors.Is(err, remote.ErrNotFound) {
+		return err
+	}
+	if err := archiveFolder(ctx, backend, slot, true); err != nil {
+		return err
+	}
+	file, err := os.Open(request.LocalPath)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() != request.Size {
+		return errArchiveRequest
+	}
+	var random [16]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		return err
+	}
+	nonce := hex.EncodeToString(random[:])
+	staging := path.Join(slot, "pending-"+nonce)
+	version, err := remote.StageArchiveUpload(ctx, backend, staging, file, request.Size)
+	if err != nil {
+		return err
+	}
+	pending := true
+	defer func() {
+		if pending && ctx.Err() == nil {
+			cleanup, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			_ = backend.Delete(cleanup, staging, &version)
+		}
+	}()
+	if err := readArchiveFile(ctx, backend, staging, request.SHA256, request.Size, io.Discard); err != nil {
+		return err
+	}
+	if existing, err := readArchiveSlot(ctx, backend, slot, objectHash); err == nil {
+		return verifyPrior(existing)
+	} else if !errors.Is(err, remote.ErrNotFound) {
+		return err
+	}
+	committed := path.Join(slot, request.SHA256+"-"+nonce)
+	if err := backend.Move(ctx, staging, committed, &version); err != nil {
+		return err
+	}
+	pending = false
+	if _, err := readArchiveSlot(ctx, backend, slot, objectHash); err != nil {
+		return err
+	}
+	return readArchiveFile(ctx, backend, committed, request.SHA256, request.Size, io.Discard)
+}
+
+func fetchArchiveFile(ctx context.Context, backend remote.Backend, slot, objectHash, destination string) error {
+	commit, err := readArchiveSlot(ctx, backend, slot, objectHash)
+	if err != nil {
+		return err
+	}
+	output, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	readErr := readArchiveFile(ctx, backend, commit.entry.Path, commit.sha, commit.entry.Size, output)
+	closeErr := output.Close()
+	if err := errors.Join(readErr, closeErr); err != nil {
+		_ = os.Remove(destination)
+		return err
+	}
+	return nil
+}
+
+func readArchiveFile(ctx context.Context, backend remote.Backend, name, expectedHash string, size int64, output io.Writer) error {
+	input, err := backend.Open(ctx, name, 0, -1)
+	if err != nil {
+		return err
+	}
+	hash := sha256.New()
+	n, readErr := io.Copy(io.MultiWriter(output, hash), io.LimitReader(input, size+1))
+	if err := errors.Join(readErr, input.Close()); err != nil {
+		return err
+	}
+	if n != size || hex.EncodeToString(hash.Sum(nil)) != expectedHash {
+		return errArchiveChecksum
+	}
+	return nil
+}

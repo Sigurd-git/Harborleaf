@@ -6,6 +6,7 @@ enum EnglishStrings {
         "本机文件已经变化，请重新扫描。": "The local file changed. Scan again.",
         "原路径已有不同的文件。Harborleaf 没有覆盖它。": "A different file is already at the original path. Harborleaf did not replace it.",
         "归档的大小或校验值不匹配。": "The archived file size or checksum does not match.",
+        "无法完成归档传输，请检查连接和远端文件夹。": "The archive transfer failed. Check the connection and remote folder.",
         "移出原件需要另一块已连接的硬盘。": "Connect a separate disk before releasing locally.",
         "无法读取归档或附件目录。请检查访问权限。": "The archive or attachment folder could not be read. Check access permissions.",
         "找不到归档文件。": "The archived file could not be found.",

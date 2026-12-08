@@ -8,24 +8,62 @@ protocol ArchiveRemote: Sendable {
 }
 
 public struct ArchiveRemoteLocation: Sendable {
-    let base: URL
-    let endpoint: URL
+    fileprivate struct DAVAddress: Sendable {
+        let base: URL
+        let endpoint: URL
+    }
+    private let dav: DAVAddress?
+    private let directory: String
+    private let sshIdentity: [String: String]?
     let identity: String
     public init(profile: ConnectionProfile, directory: String) throws {
         try profile.validate()
-        guard profile.kind == .webdav, !profile.readOnly, var url = profile.serverURL,
-              let directory = ArchiveFiles.parts(directory),
-              let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(),
-              scheme == "https" || (scheme == "http" && Self.isPrivate(host))
-        else { throw ArchiveError.invalid }
-        endpoint = url
-        let profilePath = profile.remotePath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let prefix = profilePath.isEmpty ? [] : ArchiveFiles.parts(profilePath)
-        guard let prefix else { throw ArchiveError.invalid }
-        for part in prefix + directory + ["harborleaf-v1"] { url.appendPathComponent(part, isDirectory: true) }
-        base = url
-        identity = ArchiveFiles.key(Data((url.absoluteString + "\u{0}" + profile.username).utf8))
+        guard !profile.readOnly, let parts = ArchiveFiles.parts(directory) else { throw ArchiveError.invalid }
+        if profile.kind == .webdav {
+            guard var url = profile.serverURL, let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(),
+                  scheme == "https" || (scheme == "http" && Self.isPrivate(host)) else { throw ArchiveError.invalid }
+            let endpoint = url
+            let profilePath = profile.remotePath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let prefix = profilePath.isEmpty ? [] : ArchiveFiles.parts(profilePath)
+            guard let prefix else { throw ArchiveError.invalid }
+            for part in prefix + parts + ["harborleaf-v1"] { url.appendPathComponent(part, isDirectory: true) }
+            // Keep the identity of all existing v1 WebDAV records.
+            self.init(dav: DAVAddress(base: url, endpoint: endpoint), directory: directory,
+                      identity: Self.key([url.absoluteString, profile.username]))
+        } else {
+            if profile.kind == .ftp && !profile.ftpTLS {
+                guard let host = profile.serverURL?.host?.lowercased(), Self.isPrivate(host) else { throw ArchiveError.invalid }
+            }
+            self.init(directory: directory, identity: Self.key([profile.kind.rawValue, profile.displayEndpoint,
+                      profile.username, profile.remotePath, String(profile.ftpTLS), directory]))
+        }
     }
+
+    private init(dav: DAVAddress? = nil, directory: String, identity: String, sshIdentity: [String: String]? = nil) {
+        self.dav = dav
+        self.directory = directory
+        self.identity = identity
+        self.sshIdentity = sshIdentity
+    }
+
+    func resolved(profile: ConnectionProfile) async throws -> Self {
+        guard profile.usesOpenSSH else { return self }
+        let inputs = try await MountEngine.offlineIdentityInputs(profile)
+        return Self(directory: directory, identity: Self.key([inputs.fingerprint, directory]), sshIdentity: inputs.sshIdentity)
+    }
+
+    func transport(profile: ConnectionProfile, secret: ConnectionSecret, service: URL?) throws -> any ArchiveRemote {
+        if let dav { return ArchiveWebDAV(dav, profile: profile, secret: secret) }
+        guard let service else { throw ArchiveError.transfer(ConnectionDiagnosis.serviceStart.message) }
+        guard !profile.usesOpenSSH || sshIdentity != nil else { throw ArchiveError.invalid }
+        let target = [directory, "harborleaf-transfer-v1", identity].joined(separator: "/")
+        return try ArchiveTransfer(profile: profile, secret: secret, service: service, directory: target, sshIdentity: sshIdentity)
+    }
+
+    private static func key(_ parts: [String]) -> String {
+        ArchiveFiles.key(Data(parts.joined(separator: "\u{0}").utf8))
+    }
+
     private static func isPrivate(_ host: String) -> Bool {
         if ["localhost", "::1", "[::1]"].contains(host) { return true }
         let parts = host.split(separator: ".", omittingEmptySubsequences: false)
@@ -53,10 +91,10 @@ private final class ArchiveRedirects: NSObject, URLSessionTaskDelegate, @uncheck
 }
 
 struct ArchiveWebDAV: ArchiveRemote {
-    let location: ArchiveRemoteLocation
+    private let location: ArchiveRemoteLocation.DAVAddress
     let authorization: String?
     private let session: URLSession
-    init(_ location: ArchiveRemoteLocation, profile: ConnectionProfile, secret: ConnectionSecret) {
+    fileprivate init(_ location: ArchiveRemoteLocation.DAVAddress, profile: ConnectionProfile, secret: ConnectionSecret) {
         self.location = location
         authorization = profile.username.isEmpty && secret.password.isEmpty ? nil :
             "Basic " + Data((profile.username + ":" + secret.password).utf8).base64EncodedString()
@@ -118,24 +156,90 @@ struct ArchiveWebDAV: ArchiveRemote {
         }
         for folder in pending.dropLast().reversed() { try await mkdir(folder) }
         for folder in ["objects", "records"] { try await mkdir(address(folder, directory: true)) }
+        try await verifyNonReplacingMove()
     }
-    func put(_ source: URL, at path: String, sha: String, size: Int64) async throws {
+
+    private func uploadRequest(_ path: String) -> URLRequest {
         var r = request("PUT", address(path))
         r.setValue("*", forHTTPHeaderField: "If-None-Match")
         r.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        return r
+    }
+
+    private func move(_ source: String, to destination: String) async throws -> Int {
+        var r = request("MOVE", address(source))
+        r.setValue(address(destination).absoluteString, forHTTPHeaderField: "Destination")
+        r.setValue("F", forHTTPHeaderField: "Overwrite")
+        return code(try await session.data(for: r).1)
+    }
+
+    private func removeStaging(_ path: String) async {
+        _ = try? await session.data(for: request("DELETE", address(path)))
+    }
+
+    private func verifyNonReplacingMove() async throws {
+        // Cloudreve accepts an overwriting PUT even with If-None-Match. Test the
+        // server's collision semantics on operation-owned files before publishing.
+        let from = "objects/pending-" + UUID().uuidString
+        let to = "objects/pending-" + UUID().uuidString
+        let source = Data([0]), destination = Data([1])
+        do {
+            for (path, bytes) in [(from, source), (to, destination)] {
+                let (_, uploaded) = try await session.upload(for: uploadRequest(path), from: bytes)
+                guard [200, 201, 204].contains(code(uploaded)) else { throw ArchiveError.response("PUT", code(uploaded)) }
+                let (saved, response) = try await session.data(for: request("GET", address(path)))
+                guard code(response) == 200, saved == bytes else { throw ArchiveError.checksum }
+            }
+            let status = try await move(from, to: to)
+            let (saved, response) = try await session.data(for: request("GET", address(to)))
+            guard [405, 409, 412].contains(status), code(response) == 200, saved == destination else {
+                throw ArchiveError.transfer(ConnectionDiagnosis.unsupported.message)
+            }
+        } catch {
+            await removeStaging(from)
+            await removeStaging(to)
+            throw error
+        }
+        await removeStaging(from)
+        await removeStaging(to)
+    }
+
+    private func verify(_ path: String, in directory: URL, sha: String, size: Int64) async throws {
+        let downloaded = try await fetch(path, into: directory)
+        defer { try? FileManager.default.removeItem(at: downloaded) }
+        guard try ArchiveFiles.digest(downloaded) == (sha, size) else { throw ArchiveError.checksum }
+    }
+
+    func put(_ source: URL, at path: String, sha: String, size: Int64) async throws {
         let dir = source.deletingLastPathComponent()
         do {
-            let previous = try await fetch(path, into: dir)
-            defer { try? FileManager.default.removeItem(at: previous) }
-            guard try ArchiveFiles.digest(previous) == (sha, size) else { throw ArchiveError.checksum }
+            try await verify(path, in: dir, sha: sha, size: size)
             return
         } catch ArchiveError.response(_, 404) {}
-        let (_, response) = try await session.upload(for: r, fromFile: source)
-        guard [200, 201, 204, 412].contains(code(response)) else { throw ArchiveError.response("PUT", code(response)) }
-        let verified = try await fetch(path, into: dir)
-        defer { try? FileManager.default.removeItem(at: verified) }
-        let value = try ArchiveFiles.digest(verified)
-        guard value == (sha, size) else { throw ArchiveError.checksum }
+
+        let folder = (path as NSString).deletingLastPathComponent
+        let stage = folder + "/pending-" + UUID().uuidString
+        do {
+            let (_, response) = try await session.upload(for: uploadRequest(stage), fromFile: source)
+            guard [200, 201, 204].contains(code(response)) else { throw ArchiveError.response("PUT", code(response)) }
+            try await verify(stage, in: dir, sha: sha, size: size)
+            do {
+                let status = try await move(stage, to: path)
+                guard [200, 201, 204].contains(status) else { throw ArchiveError.response("MOVE", status) }
+            } catch {
+                let moveError = error
+                try Task.checkCancellation()
+                // A lost reply or a concurrent backup may have committed the bytes.
+                do { try await verify(path, in: dir, sha: sha, size: size) }
+                catch ArchiveError.response(_, 404) { throw moveError }
+                await removeStaging(stage)
+                return
+            }
+            try await verify(path, in: dir, sha: sha, size: size)
+        } catch {
+            await removeStaging(stage)
+            throw error
+        }
     }
     func fetch(_ path: String, into dir: URL) async throws -> URL {
         let (download, response) = try await session.download(for: request("GET", address(path)))

@@ -104,6 +104,11 @@ func main() {
 	}
 }
 func run() error {
+	if len(os.Args) == 2 && os.Args[1] == "archive-transfer" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return archiveTransferCommand(ctx, os.Stdin, os.Stdout)
+	}
 	if len(os.Args) > 1 && (os.Args[1] == "image-advice" || os.Args[1] == "text-advice" || os.Args[1] == "model-catalog") {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
