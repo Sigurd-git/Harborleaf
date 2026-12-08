@@ -6,6 +6,7 @@ import base64
 import fnmatch
 import hashlib
 import json
+import os
 import platform
 import plistlib
 import re
@@ -163,7 +164,7 @@ def app_manifest(app: Path, release: dict) -> dict:
                           ("CFBundleVersion", release["build"]),
                           ("LSMinimumSystemVersion", release["minimum_macos"])):
         if info.get(key) != expected or finder.get(key) != expected:
-            raise ValueError(f"Application and Finder {key} must match release.json ({expected})")
+            raise ValueError(f"Application and Finder {key} must match the build metadata ({expected})")
     group = "group.com.sigurd.harborleaf"
     group_key = "com.apple.security.application-groups"
     for bundle in (app, extension):
@@ -328,6 +329,10 @@ def main() -> None:
                                         **source_inputs()})
         return
     release = json.loads(METADATA.read_text())
+    if dev_build := os.environ.get("HARBORLEAF_DEV_BUILD"):
+        if not re.fullmatch(r"[1-9][0-9]*", dev_build) or args.distribution:
+            raise ValueError("Invalid development build number or distribution mode")
+        release["build"] = dev_build
     if args.linux_licenses:
         prepare_licenses(args.linux_licenses.resolve(), ("harborleaf",), args.go_binary, release["go_toolchain"])
         return

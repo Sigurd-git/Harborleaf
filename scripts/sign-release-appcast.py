@@ -72,7 +72,7 @@ def should_advance(appcast: Path, manifest: dict) -> bool:
     for item in items:
         version = item.findtext(f"{{{SPARKLE}}}version")
         if not version or not version.isdecimal():
-            raise ValueError("The existing preview feed has an invalid build number")
+            raise ValueError("The existing feed has an invalid build number")
         builds[int(version)] = item.findtext(f"{{{SPARKLE}}}shortVersionString")
     if not builds:
         return True
@@ -86,14 +86,23 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--advance", action="store_true", help="leave an equal or newer appcast in place")
     parser.add_argument("--key", type=Path, required=True, help="Ed25519 private key in PEM format")
-    parser.add_argument("archive", type=Path)
-    parser.add_argument("download", help="HTTPS URL that serves the archive bytes")
-    parser.add_argument("manifest", type=Path)
-    parser.add_argument("appcast", type=Path)
+    parser.add_argument("--public-key", action="store_true", help="print the Sparkle public key and exit")
+    parser.add_argument("archive", type=Path, nargs="?")
+    parser.add_argument("download", nargs="?", help="HTTPS URL that serves the archive bytes")
+    parser.add_argument("manifest", type=Path, nargs="?")
+    parser.add_argument("appcast", type=Path, nargs="?")
     args = parser.parse_args()
+    inputs = (args.archive, args.download, args.manifest, args.appcast)
+    if args.public_key:
+        if args.advance or any(inputs):
+            parser.error("--public-key accepts only --key")
+        print(public_key(args.key))
+        return
+    if not all(inputs):
+        parser.error("signing requires archive, download, manifest and appcast")
     manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
     if args.advance and not should_advance(args.appcast, manifest):
-        print(f"The preview feed already has build {manifest['build']} or newer.")
+        print(f"The feed already has build {manifest['build']} or newer.")
         return
     args.appcast.write_bytes(make_appcast(args.archive, args.download, manifest, args.key))
 

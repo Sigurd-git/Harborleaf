@@ -45,9 +45,9 @@ fi
 /usr/bin/codesign --verify --deep --strict "$app"
 "$harborleaf_uv" run --locked python scripts/release-manifest.py "$app" "$manifest" \
   --verify ${flags[@]+"${flags[@]}"}
-version=$(/usr/bin/plutil -extract version raw release.json)
-build=$(/usr/bin/plutil -extract build raw release.json)
-minimum=$(/usr/bin/plutil -extract minimum_macos raw release.json)
+version=$(/usr/bin/plutil -extract version raw "$manifest")
+build=$(/usr/bin/plutil -extract build raw "$manifest")
+minimum=$(/usr/bin/plutil -extract minimum_macos raw "$manifest")
 arch=$(/usr/bin/plutil -extract architecture raw "$manifest")
 base="Harborleaf-$version-$arch"
 if [[ "$mode" == local ]]; then
@@ -58,10 +58,13 @@ else
   provenance="此包使用 Developer ID 签名并通过 Apple 公证。"
   provenance_en="This package is signed with Developer ID and notarized by Apple."
 fi
+if [[ -n "${HARBORLEAF_DEV_BUILD:-}" ]]; then
+  base="Harborleaf-$version-$arch-dev-$build"
+fi
 
 release_url=https://github.com/Sigurd-git/Harborleaf/releases
 sparkle=""
-if [[ -n "${HARBORLEAF_UPDATE_KEY_ACCOUNT:-}${HARBORLEAF_UPDATE_PUBLIC_KEY:-}" ]] &&
+if [[ -z "${HARBORLEAF_DEV_BUILD:-}" && -n "${HARBORLEAF_UPDATE_KEY_ACCOUNT:-}${HARBORLEAF_UPDATE_PUBLIC_KEY:-}" ]] &&
   update_key=$(/usr/bin/plutil -extract SUPublicEDKey raw "$app/Contents/Info.plist" 2>/dev/null); then
   signature_kind=$(/usr/bin/plutil -extract signature.kind raw "$manifest")
   # An update from a Developer ID build is only distributed after notarization.

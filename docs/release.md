@@ -2,9 +2,28 @@
 
 `release.json` 是 App 和 Finder 扩展的版本来源。普通构建和打包使用 `dist/`。指定绝对路径的 `HARBORLEAF_OUTPUT_DIR` 可在独立目录交付 App、构建清单、DMG、ZIP 和校验文件。选项目的忽略目录或项目外的路径。构建使用 Swift 6、Xcode 和 `release.json` 中固定的 Go 工具链。用 `uv sync --locked` 准备 Python 脚本。
 
+## 开发版 · macOS arm64
+
+推送 `dev` 后，GitHub Actions 构建并检查 macOS 开发包。通过后发布为 `dev-<构建号>-<提交 SHA 前 12 位>` 公开预发布，校验公开下载的 DMG 后再将签名的 `appcast.xml` 推送到 `dev-updates` 分支。开发包使用 Actions 运行编号作为构建号，同一次运行重试时沿用原编号。[开发版更新源](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/dev-updates/appcast.xml)
+
+首次启用时，在仓库的 **Settings → Environments** 配置 `harborleaf-dev-release`，选择仅允许 `dev` 分支部署，并在该环境保存 `HARBORLEAF_DEV_SIGNING_KEY`。首次生成时，在自己的 Mac 用 OpenSSL 3 创建专用 Ed25519 PEM，将私钥保存在仓库外并备份至受保护的存储。已有该 Secret 时跳过下方写入步骤，后续发布继续使用同一把密钥。
+
+```sh
+umask 077
+mkdir -p "$HOME/.config/harborleaf"
+harborleaf_dev_key="$HOME/.config/harborleaf/dev-signing-key.pem"
+test -f "$harborleaf_dev_key" || openssl genpkey -algorithm ED25519 -out "$harborleaf_dev_key"
+gh secret set HARBORLEAF_DEV_SIGNING_KEY --env harborleaf-dev-release \
+  --repo Sigurd-git/Harborleaf < "$harborleaf_dev_key"
+```
+
+为已有频道补配时，使用原私钥备份，并核对其公钥与 `dev-updates/public-key.txt` 匹配。已安装的开发包信任首次发布的公钥。
+
+配置后推送 `dev` 或重新运行最近一次失败的开发构建。首次从预发布页下载并安装明确标为 **Development build** 的 DMG。下一次开发发布后，在 Mac 上确认「检查更新 → 安装并重新打开」会升级至新的开发构建。正式包继续使用下文的稳定发布流程。
+
 ## 三平台 GitHub Release
 
-每个 Release 同时交付 macOS arm64、Linux x86_64 和 Windows x64（x86-64）。推送与 `release.json` 一致的 `v<版本>` 标签后，等待该标签的 GitHub Actions 检查通过。macOS 作业校验 DMG 和 ZIP，并演练上传故障恢复。Linux 作业验证实际挂载、离线编辑、GTK 界面和卸载。Windows 作业校验 x64 ZIP，在 Windows 上安装 WinFsp，并验证回环 WebDAV 盘符的离线读写与上传。
+`v<版本>` Release 同时交付 macOS arm64、Linux x86_64 和 Windows x64（x86-64）。推送与 `release.json` 一致的标签后，等待该标签的 GitHub Actions 检查通过。macOS 作业校验 DMG 和 ZIP，并演练上传故障恢复。Linux 作业验证实际挂载、离线编辑、GTK 界面和卸载。Windows 作业校验 x64 ZIP，在 Windows 上安装 WinFsp，并验证回环 WebDAV 盘符的离线读写与上传。
 
 从同一次标签运行下载 `harborleaf-candidate-arm64`、`harborleaf-linux-x86_64` 和 `harborleaf-windows-x86_64`。先使用 macOS 和 Windows 产物中的 `SHA256SUMS.txt` 分别校验，再把安装包放在同一目录，运行以下命令生成统一校验文件。
 
@@ -82,7 +101,7 @@ GitHub Actions 生成候选包。正式 Release 草稿上传签名包及 `SHA256
 
 ## 发布应用内更新
 
-macOS 发行包使用 Sparkle。构建脚本从 Sparkle 官方发布页获取固定版本并核对 SHA-256。应用写入渠道的 Sparkle Ed25519 公钥后才显示「检查更新…」。Sparkle 用这个公钥验证更新源和更新包，在解包前验签。它比较 `release.json` 中的 `build`，每次发布都要递增它，同时更新 `version` 和对应的 Git 标签。
+macOS 发行包使用 Sparkle。构建脚本从 Sparkle 官方发布页获取固定版本并核对 SHA-256。应用写入渠道的 Sparkle Ed25519 公钥后才显示「检查更新…」。Sparkle 用这个公钥验证更新源和更新包，在解包前验签。它比较应用内的构建号，频道内每次发布都需递增。正式和旧预览渠道从 `release.json` 读取版本号与构建号。
 
 | 包 | Sparkle 钥匙串账户 | 仓库中的更新源 |
 | --- | --- | --- |

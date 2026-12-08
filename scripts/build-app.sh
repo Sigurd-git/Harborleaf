@@ -30,13 +30,27 @@ harborleaf_uv="${harborleaf_uv:-$HOME/.local/bin/uv}"
 go_binary="${HARBORLEAF_GO:-$(command -v go || true)}"
 go_binary="${go_binary:-/opt/homebrew/bin/go}"
 version=$(/usr/bin/plutil -extract version raw release.json)
-build=$(/usr/bin/plutil -extract build raw release.json)
+dev_build="${HARBORLEAF_DEV_BUILD:-}"
+build="${dev_build:-$(/usr/bin/plutil -extract build raw release.json)}"
 minimum=$(/usr/bin/plutil -extract minimum_macos raw release.json)
 go_toolchain=$(/usr/bin/plutil -extract go_toolchain raw release.json)
 rclone_version=$(/usr/bin/plutil -extract version raw Vendor/rclone/manifest.json)
 identity="${HARBORLEAF_SIGN_IDENTITY:--}"
 update_key="${HARBORLEAF_UPDATE_PUBLIC_KEY:-}"
-if [[ -z "$update_key" && "$identity" == "-" && "${GITHUB_ACTIONS:-}" == true &&
+update_root=https://raw.githubusercontent.com/Sigurd-git/Harborleaf
+update_url="$update_root/main/updates/macos-updates/appcast.xml"
+if [[ "$identity" == "-" ]]; then
+  update_url="$update_root/main/updates/macos-preview-updates/appcast.xml"
+fi
+if [[ -n "$dev_build" ]]; then
+  update_key="${HARBORLEAF_DEV_UPDATE_PUBLIC_KEY:-}"
+  preview_key=$(/usr/bin/plutil -extract preview_update_public_key raw release.json)
+  if [[ ! "$dev_build" =~ ^[1-9][0-9]*$ || "$identity" != "-" || -z "$update_key" || "$update_key" == "$preview_key" ]]; then
+    echo "Development builds require a positive build number, ad hoc signing and a dedicated Sparkle public key." >&2
+    exit 2
+  fi
+  update_url="$update_root/dev-updates/appcast.xml"
+elif [[ -z "$update_key" && "$identity" == "-" && "${GITHUB_ACTIONS:-}" == true &&
       "${GITHUB_REPOSITORY:-}" == Sigurd-git/Harborleaf && "${GITHUB_REF:-}" == "refs/tags/v$version" ]]; then
   update_key=$(/usr/bin/plutil -extract preview_update_public_key raw release.json)
 fi
@@ -47,10 +61,6 @@ if [[ -n "$update_key" ]]; then
   [[ "$arch" == "$(/usr/bin/plutil -extract release_architecture raw release.json)" ]] || {
     echo "In-app updates require the macOS release architecture." >&2; exit 2;
   }
-  update_tag=macos-updates
-  if [[ "$identity" == "-" ]]; then
-    update_tag=macos-preview-updates
-  fi
 fi
 [[ $(cat Engine/third_party/rclone/VERSION) == "v$rclone_version" ]] || {
   echo "Vendored rclone version differs from Vendor/rclone/manifest.json." >&2
@@ -97,6 +107,9 @@ cat > "$app/Contents/Resources/engine-manifest.json" <<ENGINE
 }
 ENGINE
 cp release.json "$app/Contents/Resources/release.json"
+if [[ -n "$dev_build" ]]; then
+  /usr/bin/plutil -replace build -string "$build" "$app/Contents/Resources/release.json"
+fi
 cp docs/troubleshooting.md docs/troubleshooting.en.md "$app/Contents/Resources/"
 /usr/bin/ditto Vendor/licenses "$app/Contents/Resources/ThirdPartyLicenses"
 cp Vendor/zstd/LICENSE "$app/Contents/Resources/ThirdPartyLicenses/zstd-decoder-LICENSE.txt"
@@ -130,8 +143,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 if [[ -n "$update_key" ]]; then
   info="$app/Contents/Info.plist"
-  /usr/bin/plutil -insert SUFeedURL -string \
-    "https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/updates/$update_tag/appcast.xml" "$info"
+  /usr/bin/plutil -insert SUFeedURL -string "$update_url" "$info"
   /usr/bin/plutil -insert SUPublicEDKey -string "$update_key" "$info"
   /usr/bin/plutil -insert SUEnableAutomaticChecks -bool YES "$info"
   /usr/bin/plutil -insert SUAllowsAutomaticUpdates -bool NO "$info"
