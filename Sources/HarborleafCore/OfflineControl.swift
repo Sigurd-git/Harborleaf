@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 struct OfflineAction: Codable, Sendable {
     var action: String
@@ -59,6 +60,8 @@ struct OfflineControl: Sendable {
     let volumeID: UUID
     let pid: Int32
     private let session: URLSession
+    private static let largeResponseThreshold = 16 * 1024 * 1024
+    private static let logger = Logger(subsystem: "com.sigurd.harborleaf", category: "OfflineControl")
     private static let shared: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.connectionProxyDictionary = [:]
@@ -85,7 +88,7 @@ struct OfflineControl: Sendable {
     func request(_ endpoint: String, body: Data? = nil, timeout: TimeInterval = 5) throws -> URLRequest {
         guard port > 0, pid > 0, token.count >= 32,
               token.unicodeScalars.allSatisfy({ CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/=_-").contains($0) }),
-              ["status", "action", "trash"].contains(endpoint), (body?.count ?? 0) <= 1_048_576,
+              ["status", "action", "trash", "finder-status"].contains(endpoint), (body?.count ?? 0) <= 1_048_576,
               timeout > 0, timeout <= 1800 else {
             throw HarborleafError.invalid(L("离线控制地址、认证或请求大小无效。"))
         }
@@ -107,7 +110,8 @@ struct OfflineControl: Sendable {
             request.url = components.url
         }
         let (data, response) = try await session.data(for: request)
-        guard data.count <= 16_777_216 else { throw OversizedResponse() }
+        let large = data.count > Self.largeResponseThreshold
+        if large && endpoint != "status" { throw OversizedResponse() }
         guard let http = response as? HTTPURLResponse, http.url?.host == "127.0.0.1", http.url?.port == Int(port),
               (200..<300).contains(http.statusCode) else {
             // Never echo arbitrary remote diagnostics: they may contain secrets.
@@ -137,6 +141,9 @@ struct OfflineControl: Sendable {
             }
             throw HarborleafError.engine(L("离线控制失败，请检查服务状态后重试。"))
         }
+        if large {
+            Self.logger.warning("Offline status is \(data.count, privacy: .public) bytes; use a scoped status query for repeated requests.")
+        }
         return try JSONDecoder().decode(T.self, from: data)
     }
 
@@ -146,21 +153,32 @@ struct OfflineControl: Sendable {
         try await status(query: [.init(name: "desktop", value: "1"), .init(name: "transfers", value: includeTransfers ? "1" : "0")])
     }
 
-    func presentationStatus() async throws -> (status: OfflineStatus, usedLegacyFallback: Bool) {
-        do { return (try await status(query: [.init(name: "mac", value: "1")]), false) }
-        catch is OversizedResponse {
-            // A still-running helper from an earlier app can ignore the mac
-            // parameter. It already supports summary + transfers.
-            return (try await summaryStatus(includeTransfers: true), true)
-        }
+    func presentationStatus() async throws -> OfflineStatus {
+        // Older helpers ignore mac=1 and honor the scoped desktop query.
+        try await status(query: [.init(name: "mac", value: "1"), .init(name: "desktop", value: "1"),
+                                 .init(name: "transfers", value: "1")])
+    }
+
+    func finderBadges(paths: [String]) async throws -> [String: String] {
+        guard !paths.isEmpty, paths.count <= 256 else { return [:] }
+        for path in paths { try Self.validatePath(path) }
+        let body = try JSONEncoder().encode(["paths": paths])
+        let status: OfflineStatus = try await call("finder-status", body: body, timeout: 2)
+        try verifyIdentity(status)
+        let requested = Set(paths)
+        return (status.badges ?? [:]).filter { requested.contains($0.key) }
     }
 
     private func status(query: [URLQueryItem]) async throws -> OfflineStatus {
         let status: OfflineStatus = try await call("status", query: query)
+        try verifyIdentity(status)
+        return status
+    }
+
+    private func verifyIdentity(_ status: OfflineStatus) throws {
         guard status.version == 2, status.pid == pid, status.volumeID == volumeID else {
             throw HarborleafError.engine(L("离线服务版本、PID 或卷 ID 与会话不一致，拒绝操作。"))
         }
-        return status
     }
 
     @discardableResult

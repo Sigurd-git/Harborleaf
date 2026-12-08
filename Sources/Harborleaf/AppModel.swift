@@ -389,9 +389,31 @@ final class AppModel: ObservableObject {
                 }
             }
         }
+        await refreshFinderBadges(engine)
         finderBridge.publish(snapshots)
         await consumeFinderCommands()
         await reconnectServices()
+    }
+
+    private func refreshFinderBadges(_ engine: MountEngine) async {
+        let paths = finderBridge.requestedPaths()
+        let mounts = FinderState.mounts(snapshots).sorted { $0.value.root.count > $1.value.root.count }
+        var byMount: [UUID: [String]] = [:]
+        for path in paths {
+            guard let (id, mount) = mounts.first(where: { path == $0.value.root || path.hasPrefix($0.value.root + "/") }) else { continue }
+            let relative = path == mount.root ? "" : String(path.dropFirst(mount.root.count + 1))
+            byMount[id, default: []].append(relative)
+        }
+        var result: [UUID: [String: String]] = [:]
+        for (id, relative) in byMount {
+            // A failed Finder query must never affect connection health.
+            for start in stride(from: 0, to: relative.count, by: 128) {
+                let batch = Array(relative[start..<min(start + 128, relative.count)])
+                guard let badges = try? await engine.finderBadges(id, paths: batch) else { break }
+                result[id, default: [:]].merge(badges) { _, new in new }
+            }
+        }
+        finderBridge.requestedBadges = result
     }
 
     func newProfile(kind: RemoteProtocol = .webdav) {

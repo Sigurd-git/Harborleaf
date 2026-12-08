@@ -332,7 +332,7 @@ final class OfflineEngineTests: XCTestCase {
         XCTAssertEqual(requests.last?.httpMethod, "POST")
     }
 
-    func testPresentationKeepsMountedQueueWhenAnOlderHelperReturnsOversizedStatus() async throws {
+    func testFullStatusAcceptsLargeResponseAndPresentationStaysScopedOnAnOlderHelper() async throws {
         let id = UUID(), recorder = RequestRecorder()
         var object = statusObject(id: id)
         object["online"] = true
@@ -341,17 +341,20 @@ final class OfflineEngineTests: XCTestCase {
         object["transfers"] = [["id": UUID().uuidString, "path": "upload", "kind": "upload", "state": "verify",
                                 "bytes": 17, "total": 17, "tries": 1]]
         let compact = try JSONSerialization.data(withJSONObject: object)
-        let large = Data(repeating: 0x20, count: 16_777_217)
+        var large = compact
+        large.append(Data(repeating: 0x20, count: 16_777_217))
+        let fullResponse = large
         OfflineURLProtocol.install { request in
             recorder.append(request)
-            return (200, request.url?.query == "mac=1" ? large : compact)
+            return (200, request.url?.query == nil ? fullResponse : compact)
         }
         let session = mockSession(); defer { session.invalidateAndCancel(); OfflineURLProtocol.clear() }
         let control = OfflineControl(port: 15577, token: String(repeating: "a", count: 44), volumeID: id, pid: 42, session: session)
+        let full = try await control.status()
+        XCTAssertEqual(full.volumeID, id)
         let presentation = try await control.presentationStatus()
-        XCTAssertTrue(presentation.usedLegacyFallback)
-        XCTAssertEqual(recorder.requests.map { $0.url?.query }, ["mac=1", "desktop=1&transfers=1"])
-        let snapshot = presentation.status.snapshot(mountPath: "/fixture", phase: .mounted)
+        XCTAssertEqual(recorder.requests.map { $0.url?.query }, [nil, "mac=1&desktop=1&transfers=1"])
+        let snapshot = presentation.snapshot(mountPath: "/fixture", phase: .mounted)
         XCTAssertTrue(snapshot.online)
         XCTAssertEqual(snapshot.verifying, 1)
         XCTAssertEqual(snapshot.transferItems.map(\.path), ["upload"])

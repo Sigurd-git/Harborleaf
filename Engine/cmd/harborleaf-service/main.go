@@ -307,6 +307,7 @@ func runEngine(input io.Reader, flags *flag.FlagSet, args []string) (failure err
 		}
 	}
 	mux.HandleFunc("GET /v1/status", guard(statusHandler(s, write)))
+	mux.HandleFunc("POST /v1/finder-status", guard(finderStatusHandler(s, write)))
 	mux.HandleFunc("POST /v1/watch", guard(statusWatchHandler(s)))
 	mux.HandleFunc("GET /v1/trash", guard(func(w http.ResponseWriter, r *http.Request) {
 		items, err := s.ListTrash()

@@ -70,6 +70,20 @@ enum HostSnapshotChecks {
         defaults.removeObject(forKey: "finderSnapshot")
         bridge.publish(snapshots, now: start.addingTimeInterval(FinderBridge.heartbeat + 1))
         try require(try published().1 == first, "publisher repairs a removed shared snapshot even without state changes")
+        let requests = container.appendingPathComponent("BadgeRequests")
+        try FileManager.default.createDirectory(at: requests, withIntermediateDirectories: true)
+        let requested = root + "/nested"
+        let activeRequest = requests.appendingPathComponent(UUID().uuidString + ".json")
+        try encoder.encode([requested, requested, root + "/../escaped"]).write(to: activeRequest)
+        let expiredRequest = requests.appendingPathComponent(UUID().uuidString + ".json")
+        try encoder.encode([root + "/expired"]).write(to: expiredRequest)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-30)], ofItemAtPath: expiredRequest.path)
+        try require(bridge.requestedPaths() == [requested], "badge requests only return fresh, canonical and deduplicated paths")
+        bridge.requestedBadges = [id: ["nested": "conflict"]]
+        bridge.publish(snapshots)
+        let requestedState = try published().0
+        try require(requestedState.roots == [root] && requestedState.badges == [requested: "conflict"],
+                    "publisher retains mount registration and replaces unrequested badges")
         bridge.publish([:])
         let revoked = try JSONDecoder().decode(FinderState.self, from: defaults.data(forKey: "finderSnapshot")!)
         try require(revoked.roots.isEmpty && revoked.badges.isEmpty, "unmount publishes empty authority and badge set")

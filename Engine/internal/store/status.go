@@ -80,12 +80,11 @@ func (c *transferCounts) add(state string, failed, attention bool, available int
 }
 
 func (s *Store) Status() (Status, error) {
-	return s.status(nil, true, true)
+	return s.status(nil, true, true, false)
 }
 
 // DesktopStatus returns the volume summary and, when requested, the visible
-// folder's badges and transfer page. Finder and existing callers can still
-// request the complete namespace through Status.
+// folder's badges and transfer page.
 func (s *Store) DesktopStatus(folder *string, transfers bool) (Status, error) {
 	if folder != nil {
 		value, err := clean(*folder)
@@ -94,7 +93,13 @@ func (s *Store) DesktopStatus(folder *string, transfers bool) (Status, error) {
 		}
 		folder = &value
 	}
-	return s.status(folder, transfers, false)
+	return s.status(folder, transfers, false, false)
+}
+
+// MacStatus supplies the connection overview without materializing path maps
+// for the whole volume. Finder requests the badges it needs separately.
+func (s *Store) MacStatus() (Status, error) {
+	return s.status(nil, true, false, true)
 }
 
 type statusNode struct {
@@ -155,7 +160,7 @@ func (s *Store) readStatusTree(folderID int64, full bool) (*statusTree, error) {
 	return tree, nil
 }
 
-func (s *Store) status(folder *string, transfers, full bool) (Status, error) {
+func (s *Store) status(folder *string, transfers, full, overview bool) (Status, error) {
 	s.mu.Lock()
 	locked := true
 	defer func() {
@@ -196,7 +201,7 @@ func (s *Store) status(folder *string, transfers, full bool) (Status, error) {
 	dirty := map[int64]bool{}
 	failedNodes := map[int64]bool{}
 	conflicts := map[int64]bool{}
-	var visible transferPresentation
+	visible := transferPresentation{Transfers: []Operation{}}
 	// Each entry marks visible work. Its value indicates an error badge.
 	visibleWork := map[int64]bool{}
 	hideFinderMetadata := false
@@ -260,6 +265,39 @@ func (s *Store) status(folder *string, transfers, full bool) (Status, error) {
 		status.Transfers = append(status.Transfers, downloads...)
 		if hideFinderMetadata {
 			visible.Transfers = append(visible.Transfers, downloads...)
+		}
+	}
+	if overview {
+		var count int
+		if e = s.db.QueryRow(`SELECT count(*) FROM nodes WHERE deleted=0 AND dir=0 AND complete=1`).Scan(&count); e != nil {
+			return status, e
+		}
+		status.CachedFileCount = &count
+		addCache := func(items []Operation) error {
+			for _, item := range items {
+				if _, ok := status.Cached[item.Path]; ok {
+					continue
+				}
+				node, err := s.lookup(item.Path)
+				if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+					continue
+				}
+				if err != nil {
+					return err
+				}
+				if !node.Dir {
+					status.Cached[item.Path] = node.Complete
+				}
+			}
+			return nil
+		}
+		if e = addCache(status.Transfers); e != nil {
+			return status, e
+		}
+		if hideFinderMetadata {
+			if e = addCache(visible.Transfers); e != nil {
+				return status, e
+			}
 		}
 	}
 	rows, e = s.db.Query(`SELECT node,1 FROM pins UNION ALL SELECT node,-1 FROM pin_exclusions`)
@@ -375,11 +413,11 @@ func (s *Store) status(folder *string, transfers, full bool) (Status, error) {
 			status.PinTotal++
 			if available {
 				status.PinReady++
-			} else if full {
+			} else if full || overview {
 				status.MissingPins = append(status.MissingPins, nodePath(id))
 			}
 		}
-		if !full && n.parent != folderID {
+		if overview || (!full && n.parent != folderID) {
 			continue
 		}
 		badge := "online"

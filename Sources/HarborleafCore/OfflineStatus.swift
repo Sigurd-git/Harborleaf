@@ -11,7 +11,7 @@ struct OfflineStatus: Codable, Sendable {
         var verifying: Int
         var needsAttention: Int
         var nextAttemptAt: Int64?
-        var transfers: [OfflineTransfer]
+        var transfers: [OfflineTransfer]?
         var badgeOverrides: [String: String]? = nil
     }
 
@@ -60,7 +60,7 @@ struct OfflineStatus: Codable, Sendable {
             outOfSpace: outOfSpace, speed: speed, bytesTransferred: bytesTransferred, lastError: lastError,
             online: online, paused: paused, initialized: initialized, identityBlocked: identityBlocked,
             pinTotal: pinTotal, pinReady: pinReady, conflicts: conflicts, conditionalWrites: conditionalWrites,
-            transferItems: presentation?.transfers ?? transfers ?? [], badges: displayedBadges, engineVersion: 2, migrationMessage: migrationMessage)
+            transferItems: (presentation == nil ? transfers : presentation?.transfers) ?? [], badges: displayedBadges, engineVersion: 2, migrationMessage: migrationMessage)
         if let presentation {
             snapshot.retrying = presentation.retrying
             snapshot.verifying = presentation.verifying

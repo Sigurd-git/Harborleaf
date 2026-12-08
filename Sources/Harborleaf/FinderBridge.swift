@@ -33,12 +33,12 @@ struct FinderState: Codable, Equatable {
         make(mounts(snapshots), language: HarborleafLanguage.selected.resolved.rawValue)
     }
 
-    static func mounts(_ snapshots: [UUID: MountSnapshot]) -> [UUID: Mount] {
+    static func mounts(_ snapshots: [UUID: MountSnapshot], badges: [UUID: [String: String]]? = nil) -> [UUID: Mount] {
         var mounts: [UUID: Mount] = [:]
         for (id, snapshot) in snapshots {
             guard snapshot.engineVersion >= 2, snapshot.phase == .mounted,
                   let root = normalizedPath(snapshot.mountPath), root != "/" else { continue }
-            mounts[id] = Mount(root: root, badges: snapshot.badges, summary: summary(snapshot))
+            mounts[id] = Mount(root: root, badges: badges.map { $0[id] ?? [:] } ?? snapshot.badges, summary: summary(snapshot))
         }
         return mounts
     }
@@ -122,6 +122,7 @@ final class FinderBridge {
     private var lastMounts: [UUID: FinderState.Mount] = [:]
     private var lastState: FinderState?
     private var lastWritten: Data?
+    var requestedBadges: [UUID: [String: String]]?
     private var lastPublished = Date.distantPast
     /// The extension treats a snapshot older than a minute as a stopped app.
     nonisolated static let heartbeat: TimeInterval = 10
@@ -134,7 +135,7 @@ final class FinderBridge {
 
     func publish(_ snapshots: [UUID: MountSnapshot], now: Date = Date()) {
         guard let defaults else { return }
-        let mounts = FinderState.mounts(snapshots)
+        let mounts = FinderState.mounts(snapshots, badges: requestedBadges)
         let language = HarborleafLanguage.selected.resolved.rawValue
         let due = now.timeIntervalSince(lastPublished) >= Self.heartbeat
         let repair = defaults.data(forKey: "finderSnapshot") != lastWritten
@@ -158,6 +159,28 @@ final class FinderBridge {
         lastState = state
         lastWritten = data
         lastPublished = now
+    }
+
+    func requestedPaths(now: Date = Date()) -> [String] {
+        guard let directory = container?.appendingPathComponent("BadgeRequests"),
+              let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return [] }
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey]
+        var paths: Set<String> = []
+        for url in files where url.pathExtension == "json" && UUID(uuidString: url.deletingPathExtension().lastPathComponent) != nil {
+            guard let info = try? url.resourceValues(forKeys: keys), info.isRegularFile == true, info.isSymbolicLink == false,
+                  let modified = info.contentModificationDate else { continue }
+            let age = now.timeIntervalSince(modified)
+            if age > 86_400 { try? FileManager.default.removeItem(at: url); continue }
+            guard (-5...20).contains(age), (info.fileSize ?? 0) <= 262_144,
+                  let data = try? Data(contentsOf: url), data.count <= 262_144,
+                  let batch = try? JSONDecoder().decode([String].self, from: data), batch.count <= 1024 else { continue }
+            for path in batch where !path.contains("\\") && !path.contains("\n") && !path.contains("\r") &&
+                path.utf8.count <= 4096 && FinderState.normalizedPath(path) == path {
+                paths.insert(path)
+                if paths.count >= 2048 { return paths.sorted() }
+            }
+        }
+        return paths.sorted()
     }
 
     func commands() -> [(URL, FinderCommand)] {

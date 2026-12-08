@@ -123,7 +123,6 @@ private final class OfflineRuntime {
     var savedRecord: OfflineEngineSession?
     var process: Process?
     var value: MountSnapshot
-    var legacyStatusFallback = false
     init(_ record: OfflineEngineSession, process: Process? = nil) {
         self.record = record; self.process = process
         self.value = MountSnapshot(phase: record.phase, mountPath: record.mountPath, initialized: record.initialized, engineVersion: 2)
@@ -305,6 +304,14 @@ public actor MountEngine {
         var value = await legacy.snapshot(id)
         value.engineVersion = 1; value.migrationMessage = legacyMigration[id] ?? ""
         return value
+    }
+
+    public func finderBadges(_ id: UUID, paths: [String]) async throws -> [String: String] {
+        guard let runtime = offline[id], runtime.record.phase == .mounted,
+              runtime.record.owned, disconnects[id] == nil else { return [:] }
+        let badges = try await runtime.record.control.finderBadges(paths: paths)
+        guard offline[id] === runtime, runtime.record.phase == .mounted, disconnects[id] == nil else { return [:] }
+        return badges
     }
 
     public func disconnect(_ id: UUID, timeout: TimeInterval = 120) async throws {
@@ -770,14 +777,7 @@ public actor MountEngine {
                 ?? L("离线服务已退出或 PID 身份改变；存储和原端口已保留。"))
         }
         let control = runtime.record.control
-        let status: OfflineStatus
-        if runtime.legacyStatusFallback {
-            status = try await control.summaryStatus(includeTransfers: true)
-        } else {
-            let presentation = try await control.presentationStatus()
-            status = presentation.status
-            runtime.legacyStatusFallback = presentation.usedLegacyFallback
-        }
+        let status = try await control.presentationStatus()
         runtime.record.initialized = runtime.record.initialized || status.initialized
         if status.initialized && status.online && !status.identityBlocked { runtime.record.migrationPending = false }
         if LegacyMountEngine.mounted(runtime.record.mountPath, exportName: runtime.record.exportName) {

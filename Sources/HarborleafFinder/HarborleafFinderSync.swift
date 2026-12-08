@@ -12,6 +12,12 @@ final class HarborleafFinderSync: FIFinderSync {
     private var stale = false
     private var timer: Timer?
     private var displayedURLs: [String: URL] = [:]
+    private var lastDemand: [String] = []
+    private var lastDemandWrite = Date.distantPast
+    private var recentSelection: (paths: [String], date: Date)?
+    private lazy var demandFile = FileManager.default.containerURL(
+        forSecurityApplicationGroupIdentifier: FinderEnvironment.appGroup
+    )?.appendingPathComponent("BadgeRequests").appendingPathComponent(sessionID + ".json")
     private var appliedBadges: [String: String] = [:]
     private var menuSelections: [Int: MenuSelection] = [:]
     private var nextMenuTag = 1
@@ -24,6 +30,7 @@ final class HarborleafFinderSync: FIFinderSync {
             reloadSnapshot(force: true)
             let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
                 self?.reloadSnapshot()
+                self?.publishBadgeRequests()
             }
             timer.tolerance = 0.2
             self.timer = timer
@@ -71,6 +78,7 @@ final class HarborleafFinderSync: FIFinderSync {
             reloadSnapshot()
             let paths = snapshot.selectedPaths(FIFinderSyncController.default().selectedItemURLs() ?? [])
             guard !paths.isEmpty else { return nil }
+            recentSelection = (paths, Date())
             let menu = NSMenu(title: "Harborleaf")
             // Finder copies these items through XPC. Use explicit availability
             // rather than responder-chain validation in the receiving process.
@@ -128,6 +136,32 @@ final class HarborleafFinderSync: FIFinderSync {
             } catch {
                 record("commandError", detail: error.localizedDescription)
             }
+        }
+    }
+
+    private func publishBadgeRequests() {
+        let now = Date()
+        let selected = recentSelection.flatMap { now.timeIntervalSince($0.date) < 20 ? $0.paths : nil } ?? []
+        let visible = stale ? [] : Array(Set(displayedURLs.keys).union(selected.filter(snapshot.contains)).sorted().prefix(1024))
+        guard (visible != lastDemand || (!visible.isEmpty && now.timeIntervalSince(lastDemandWrite) >= 5)),
+              let file = demandFile else { return }
+        do {
+            if visible.isEmpty {
+                if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+            } else {
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                // Bound the shared payload even when Finder requests very long paths.
+                var bytes = 2
+                let bounded = visible.prefix { path in
+                    bytes += path.utf8.count * 2 + 4
+                    return bytes <= 262_144
+                }
+                try JSONEncoder().encode(Array(bounded)).write(to: file, options: .atomic)
+            }
+            lastDemand = visible
+            lastDemandWrite = now
+        } catch {
+            record("badgeRequestWriteFailed")
         }
     }
 

@@ -4,11 +4,11 @@
 
 配置字段：`version`、`volumeID`（连接 UUID）、`identity`（含解析后 SSH 目标的 SHA-256）、`storePath`、`mountPath`、`token`、`readOnly`、`cacheBytes`、`minFreeBytes`、`directoryTTLSeconds`、`transfers`、`remote`（Go remote.Config）。`remote.options` 沿用 rclone 后端配置，密码已 obscure。
 
-控制服务只监听 `127.0.0.1`，每个请求必须带 `Authorization: Bearer <token>`，请求 JSON 限制 1 MiB；状态响应允许 16 MiB，以容纳大目录徽标。普通控制请求超时为 5 秒，批量导入允许最多 30 分钟，期间每个已复制文件分别持久进入同步队列。`GET /v1/status` 返回对象，不包 envelope：`version`、`pid`、`volumeID`、`online`、`paused`、`initialized`、`identityBlocked`、`bytesUsed`、`queued`、`uploading`、`errors`、`outOfSpace`、`speed`、`bytesTransferred`、`pinTotal`、`pinReady`、`conflicts`、`conditionalWrites`、`lastError`、`transfers`、`badges`。
+控制服务只监听 `127.0.0.1`，每个请求必须带 `Authorization: Bearer <token>`，请求 JSON 限制 1 MiB；完整状态响应没有固定字节上限；macOS 控制客户端在成功响应超过 16 MiB 时记录性能提示，仍读取完整状态。普通控制请求超时为 5 秒，批量导入允许最多 30 分钟，期间每个已复制文件分别持久进入同步队列。`GET /v1/status` 返回对象，不包 envelope：`version`、`pid`、`volumeID`、`online`、`paused`、`initialized`、`identityBlocked`、`bytesUsed`、`queued`、`uploading`、`errors`、`outOfSpace`、`speed`、`bytesTransferred`、`pinTotal`、`pinReady`、`conflicts`、`conditionalWrites`、`lastError`、`transfers`、`badges`。
 
 每项 transfers 字段：`id`（稳定操作 UUID）、`path`、`kind`、`state`、`bytes`、`total`、`tries`、`error`。badges 是相对路径到 ready/downloading/online/pending/conflict/error 的映射。
 
-macOS 在操作前使用 `GET /v1/status?desktop=1&transfers=0` 校验身份，不取全卷文件明细。连接概览使用 `GET /v1/status?mac=1`，正常返回完整快照；超过 16 MiB 时，保留连接状态、队列总计、传输页和冲突，并优先保留需要显示状态的 Finder 徽标及其父目录。缩减回包的 `cached` 只含传输项，`cachedFileCount` 是全卷已完整下载的文件数；未返回某路径表示该响应没有提供它的文件状态。仍在运行的旧服务若返回过大的完整响应，macOS 改读 `desktop=1&transfers=1`，直到该服务重启。原始 `/v1/status` 接口不变。
+macOS 在操作前使用 `GET /v1/status?desktop=1&transfers=0` 校验身份，不取全卷文件明细。连接概览使用 `GET /v1/status?mac=1`，获取连接状态、队列总计、传输页、缓存统计和固定下载进度。`cached` 只含传输项，`cachedFileCount` 是全卷已完整下载的文件数；未返回某路径表示该响应没有提供它的文件状态。请求同时附带 `desktop=1&transfers=1`，让仍在运行的旧服务也只返回摘要与传输页。Finder 使用 `POST /v1/finder-status`，请求 `{paths:[相对路径]}`，最多 256 项，返回这些路径的徽标。目录徽标包含未被请求的后代的待上传、失败或冲突状态。该接口不访问远端。
 
 `POST /v1/action` 接受 `{action,path?,source?,operationID?,resolution?}`。action 为 `pin`、`unpin`、`evict`、`pause`、`resume`、`retry`、`sync`、`import`、`resolve`、`flush`、`shutdown`。路径为连接根目录内相对路径；空字符串表示根目录。import source 为本地绝对路径，目录内容复制到 path，单个文件使用 source 名称。操作成功返回 `{ok:true}`，错误返回非 2xx `{error:"可读错误"}`。pin/sync 在持久事务记录后即返回，实际工作在后台执行。flush 只保证本地持久化。
 
@@ -42,7 +42,7 @@ WebDAV `directory_sync` 表将目录节点、原路径及 RFC 6578 token 一起�
 
 ## 文件打开的完整缓存状态（0.2.8）
 
-`GET /v1/status` 的 `transferPresentation.badgeOverrides` 是可选的显示字段，按相对路径记录 Finder 需要替换的徽标。当 WebDAV 拒绝指定的 `.DS_Store` 上传时，应用用它更新 Finder 的显示快照。原始 `badges`、状态订阅和待写入队列保留原值。
+`GET /v1/status` 的 `transferPresentation.badgeOverrides` 是可选的显示字段，按相对路径记录显示用徽标。当 WebDAV 拒绝指定的 `.DS_Store` 上传时，Finder 的按需接口应用同一过滤规则。原始 `badges`、状态订阅和待写入队列保留原值。
 
 `GET /v1/status` 的可选 `cached` 字段为相对路径到布尔值的映射，仅包含未删除的普通文件。值来自持久节点的 `complete` 状态，与是否固定、pending/conflict/error 徽标独立；目录不被当作完整文件。此查询不读取内容，也不访问远端。CLI `status.result.cached` 按请求的 `paths` 过滤并校验相对路径；旧服务缺失字段时不伪造完整性。
 

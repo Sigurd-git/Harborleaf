@@ -13,7 +13,9 @@ if [[ ! -f "$products/libHarborleafCore.a" ]]; then
   exit 1
 fi
 xcrun swiftc -swift-version 5 -warnings-as-errors -parse-as-library \
-  -I "$products" -L "$products" -lHarborleafCore \
+  -package-name harborleaf -I "$products" -L "$products" -lHarborleafCore \
+  -Xcc "-fmodule-map-file=$scratch/out/Intermediates.noindex/GeneratedModuleMaps/CodexZstd.modulemap" \
+  "$products/CodexZstd.o" \
   Sources/Harborleaf/FinderBridge.swift Tests/HarborleafFinderChecks/HostSnapshotChecks.swift \
   -o "$output/host-snapshot-checks"
 "$output/host-snapshot-checks" "$output/host-snapshot.json" | tee "$output/host-checks.log"

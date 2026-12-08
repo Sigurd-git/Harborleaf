@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Sigurd-git/harborleaf/engine/internal/remote"
@@ -67,15 +68,15 @@ func TestMacStatusWithLargeWebDAVNamespace(t *testing.T) {
 		}
 		return status
 	}
-	if small := decode(request("?mac=1")); small.CachedFileCount != nil || len(small.Cached) != 2 || small.Badges["project/changed"] != "conflict" {
-		t.Fatal("small-volume response lost existing details")
+	if small := decode(request("?mac=1")); small.CachedFileCount == nil || *small.CachedFileCount != 1 || len(small.Cached) != 2 || len(small.Badges) != 0 {
+		t.Fatal("small-volume overview included namespace or lost transfer cache status")
 	}
 
 	seed(`WITH RECURSIVE numbers(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM numbers WHERE i<95000)
 		INSERT INTO nodes (parent,name,dir,mtime,complete)
 		SELECT p.id,printf('dependency-%0120d',i),0,1,i%2 FROM numbers JOIN nodes p ON p.name='project'`)
 	full, compact, summary := request(""), request("?mac=1"), request("?desktop=1&transfers=0")
-	if full.Body.Len() <= maxMacStatusBytes || compact.Body.Len() > maxMacStatusBytes || summary.Body.Len() > 4096 {
+	if full.Body.Len() <= 16<<20 || compact.Body.Len() > 4096 || summary.Body.Len() > 4096 {
 		t.Fatalf("expected oversized full, bounded macOS and small summary responses: %d, %d, %d bytes", full.Body.Len(), compact.Body.Len(), summary.Body.Len())
 	}
 	t.Logf("full response %d bytes; macOS %d bytes; identity summary %d bytes", full.Body.Len(), compact.Body.Len(), summary.Body.Len())
@@ -84,10 +85,19 @@ func TestMacStatusWithLargeWebDAVNamespace(t *testing.T) {
 		visible.Queued != 1 || visible.Verifying != 1 || visible.Conflicts != 1 || len(visible.Transfers) != 2 || visible.Transfers[0].State != "conflict" {
 		t.Fatalf("lost identity, live state or transfer details: %+v", visible)
 	}
-	if visible.Badges["project/changed"] != "conflict" || visible.Badges["project/upload"] != "pending" || visible.Badges["project"] != "online" ||
+	if len(visible.Badges) != 0 ||
 		!visible.Cached["project/upload"] || visible.CachedFileCount == nil || *visible.CachedFileCount != 47501 {
-		t.Fatalf("lost important Finder badges or cache status: badges=%v, cached=%v, count=%v", visible.Badges, visible.Cached, visible.CachedFileCount)
+		t.Fatalf("overview included namespace badges or lost cache status: badges=%v, cached=%v, count=%v", visible.Badges, visible.Cached, visible.CachedFileCount)
 	}
+	w := httptest.NewRecorder()
+	finderStatusHandler(s, write).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/finder-status",
+		strings.NewReader(`{"paths":["","project","project/upload","missing"]}`)))
+	if selected := decode(w); w.Code != http.StatusOK || len(selected.Badges) != 3 ||
+		selected.Badges[""] != "conflict" || selected.Badges["project"] != "conflict" ||
+		selected.Badges["project/upload"] != "pending" || selected.Badges["project/changed"] != "" {
+		t.Fatalf("Finder did not roll up an unrequested descendant or returned unrelated paths: %d %+v", w.Code, selected.Badges)
+	}
+
 	if brief := decode(summary); brief.VolumeID != visible.VolumeID || brief.PID != visible.PID || brief.Queued != visible.Queued || len(brief.Badges)+len(brief.Transfers) != 0 {
 		t.Fatalf("summary lost identity or counts, or included details: %+v", brief)
 	}
