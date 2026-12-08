@@ -1,0 +1,130 @@
+#if DEBUG
+import AppKit
+import CryptoKit
+import HarborleafCore
+import Quartz
+import SwiftUI
+
+/// Runs against the SwiftUI grid and the system panel with only an isolated, verified cache fixture.
+@MainActor
+enum ArchiveGallerySmoke {
+    static func run(output: URL) throws {
+        let result: [String: String]
+        do {
+            result = try exercise(root: output.appendingPathComponent("archive-interaction-fixture", isDirectory: true))
+        } catch {
+            result = ["status": "failed", "stage": "fixture", "detail": error.localizedDescription]
+        }
+        let data = try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys])
+        try data.write(to: output.appendingPathComponent("archive-gallery-keyboard.json"))
+        print("Archive gallery keyboard: \(result["status"] ?? "unknown") [\(result["stage"] ?? "complete")]")
+    }
+
+    private static func exercise(root: URL) throws -> [String: String] {
+        let manager = FileManager.default
+        let profile = ConnectionProfile(name: "Archive keyboard check", kind: .webdav, endpoint: "http://127.0.0.1:9/")
+        var policy = ArchivePolicy()
+        policy.connectionID = profile.id
+        policy.sources = [.whatsapp]
+        let fileName = "Quick Look keyboard fixture.png"
+        let image = NSImage(size: CGSize(width: 320, height: 220), flipped: false) { bounds in
+            NSColor.systemTeal.setFill()
+            NSBezierPath(rect: bounds).fill()
+            NSColor.white.setFill()
+            NSBezierPath(ovalIn: bounds.insetBy(dx: 100, dy: 50)).fill()
+            return true
+        }
+        guard let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),
+              let payload = bitmap.representation(using: .png, properties: [:]), var base = profile.serverURL else {
+            throw HarborleafError.engine("Cannot encode the synthetic Quick Look image")
+        }
+        base.appendPathComponent(policy.directory, isDirectory: true)
+        base.appendPathComponent("harborleaf-v1", isDirectory: true)
+        let id = UUID()
+        let fixture: [String: Any] = [
+            "id": id.uuidString, "source": "whatsapp", "paths": ["fixture/ab/cd/" + fileName],
+            "bytes": payload.count, "sha256": digest(payload), "archived": 816_000_000,
+            "stamp": ["device": 0, "inode": 1, "size": payload.count, "blocks": 1, "links": 1,
+                      "mtime": 1_795_390_000, "mnanos": 0, "ctime": 1_795_390_000, "cnanos": 0],
+            "target": digest(Data((base.absoluteString + "\u{0}" + profile.username).utf8))
+        ]
+        let manifest = try JSONSerialization.data(withJSONObject: fixture)
+        let row = try JSONDecoder().decode(ArchiveRecord.self, from: manifest)
+        let library = root.appendingPathComponent("AttachmentArchive/" + profile.id.uuidString, isDirectory: true)
+        let records = library.appendingPathComponent("records", isDirectory: true)
+        let cache = library.appendingPathComponent("preview/" + id.uuidString, isDirectory: true)
+        let local = cache.appendingPathComponent(fileName)
+        try manager.createDirectory(at: records, withIntermediateDirectories: true)
+        try manager.createDirectory(at: cache, withIntermediateDirectories: true)
+        try manifest.write(to: records.appendingPathComponent(id.uuidString + ".json"))
+        try payload.write(to: local)
+        var snapshot = ArchiveController.Snapshot()
+        snapshot.policy = policy
+        snapshot.rows = [row]
+        let controller = ArchiveController(preview: profile, snapshot: snapshot, root: root)
+
+        let size = CGSize(width: 720, height: 520)
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size),
+                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: ArchiveGallery(controller: controller, profile: profile, policy: policy)
+            .harborleafLanguage(.selected))
+        window.center()
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        defer {
+            previewPanel?.orderOut(nil)
+            window.close()
+        }
+        guard wait(timeout: 3, until: { window.isKeyWindow && controller.snapshots[profile.id]?.presence[id] != nil }) else {
+            return ["status": "blocked", "stage": "gallery-window", "detail": "The runner did not make the gallery a ready key window"]
+        }
+        guard sendSpace(window) else {
+            return ["status": "blocked", "stage": "keyboard-event", "detail": "AppKit declined to create a synthetic key event"]
+        }
+        guard wait(timeout: 5, until: { controller.snapshots[profile.id]?.previewVersion[id] == 1 }) else {
+            return ["status": "failed", "stage": "open-from-space", "detail": controller.snapshots[profile.id]?.message ?? "The gallery did not retrieve the selected fixture"]
+        }
+        guard wait(timeout: 6, until: {
+            guard let panel = previewPanel, panel.isVisible, let url = panel.currentPreviewItem?.previewItemURL else { return false }
+            return url.resolvingSymlinksInPath() == local.resolvingSymlinksInPath()
+        }), let panel = previewPanel else {
+            return ["status": "failed", "stage": "native-preview", "detail": "The verified fixture was retrieved but its Quick Look item did not become visible"]
+        }
+        guard sendSpace(panel), wait(timeout: 3, until: { !panel.isVisible }) else {
+            return ["status": "failed", "stage": "close-from-space", "detail": "The Quick Look panel stayed visible after the second space"]
+        }
+        return ["status": "passed", "stage": "closed", "detail": "Space retrieved the verified PNG and opened its system preview; a second space closed it"]
+    }
+
+    private static var previewPanel: QLPreviewPanel? {
+        QLPreviewPanel.sharedPreviewPanelExists() ? QLPreviewPanel.shared() : nil
+    }
+
+    private static func sendSpace(_ window: NSWindow) -> Bool {
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
+                                              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                              context: nil, characters: " ", charactersIgnoringModifiers: " ",
+                                              isARepeat: false, keyCode: 49) else { return false }
+            NSApp.postEvent(event, atStart: false)
+        }
+        return true
+    }
+
+    private static func wait(timeout: TimeInterval, until condition: () -> Bool) -> Bool {
+        let start = ProcessInfo.processInfo.systemUptime
+        while !condition(), ProcessInfo.processInfo.systemUptime - start < timeout {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+            if let event = NSApp.nextEvent(matching: .any, until: .distantPast, inMode: .default, dequeue: true) {
+                NSApp.sendEvent(event)
+            }
+        }
+        return condition()
+    }
+
+    private static func digest(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+}
+#endif

@@ -33,6 +33,9 @@ enum UIPreviewRenderer {
             }
             try renderWholeApp(profile, output: output)
             try renderArchiveGallery(output: output)
+            if CommandLine.arguments.contains("--check-gallery-space") {
+                try ArchiveGallerySmoke.run(output: output)
+            }
             let settings = AppSettings()
             let pane = CGSize(width: 580, height: 540)
             try render(SettingsView(settings: settings), size: pane, to: output.appendingPathComponent("settings-general.png"))

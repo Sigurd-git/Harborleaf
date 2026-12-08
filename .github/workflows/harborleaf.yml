@@ -53,13 +53,18 @@ jobs:
         run: |
           work="$GITHUB_WORKSPACE/.test-work/ui/pause"
           bash scripts/render-ui-previews.sh "$work"
-          .build/ui-render/HarborleafRender.app/Contents/MacOS/Harborleaf --render-ui "$work/en" -harborleafLanguage en
+          gallery_check=()
+          if [[ "${{ github.event_name }}" == workflow_dispatch ]]; then gallery_check+=(--check-gallery-space); fi
+          .build/ui-render/HarborleafRender.app/Contents/MacOS/Harborleaf --render-ui "$work/en" -harborleafLanguage en "${gallery_check[@]}"
           for language in out en; do
             mkdir -p "$RUNNER_TEMP/pause-previews/$language"
             cp "$work/$language"/{main-paused,recovery-paused,main-uploading,main-uploading-light,main-uploading-dark,main-offline,editor-filled-sftp,recovery-merge-offered,merge-ready}.png "$RUNNER_TEMP/pause-previews/$language/"
             mkdir -p "$RUNNER_TEMP/archive-previews/$language"
             cp "$work/$language"/archive-gallery-{narrow,wide}.png "$RUNNER_TEMP/archive-previews/$language/"
           done
+          if [[ -f "$work/en/archive-gallery-keyboard.json" ]]; then
+            cp "$work/en/archive-gallery-keyboard.json" "$RUNNER_TEMP/archive-previews/"
+          fi
       - name: Attach pause and transfer previews
         if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
