@@ -119,6 +119,7 @@ type Status struct {
 	TransferPresentation *transferPresentation  `json:"transferPresentation,omitempty"`
 	Badges               map[string]string      `json:"badges"`
 	Cached               map[string]bool        `json:"cached,omitempty"`
+	CachedFileCount      *int                   `json:"cachedFileCount,omitempty"`
 	SyncConcurrency      int                    `json:"syncConcurrency"`
 	SyncStages           map[string]stageSample `json:"syncStages,omitempty"`
 	MissingPins          []string               `json:"missingPins"`

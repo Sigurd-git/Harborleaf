@@ -98,9 +98,16 @@ struct OfflineControl: Sendable {
         return request
     }
 
-    private func call<T: Decodable>(_ endpoint: String, body: Data? = nil, timeout: TimeInterval = 5, as: T.Type = T.self) async throws -> T {
-        let (data, response) = try await session.data(for: request(endpoint, body: body, timeout: timeout))
-        guard data.count <= 16_777_216 else { throw HarborleafError.engine(L("离线控制响应超过大小限制。")) }
+    private func call<T: Decodable>(_ endpoint: String, body: Data? = nil, timeout: TimeInterval = 5,
+                                    query: [URLQueryItem] = [], as: T.Type = T.self) async throws -> T {
+        var request = try request(endpoint, body: body, timeout: timeout)
+        if !query.isEmpty {
+            var components = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!
+            components.queryItems = query
+            request.url = components.url
+        }
+        let (data, response) = try await session.data(for: request)
+        guard data.count <= 16_777_216 else { throw OversizedResponse() }
         guard let http = response as? HTTPURLResponse, http.url?.host == "127.0.0.1", http.url?.port == Int(port),
               (200..<300).contains(http.statusCode) else {
             // Never echo arbitrary remote diagnostics: they may contain secrets.
@@ -133,8 +140,23 @@ struct OfflineControl: Sendable {
         return try JSONDecoder().decode(T.self, from: data)
     }
 
-    func status() async throws -> OfflineStatus {
-        let status: OfflineStatus = try await call("status")
+    func status() async throws -> OfflineStatus { try await status(query: []) }
+
+    func summaryStatus(includeTransfers: Bool = false) async throws -> OfflineStatus {
+        try await status(query: [.init(name: "desktop", value: "1"), .init(name: "transfers", value: includeTransfers ? "1" : "0")])
+    }
+
+    func presentationStatus() async throws -> (status: OfflineStatus, usedLegacyFallback: Bool) {
+        do { return (try await status(query: [.init(name: "mac", value: "1")]), false) }
+        catch is OversizedResponse {
+            // A still-running helper from an earlier app can ignore the mac
+            // parameter. It already supports summary + transfers.
+            return (try await summaryStatus(includeTransfers: true), true)
+        }
+    }
+
+    private func status(query: [URLQueryItem]) async throws -> OfflineStatus {
+        let status: OfflineStatus = try await call("status", query: query)
         guard status.version == 2, status.pid == pid, status.volumeID == volumeID else {
             throw HarborleafError.engine(L("离线服务版本、PID 或卷 ID 与会话不一致，拒绝操作。"))
         }
@@ -144,7 +166,7 @@ struct OfflineControl: Sendable {
     @discardableResult
     func action(_ action: OfflineAction) async throws -> CacheEvictionResult? {
         try action.validate()
-        _ = try await status()
+        _ = try await summaryStatus()
         let timeout: TimeInterval = ["import", "delete", "evict"].contains(action.action) ? 1800 : (action.action == "resolveImages" ? 180 : (action.action == "resume" ? 30 : 5))
         let result: ActionResult = try await call("action", body: JSONEncoder().encode(action), timeout: timeout)
         guard result.ok else { throw HarborleafError.engine(L("离线服务未确认操作成功。")) }
@@ -154,7 +176,7 @@ struct OfflineControl: Sendable {
     func applyTextMerge(_ operationID: String, serverHash: String, localHash: String, text: String) async throws {
         guard UUID(uuidString: operationID) != nil,
               [serverHash, localHash].allSatisfy({ $0.count == 64 && $0.allSatisfy(\.isHexDigit) }) else { throw FileIntegrationError.invalidRequest }
-        _ = try await status()
+        _ = try await summaryStatus()
         var request = try request("action", body: Data(), timeout: 1800)
         var components = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!
         components.queryItems = [URLQueryItem(name: "action", value: "mergeText"), URLQueryItem(name: "operationID", value: operationID),
@@ -178,7 +200,7 @@ struct OfflineControl: Sendable {
     func reviewImages(_ operationID: String) async throws -> ImageReview {
         let action = OfflineAction(action: "reviewImages", operationID: operationID)
         try action.validate()
-        _ = try await status()
+        _ = try await summaryStatus()
         struct Result: Decodable { let ok: Bool; let review: ImageReview? }
         let result: Result = try await call("action", body: JSONEncoder().encode(action), timeout: 180)
         guard result.ok, let review = result.review else { throw FileIntegrationError.invalidResponse }
@@ -188,7 +210,7 @@ struct OfflineControl: Sendable {
     func exportChanges(to parent: URL) async throws -> OfflineExportReceipt {
         let action = OfflineAction(action: "export", path: parent.path)
         try action.validate()
-        _ = try await status()
+        _ = try await summaryStatus()
         let receipt: OfflineExportReceipt
         do {
             receipt = try await call("action", body: JSONEncoder().encode(action), timeout: 1800)
@@ -204,7 +226,7 @@ struct OfflineControl: Sendable {
     }
 
     func trashList() async throws -> [TrashItem] {
-        _ = try await status()
+        _ = try await summaryStatus()
         let result: TrashResult = try await call("trash")
         let items = result.items ?? []
         guard Set(items.map(\.id)).count == items.count else { throw FileIntegrationError.invalidResponse }
@@ -217,6 +239,9 @@ struct OfflineControl: Sendable {
     }
 
     private struct TrashResult: Decodable { let items: [TrashItem]? }
+    private struct OversizedResponse: LocalizedError {
+        var errorDescription: String? { L("离线控制响应超过大小限制。") }
+    }
 
     private struct ControlError: Decodable { let code: String? }
     private struct ActionResult: Decodable { let ok: Bool; let eviction: CacheEvictionResult? }

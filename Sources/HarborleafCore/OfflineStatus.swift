@@ -37,6 +37,7 @@ struct OfflineStatus: Codable, Sendable {
     var transfers: [OfflineTransfer]?
     var badges: [String: String]?
     var cached: [String: Bool]?
+    var cachedFileCount: Int? = nil
     var retrying: Int? = nil
     var verifying: Int? = nil
     var needsAttention: Int? = nil
@@ -75,6 +76,7 @@ struct OfflineStatus: Codable, Sendable {
         snapshot.missingPins = missingPins
         snapshot.freeBytes = freeBytes; snapshot.minimumFreeBytes = minimumFreeBytes; snapshot.spaceShortfallBytes = spaceShortfallBytes
         snapshot.cached = cached
+        snapshot.cachedFileCount = cachedFileCount
         snapshot.lastSaveFailedAt = lastSaveFailedAt
         snapshot.lastSaveFailureCode = lastSaveFailureCode
         snapshot.lastSaveFailurePath = lastSaveFailurePath

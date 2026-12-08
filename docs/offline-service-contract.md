@@ -8,6 +8,8 @@
 
 每项 transfers 字段：`id`（稳定操作 UUID）、`path`、`kind`、`state`、`bytes`、`total`、`tries`、`error`。badges 是相对路径到 ready/downloading/online/pending/conflict/error 的映射。
 
+macOS 在操作前使用 `GET /v1/status?desktop=1&transfers=0` 校验身份，不取全卷文件明细。连接概览使用 `GET /v1/status?mac=1`，正常返回完整快照；超过 16 MiB 时，保留连接状态、队列总计、传输页和冲突，并优先保留需要显示状态的 Finder 徽标及其父目录。缩减回包的 `cached` 只含传输项，`cachedFileCount` 是全卷已完整下载的文件数；未返回某路径表示该响应没有提供它的文件状态。仍在运行的旧服务若返回过大的完整响应，macOS 改读 `desktop=1&transfers=1`，直到该服务重启。原始 `/v1/status` 接口不变。
+
 `POST /v1/action` 接受 `{action,path?,source?,operationID?,resolution?}`。action 为 `pin`、`unpin`、`evict`、`pause`、`resume`、`retry`、`sync`、`import`、`resolve`、`flush`、`shutdown`。路径为连接根目录内相对路径；空字符串表示根目录。import source 为本地绝对路径，目录内容复制到 path，单个文件使用 source 名称。操作成功返回 `{ok:true}`，错误返回非 2xx `{error:"可读错误"}`。pin/sync 在持久事务记录后即返回，实际工作在后台执行。flush 只保证本地持久化。
 
 NFS 文件句柄包含持久 volumeID 与节点 ID，内容版本更新和目录重命名不更换句柄。删除重建产生新的 ID。系统 NFS 对本地持久化成功的写入返回 FILE_SYNC；没有完整内容的已有文件禁止离线写入。未知目录离线返回需要联网，已有目录离线保留命名空间。

@@ -306,26 +306,7 @@ func runEngine(input io.Reader, flags *flag.FlagSet, args []string) (failure err
 			next(w, r)
 		}
 	}
-	mux.HandleFunc("GET /v1/status", guard(func(w http.ResponseWriter, r *http.Request) {
-		query := r.URL.Query()
-		var status store.Status
-		var e error
-		if query.Get("desktop") == "1" {
-			var folder *string
-			if query.Has("folder") {
-				path := query.Get("folder")
-				folder = &path
-			}
-			status, e = s.DesktopStatus(folder, query.Get("transfers") == "1")
-		} else {
-			status, e = s.Status()
-		}
-		if e != nil {
-			write(w, 500, map[string]string{"error": e.Error()})
-			return
-		}
-		write(w, 200, status)
-	}))
+	mux.HandleFunc("GET /v1/status", guard(statusHandler(s, write)))
 	mux.HandleFunc("POST /v1/watch", guard(statusWatchHandler(s)))
 	mux.HandleFunc("GET /v1/trash", guard(func(w http.ResponseWriter, r *http.Request) {
 		items, err := s.ListTrash()

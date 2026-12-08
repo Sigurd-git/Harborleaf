@@ -96,7 +96,7 @@ struct RecoveryPanel: View {
     }
 
     private func checklist(_ snapshot: MountSnapshot) -> some View {
-        let downloaded = snapshot.cached?.values.filter { $0 }.count
+        let downloaded = snapshot.downloadedFileCount
         let waiting = snapshot.queued + snapshot.uploading
         let notReady = max(0, snapshot.pinTotal - snapshot.pinReady)
         return VStack(alignment: .leading, spacing: 6) {

@@ -342,7 +342,9 @@ private final class LifecycleHTTPServer: @unchecked Sendable {
         }
         let key: String
         let object: [String: Any]
-        if header.hasPrefix("GET /v1/status ") {
+        let requestLine = header.components(separatedBy: "\r\n").first?.split(separator: " ") ?? []
+        if requestLine.count == 3, requestLine[0] == "GET",
+           URLComponents(string: String(requestLine[1]))?.path == "/v1/status" {
             observedStatusCount += 1
             key = "status"
             object = ["version": 2, "pid": child.processIdentifier, "volumeID": id.uuidString,

@@ -569,7 +569,7 @@ final class AppModel: ObservableObject {
             case .resume: try await engine.resume(id)
             case .rebindSharedDirectory:
                 recoveryResults[id] = nil
-                let expected = snapshots[id]?.cached?.values.filter { $0 }.count
+                let expected = snapshots[id]?.downloadedFileCount
                 verifyingIDs.insert(id)
                 defer { verifyingIDs.remove(id) }
                 let report = try await engine.rebindSharedDirectory(profile) { [weak self] progress in

@@ -327,8 +327,34 @@ final class OfflineEngineTests: XCTestCase {
         try await control.action(OfflineAction(action: "pin", path: "folder/file"))
         let requests = recorder.requests
         XCTAssertEqual(requests.map { $0.url?.path }, ["/v1/status", "/v1/action"])
+        XCTAssertEqual(requests.first?.url?.query, "desktop=1&transfers=0")
         XCTAssertTrue(requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer " + token })
         XCTAssertEqual(requests.last?.httpMethod, "POST")
+    }
+
+    func testPresentationKeepsMountedQueueWhenAnOlderHelperReturnsOversizedStatus() async throws {
+        let id = UUID(), recorder = RequestRecorder()
+        var object = statusObject(id: id)
+        object["online"] = true
+        object["queued"] = 1
+        object["verifying"] = 1
+        object["transfers"] = [["id": UUID().uuidString, "path": "upload", "kind": "upload", "state": "verify",
+                                "bytes": 17, "total": 17, "tries": 1]]
+        let compact = try JSONSerialization.data(withJSONObject: object)
+        let large = Data(repeating: 0x20, count: 16_777_217)
+        OfflineURLProtocol.install { request in
+            recorder.append(request)
+            return (200, request.url?.query == "mac=1" ? large : compact)
+        }
+        let session = mockSession(); defer { session.invalidateAndCancel(); OfflineURLProtocol.clear() }
+        let control = OfflineControl(port: 15577, token: String(repeating: "a", count: 44), volumeID: id, pid: 42, session: session)
+        let presentation = try await control.presentationStatus()
+        XCTAssertTrue(presentation.usedLegacyFallback)
+        XCTAssertEqual(recorder.requests.map { $0.url?.query }, ["mac=1", "desktop=1&transfers=1"])
+        let snapshot = presentation.status.snapshot(mountPath: "/fixture", phase: .mounted)
+        XCTAssertTrue(snapshot.online)
+        XCTAssertEqual(snapshot.verifying, 1)
+        XCTAssertEqual(snapshot.transferItems.map(\.path), ["upload"])
     }
 
     func testMismatchedServiceIdentityNeverReceivesAction() async throws {

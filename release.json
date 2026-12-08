@@ -1,6 +1,6 @@
 {
-  "version": "0.2.41",
-  "build": "47",
+  "version": "0.2.42",
+  "build": "48",
   "minimum_macos": "14.0",
   "release_architecture": "arm64",
   "go_toolchain": "go1.26.0",

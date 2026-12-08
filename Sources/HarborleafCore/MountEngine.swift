@@ -123,6 +123,7 @@ private final class OfflineRuntime {
     var savedRecord: OfflineEngineSession?
     var process: Process?
     var value: MountSnapshot
+    var legacyStatusFallback = false
     init(_ record: OfflineEngineSession, process: Process? = nil) {
         self.record = record; self.process = process
         self.value = MountSnapshot(phase: record.phase, mountPath: record.mountPath, initialized: record.initialized, engineVersion: 2)
@@ -345,7 +346,7 @@ public actor MountEngine {
             defer { busy.remove(id) }
             try await waitForObservation(id)
             let record = runtime.record
-            _ = try await record.control.status()
+            _ = try await record.control.summaryStatus()
             if !LegacyMountEngine.mounted(record.mountPath, exportName: record.exportName) {
                 try await attach(record)
             }
@@ -392,7 +393,7 @@ public actor MountEngine {
             try save(runtime)
             if runtime.record.owned {
                 try await runtime.record.control.action(OfflineAction(action: "flush"))
-                let status = try await runtime.record.control.status()
+                let status = try await runtime.record.control.summaryStatus(includeTransfers: true)
                 runtime.value = status.snapshot(mountPath: runtime.record.mountPath, phase: .disconnected, migrationMessage: migrationMessage(runtime.record))
                 try await runtime.record.control.action(OfflineAction(action: "shutdown"))
                 runtime.record.message = L("本地队列已持久保存，正在等待离线服务关闭")
@@ -465,7 +466,7 @@ public actor MountEngine {
               let runtime = offline[profile.id], runtime.record.owned else {
             throw HarborleafError.unavailable(L("请先点“连接”连上它，再核对并恢复同步。"))
         }
-        let status = try await runtime.record.control.status()
+        let status = try await runtime.record.control.summaryStatus()
         guard status.initialized, status.identityBlocked else {
             throw HarborleafError.invalid(L("这个连接的同步没有暂停，不需要核对。"))
         }
@@ -734,7 +735,7 @@ public actor MountEngine {
                     }
                     throw HarborleafError.engine(diagnosis.message)
                 }
-                if let observed = try? await record.control.status() {
+                if let observed = try? await record.control.summaryStatus() {
                     runtime.record.initialized = runtime.record.initialized || observed.initialized
                     runtime.value = observed.snapshot(mountPath: mountPath, phase: .connecting)
                     try save(runtime)
@@ -768,7 +769,15 @@ public actor MountEngine {
             throw HarborleafError.engine(runtime.record.startupDiagnosis?.message
                 ?? L("离线服务已退出或 PID 身份改变；存储和原端口已保留。"))
         }
-        let status = try await runtime.record.control.status()
+        let control = runtime.record.control
+        let status: OfflineStatus
+        if runtime.legacyStatusFallback {
+            status = try await control.summaryStatus(includeTransfers: true)
+        } else {
+            let presentation = try await control.presentationStatus()
+            status = presentation.status
+            runtime.legacyStatusFallback = presentation.usedLegacyFallback
+        }
         runtime.record.initialized = runtime.record.initialized || status.initialized
         if status.initialized && status.online && !status.identityBlocked { runtime.record.migrationPending = false }
         if LegacyMountEngine.mounted(runtime.record.mountPath, exportName: runtime.record.exportName) {
@@ -788,7 +797,7 @@ public actor MountEngine {
             // baseline. Preserve v2 ownership until its store can be reopened.
             guard runtime.record.pid == 0 || runtime.record.owned else { return }
             if runtime.record.owned {
-                let status = try await runtime.record.control.status()
+                let status = try await runtime.record.control.summaryStatus()
                 guard !status.initialized else { runtime.record.initialized = true; try save(runtime); return }
                 try await runtime.record.control.action(OfflineAction(action: "flush"))
                 try await runtime.record.control.action(OfflineAction(action: "shutdown"))
