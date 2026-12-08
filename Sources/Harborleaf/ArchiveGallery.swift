@@ -13,6 +13,7 @@ struct ArchiveGallery: View {
 
     private enum Field: Hashable { case search, grid }
     private struct Criteria: Equatable, Sendable {
+        let connectionID: UUID
         let media: ArchiveMedia?
         let terms: [String]
         var isEmpty: Bool { media == nil && terms.isEmpty }
@@ -41,7 +42,8 @@ struct ArchiveGallery: View {
 
     var body: some View {
         let current = snapshot
-        let criteria = Criteria(media: filter, terms: search.split(whereSeparator: \.isWhitespace).map(String.init))
+        let criteria = Criteria(connectionID: profile.id, media: filter,
+                                terms: search.split(whereSeparator: \.isWhitespace).map(String.init))
         let query = Query(criteria: criteria, revision: current.rowsRevision)
         let rows = criteria.isEmpty ? current.rows : filtered?.query.criteria == criteria ? filtered?.rows ?? [] : []
         let selected = rows.prefix(limit).first { $0.id == selection } ?? rows.first
