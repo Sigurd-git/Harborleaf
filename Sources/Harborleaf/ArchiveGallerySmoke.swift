@@ -11,7 +11,7 @@ enum ArchiveGallerySmoke {
     static func run(output: URL) throws {
         let result: [String: String]
         do {
-            result = try exercise(root: output.appendingPathComponent("archive-interaction-fixture", isDirectory: true))
+            result = try exercise(output: output)
         } catch {
             result = ["status": "failed", "stage": "fixture", "detail": error.localizedDescription]
         }
@@ -20,24 +20,75 @@ enum ArchiveGallerySmoke {
         print("Archive gallery keyboard: \(result["status"] ?? "unknown") [\(result["stage"] ?? "complete")]")
     }
 
-    private static func exercise(root: URL) throws -> [String: String] {
-        let manager = FileManager.default
+    private static func exercise(output: URL) throws -> [String: String] {
+        let root = output.appendingPathComponent("archive-interaction-fixture", isDirectory: true)
         let profile = ConnectionProfile(name: "Archive keyboard check", kind: .webdav, endpoint: "http://127.0.0.1:9/")
         var policy = ArchivePolicy()
         policy.connectionID = profile.id
         policy.sources = [.whatsapp]
-        let fileName = "Quick Look keyboard fixture.png"
+        let (row, local) = try installImage(try markerPNG(), named: "Quick Look keyboard fixture.png",
+                                            profile: profile, policy: policy, root: root)
+        let id = row.id
+        var snapshot = ArchiveController.Snapshot()
+        snapshot.policy = policy
+        snapshot.rows = [row]
+        let controller = ArchiveController(preview: profile, snapshot: snapshot, root: root)
+
+        let size = CGSize(width: 720, height: 520)
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size),
+                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: ArchiveGallery(controller: controller, profile: profile, policy: policy)
+            .harborleafLanguage(.selected))
+        window.contentView = host
+        window.center()
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        defer {
+            previewPanel?.orderOut(nil)
+            window.close()
+        }
+        try checkThumbnail(host, output: output)
+        guard wait(timeout: 3, until: { window.isKeyWindow && controller.snapshots[profile.id]?.presence[id] != nil }) else {
+            return ["status": "blocked", "stage": "gallery-window", "detail": "The runner did not make the gallery a ready key window"]
+        }
+        guard sendSpace(window) else {
+            return ["status": "blocked", "stage": "keyboard-event", "detail": "AppKit declined to create a synthetic key event"]
+        }
+        guard wait(timeout: 5, until: { controller.snapshots[profile.id]?.previewVersion[id] == 1 }) else {
+            return ["status": "failed", "stage": "open-from-space", "detail": controller.snapshots[profile.id]?.message ?? "The gallery did not retrieve the selected fixture"]
+        }
+        guard wait(timeout: 6, until: {
+            guard let panel = previewPanel, panel.isVisible, let url = panel.currentPreviewItem?.previewItemURL else { return false }
+            return url.resolvingSymlinksInPath() == local.resolvingSymlinksInPath()
+        }), let panel = previewPanel else {
+            return ["status": "failed", "stage": "native-preview", "detail": "The verified fixture was retrieved but its Quick Look item did not become visible"]
+        }
+        guard sendSpace(panel), wait(timeout: 3, until: { !panel.isVisible }) else {
+            return ["status": "failed", "stage": "close-from-space", "detail": "The Quick Look panel stayed visible after the second space"]
+        }
+        return ["status": "passed", "stage": "closed", "detail": "Space retrieved the verified PNG and opened its system preview; a second space closed it"]
+    }
+
+    static func markerPNG() throws -> Data {
         let image = NSImage(size: CGSize(width: 320, height: 220), flipped: false) { bounds in
-            NSColor.systemTeal.setFill()
+            NSColor(srgbRed: 0.98, green: 0.06, blue: 0.78, alpha: 1).setFill()
             NSBezierPath(rect: bounds).fill()
             NSColor.white.setFill()
             NSBezierPath(ovalIn: bounds.insetBy(dx: 100, dy: 50)).fill()
             return true
         }
         guard let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),
-              let payload = bitmap.representation(using: .png, properties: [:]), var base = profile.serverURL else {
-            throw HarborleafError.engine("Cannot encode the synthetic Quick Look image")
+              let payload = bitmap.representation(using: .png, properties: [:]) else {
+            throw HarborleafError.engine("Cannot encode the synthetic gallery image")
         }
+        return payload
+    }
+
+    static func installImage(_ payload: Data, named fileName: String, profile: ConnectionProfile,
+                             policy: ArchivePolicy, root: URL) throws -> (ArchiveRecord, URL) {
+        guard var base = profile.serverURL else { throw HarborleafError.engine("Missing gallery fixture endpoint") }
+        let manager = FileManager.default
         base.appendPathComponent(policy.directory, isDirectory: true)
         base.appendPathComponent("harborleaf-v1", isDirectory: true)
         let id = UUID()
@@ -58,43 +109,35 @@ enum ArchiveGallerySmoke {
         try manager.createDirectory(at: cache, withIntermediateDirectories: true)
         try manifest.write(to: records.appendingPathComponent(id.uuidString + ".json"))
         try payload.write(to: local)
-        var snapshot = ArchiveController.Snapshot()
-        snapshot.policy = policy
-        snapshot.rows = [row]
-        let controller = ArchiveController(preview: profile, snapshot: snapshot, root: root)
+        return (row, local)
+    }
 
-        let size = CGSize(width: 720, height: 520)
-        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size),
-                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: ArchiveGallery(controller: controller, profile: profile, policy: policy)
-            .harborleafLanguage(.selected))
-        window.center()
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
-        defer {
-            previewPanel?.orderOut(nil)
-            window.close()
+    private static func checkThumbnail(_ view: NSView, output: URL) throws {
+        var screenshot: Data?
+        let appeared = wait(timeout: 5) {
+            view.layoutSubtreeIfNeeded()
+            guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return false }
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            // The only magenta in the fixture window comes from the actual PNG.
+            for y in stride(from: 0, to: bitmap.pixelsHigh, by: 6) {
+                for x in stride(from: 0, to: bitmap.pixelsWide, by: 6) {
+                    guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                    if pixel.redComponent > 0.85, pixel.greenComponent < 0.2, pixel.blueComponent > 0.65 {
+                        screenshot = bitmap.representation(using: .png, properties: [:])
+                        return screenshot != nil
+                    }
+                }
+            }
+            return false
         }
-        guard wait(timeout: 3, until: { window.isKeyWindow && controller.snapshots[profile.id]?.presence[id] != nil }) else {
-            return ["status": "blocked", "stage": "gallery-window", "detail": "The runner did not make the gallery a ready key window"]
-        }
-        guard sendSpace(window) else {
-            return ["status": "blocked", "stage": "keyboard-event", "detail": "AppKit declined to create a synthetic key event"]
-        }
-        guard wait(timeout: 5, until: { controller.snapshots[profile.id]?.previewVersion[id] == 1 }) else {
-            return ["status": "failed", "stage": "open-from-space", "detail": controller.snapshots[profile.id]?.message ?? "The gallery did not retrieve the selected fixture"]
-        }
-        guard wait(timeout: 6, until: {
-            guard let panel = previewPanel, panel.isVisible, let url = panel.currentPreviewItem?.previewItemURL else { return false }
-            return url.resolvingSymlinksInPath() == local.resolvingSymlinksInPath()
-        }), let panel = previewPanel else {
-            return ["status": "failed", "stage": "native-preview", "detail": "The verified fixture was retrieved but its Quick Look item did not become visible"]
-        }
-        guard sendSpace(panel), wait(timeout: 3, until: { !panel.isVisible }) else {
-            return ["status": "failed", "stage": "close-from-space", "detail": "The Quick Look panel stayed visible after the second space"]
-        }
-        return ["status": "passed", "stage": "closed", "detail": "Space retrieved the verified PNG and opened its system preview; a second space closed it"]
+        let result = [
+            "status": appeared ? "passed" : "failed",
+            "detail": appeared ? "The PNG's pixels appeared on the gallery card before any key was sent." : "The PNG's pixels did not appear before preview."
+        ]
+        let data = try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys])
+        try data.write(to: output.appendingPathComponent("archive-gallery-thumbnail.json"))
+        if let screenshot { try screenshot.write(to: output.appendingPathComponent("archive-gallery-automatic-thumbnail.png")) }
+        print("Archive gallery automatic thumbnail: \(result["status"] ?? "unknown")")
     }
 
     private static var previewPanel: QLPreviewPanel? {

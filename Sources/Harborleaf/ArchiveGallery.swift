@@ -2,7 +2,6 @@ import AppKit
 import HarborleafCore
 import Quartz
 import QuickLook
-import QuickLookThumbnailing
 import SwiftUI
 
 struct ArchiveGallery: View {
@@ -13,11 +12,13 @@ struct ArchiveGallery: View {
     let policy: ArchivePolicy
 
     private enum Field: Hashable { case search, grid }
+    @Namespace private var viewport
     @FocusState private var focus: Field?
     @State private var search = ""
     @State private var filter: ArchiveMedia?
     @State private var selection: UUID?
     @State private var limit = 48
+    @State private var visible: Set<UUID> = []
     @State private var previewURL: URL?
     @State private var transcript: ArchiveTranscript?
     @State private var previewTask: Task<Void, Never>?
@@ -127,10 +128,17 @@ struct ArchiveGallery: View {
                         ForEach(rows.prefix(limit)) { row in
                             ArchiveGalleryTile(
                                 record: row, selected: row.id == selected?.id, status: status(row),
+                                visible: visible.contains(row.id), busy: controller.busy,
                                 thumbnailVersion: snapshot.previewVersion[row.id, default: 0],
                                 select: { selection = row.id; focus = .grid },
-                                cachedURL: { await controller.cachedPreview(row, profile: profile, policy: policy) }
+                                loadThumbnail: { await controller.thumbnail(row, profile: profile, policy: policy) }
                             )
+                            .background {
+                                GeometryReader { tile in
+                                    Color.clear.preference(key: ArchiveGalleryTileBounds.self,
+                                                           value: [row.id: tile.frame(in: .named(viewport))])
+                                }
+                            }
                             .id(row.id)
                         }
                     }
@@ -138,6 +146,12 @@ struct ArchiveGallery: View {
                     if rows.count > limit {
                         Button(text("显示更多", "Show More")) { limit += 48 }.padding(.vertical, 8)
                     }
+                }
+                .coordinateSpace(name: viewport)
+                .onPreferenceChange(ArchiveGalleryTileBounds.self) { frames in
+                    let area = CGRect(origin: .zero, size: bounds.size)
+                    let shown = Set(frames.compactMap { id, frame in area.intersects(frame) ? id : nil })
+                    if shown != visible { visible = shown }
                 }
                 .focusable()
                 .focused($focus, equals: .grid)
@@ -264,15 +278,31 @@ struct ArchiveGallery: View {
     }
 }
 
+private struct ArchiveGalleryTileBounds: PreferenceKey {
+    static let defaultValue: [UUID: CGRect] = [:]
+
+    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, frame in frame })
+    }
+}
+
 private struct ArchiveGalleryTile: View {
-    @Environment(\.displayScale) private var scale
+    private struct ThumbnailRequest: Equatable {
+        let visible: Bool
+        let busy: Bool
+        let version: Int
+    }
+
     let record: ArchiveRecord
     let selected: Bool
     let status: String
+    let visible: Bool
+    let busy: Bool
     let thumbnailVersion: Int
     let select: () -> Void
-    let cachedURL: () async -> URL?
+    let loadThumbnail: () async -> Data?
     @State private var thumbnail: NSImage?
+    @State private var loading = false
 
     private var name: String { record.session?.title ?? record.filename }
 
@@ -283,8 +313,11 @@ private struct ArchiveGalleryTile: View {
                     RoundedRectangle(cornerRadius: Theme.rowRadius).fill(Theme.field)
                     if let thumbnail {
                         Image(nsImage: thumbnail).resizable().scaledToFit().padding(4)
+                    } else if loading {
+                        ProgressView().controlSize(.small)
                     } else {
-                        Image(systemName: record.media.symbol).font(.system(size: 29, weight: .light))
+                        Image(systemName: record.isWeChatImage ? "lock" : record.media.symbol)
+                            .font(.system(size: 29, weight: .light))
                             .foregroundStyle(Theme.accent)
                     }
                 }
@@ -304,17 +337,14 @@ private struct ArchiveGalleryTile: View {
         .accessibilityLabel(Text("\(name), \(record.source.title), \(status)"))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .help(record.filename)
-        .task(id: thumbnailVersion) {
-            let extensionName = (record.filename as NSString).pathExtension.lowercased()
-            guard !record.isWeChatImage,
-                  record.media == .image || record.media == .video || extensionName == "pdf",
-                  record.bytes <= 64 * 1_048_576,
-                  let url = await cachedURL(), !Task.isCancelled else { return }
-            let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: 350, height: 176),
-                                                       scale: scale, representationTypes: .thumbnail)
-            if let representation = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request), !Task.isCancelled {
-                thumbnail = representation.nsImage
-            }
+        .task(id: ThumbnailRequest(visible: visible, busy: busy, version: thumbnailVersion)) {
+            loading = false
+            guard visible, !busy, thumbnail == nil, ArchiveGalleryThumbnail.accepts(record) else { return }
+            loading = true
+            let bytes = await loadThumbnail()
+            guard !Task.isCancelled else { return }
+            if let bytes { thumbnail = NSImage(data: bytes) }
+            loading = false
         }
     }
 }

@@ -62,9 +62,9 @@ jobs:
             mkdir -p "$RUNNER_TEMP/archive-previews/$language"
             cp "$work/$language"/archive-gallery-{narrow,wide}.png "$RUNNER_TEMP/archive-previews/$language/"
           done
-          if [[ -f "$work/en/archive-gallery-keyboard.json" ]]; then
-            cp "$work/en/archive-gallery-keyboard.json" "$RUNNER_TEMP/archive-previews/"
-          fi
+          for evidence in archive-gallery-keyboard.json archive-gallery-thumbnail.json archive-gallery-automatic-thumbnail.png; do
+            if [[ -f "$work/en/$evidence" ]]; then cp "$work/en/$evidence" "$RUNNER_TEMP/archive-previews/"; fi
+          done
       - name: Attach pause and transfer previews
         if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f

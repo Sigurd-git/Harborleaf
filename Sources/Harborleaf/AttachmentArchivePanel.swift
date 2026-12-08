@@ -21,6 +21,7 @@ final class ArchiveController: ObservableObject {
     var busy: Bool { snapshots.values.contains(where: \.busy) }
     private let paths: AppPaths
     private var workers: [UUID: ArchiveLibrary] = [:]
+    private var thumbnailWork: (id: UUID, task: Task<Data?, Never>)?
 
     init(paths: AppPaths) { self.paths = paths }
     #if DEBUG
@@ -113,8 +114,28 @@ final class ArchiveController: ObservableObject {
         }
         return url
     }
-    func cachedPreview(_ row: ArchiveRecord, profile: ConnectionProfile, policy: ArchivePolicy) async -> URL? {
-        try? await worker(profile.id).cachedPreview(row, policy: policy, profile: profile)
+    func thumbnail(_ row: ArchiveRecord, profile: ConnectionProfile, policy: ArchivePolicy) async -> Data? {
+        while let pending = thumbnailWork {
+            guard !busy, !Task.isCancelled else { return nil }
+            _ = await pending.task.value
+            if thumbnailWork?.id == pending.id { thumbnailWork = nil }
+        }
+        guard !busy, !Task.isCancelled else { return nil }
+        let store = worker(profile.id)
+        let secret = try? credential(profile)
+        let id = UUID()
+        let task = Task<Data?, Never>(priority: .utility) {
+            try? await store.thumbnail(row, policy: policy, profile: profile, secret: secret) { url in
+                try await ArchiveGalleryThumbnail.render(url)
+            }
+        }
+        thumbnailWork = (id, task)
+        defer { if thumbnailWork?.id == id { thumbnailWork = nil } }
+        return await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
     }
     func refreshPresence(_ row: ArchiveRecord, profile: ConnectionProfile) async {
         let state = await worker(profile.id).presence(row)
@@ -198,6 +219,7 @@ final class ArchiveController: ObservableObject {
     private func run(_ id: UUID, retrieving: UUID? = nil, _ operation: (ArchiveLibrary) async throws -> String?) async {
         guard snapshots[id]?.busy != true else { return }
         edit(id) { $0.busy = true; $0.retrieving = retrieving; $0.message = nil; $0.problem = false }
+        thumbnailWork?.task.cancel()
         defer { edit(id) { $0.busy = false; $0.retrieving = nil } }
         do {
             let result = try await operation(worker(id))

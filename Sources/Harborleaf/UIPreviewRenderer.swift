@@ -67,6 +67,15 @@ enum UIPreviewRenderer {
             ("wechat", sample("整理清单.txt", "Inventory.txt"), 2_749)
         ]
         let rows = try fixture.enumerated().map { index, entry in
+            if index == 1 {
+                let asset = Bundle.main.resourceURL?.appendingPathComponent("HarborCoast.jpg")
+                if let asset, let photo = try? Data(contentsOf: asset) {
+                    return try ArchiveGallerySmoke.installImage(photo, named: entry.1, profile: profile, policy: policy, root: output).0
+                }
+                return try ArchiveGallerySmoke.installImage(try ArchiveGallerySmoke.markerPNG(),
+                                                            named: sample("会议照片.png", "Meeting photo.png"),
+                                                            profile: profile, policy: policy, root: output).0
+            }
             let path = entry.0 == "wechat" ? "fixture/msg/file/2026-12/" + entry.1 : "fixture/ab/cd/" + entry.1
             let stamp: [String: Any] = ["device": 0, "inode": index, "size": entry.2, "blocks": 1, "links": 1,
                                          "mtime": 1_795_390_000, "mnanos": 0, "ctime": 1_795_390_000, "cnanos": 0]
