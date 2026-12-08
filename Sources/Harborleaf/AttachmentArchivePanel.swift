@@ -9,6 +9,7 @@ final class ArchiveController: ObservableObject {
         private(set) var rows: [ArchiveRecord] = []
         private(set) var rowsRevision = 0
         private(set) var archivedBytes: Int64 = 0
+        private(set) var hasAttachmentRecords = false
         private var rowIDs: Set<UUID> = []
         var listing: ArchiveListing?
         var lastAttempt: Date?
@@ -18,6 +19,7 @@ final class ArchiveController: ObservableObject {
         var activity: String?
         var progress: ArchiveProgress?
         var backingUp = false
+        var releasingOriginals = false
         var manualBackup = false
         var backupQueued = false
         var retrieving: UUID?
@@ -34,6 +36,7 @@ final class ArchiveController: ObservableObject {
             self.rows = rows
             rowIDs = Set(rows.map(\.id))
             archivedBytes = rows.reduce(0) { total, row in total + min(row.bytes, Int64.max - total) }
+            hasAttachmentRecords = rows.contains { !$0.source.isSessionSource }
             rowsRevision += 1
         }
 
@@ -41,6 +44,7 @@ final class ArchiveController: ObservableObject {
             guard rowIDs.insert(row.id).inserted else { return }
             rows.insert(row, at: 0)
             archivedBytes += min(row.bytes, Int64.max - archivedBytes)
+            hasAttachmentRecords = hasAttachmentRecords || !row.source.isSessionSource
             rowsRevision += 1
         }
     }
@@ -51,6 +55,7 @@ final class ArchiveController: ObservableObject {
     private var previewWorkers: [UUID: ArchiveLibrary] = [:]
     private var thumbnailWork: (id: UUID, task: Task<Data?, Never>)?
     private var backupTasks: [UUID: Task<Void, Never>] = [:]
+    private var releaseTasks: [UUID: Task<Void, Never>] = [:]
     private var queuedBackups: [UUID: ConnectionProfile] = [:]
 
     init(paths: AppPaths) { self.paths = paths }
@@ -288,9 +293,7 @@ final class ArchiveController: ObservableObject {
     }
     func release(_ row: ArchiveRecord, profile: ConnectionProfile, policy: ArchivePolicy, serverOnly: Bool = false) async {
         guard !row.source.isSessionSource else { return }
-        let isClosed: @Sendable () async -> Bool = {
-            await MainActor.run { NSRunningApplication.runningApplications(withBundleIdentifier: row.source.bundleID).isEmpty }
-        }
+        let isClosed: @Sendable () async -> Bool = { await Self.sourceIsClosed(row.source) }
         guard await isClosed() else {
             edit(profile.id) {
                 $0.message = self.label("请先退出 \(row.source.title)，再移出原件。", "Quit \(row.source.title) before releasing the original.")
@@ -320,6 +323,53 @@ final class ArchiveController: ObservableObject {
         }
         await refreshPresence(row, profile: profile)
         await load(profile)
+    }
+
+    func releaseAll(_ rows: [ArchiveRecord], profile: ConnectionProfile, policy: ArchivePolicy) {
+        let id = profile.id
+        guard !rows.isEmpty, let current = snapshots[id], current.canChangeArchive,
+              current.policy == policy, releaseTasks[id] == nil else { return }
+        let activity = label("正在检查可移出的本机原件…", "Checking local originals…")
+        edit(id) { $0.busy = true; $0.releasingOriginals = true; $0.activity = activity }
+        releaseTasks[id] = Task {
+            await run(id, activity: activity, reserved: true) { store in
+                let report = try await store.releaseOriginals(rows, policy: policy, profile: profile, secret: credential(profile),
+                                                              canRelease: { await Self.sourceIsClosed($0) }) { index, row in
+                    await MainActor.run {
+                        guard !Task.isCancelled else { return }
+                        self.edit(id) { $0.activity = self.label("正在核验 \(index)/\(rows.count) · \(row.filename)",
+                                                                "Verifying \(index)/\(rows.count) · \(row.filename)") }
+                    }
+                }
+                edit(id) { snapshot in
+                    for entry in report.released where snapshot.presence[entry] != nil { snapshot.presence[entry] = .missing }
+                    snapshot.problem = report.failed > 0
+                }
+                var lines = [label("已移出 \(report.released.count) 项原件 · 跳过 \(report.skipped) 项 · 失败 \(report.failed) 项",
+                                   "Removed \(report.released.count) originals · \(report.skipped) skipped · \(report.failed) failed")]
+                if report.cancelled { lines.insert(label("已停止批量移出。", "Stopped removing originals."), at: 0) }
+                if !report.openSources.isEmpty {
+                    let apps = report.openSources.map(\.title).sorted().joined(separator: ", ")
+                    lines.append(label("请退出 \(apps) 后重试剩余附件。", "Quit \(apps) before retrying the remaining attachments."))
+                }
+                return (lines + report.issues).joined(separator: "\n")
+            }
+            releaseTasks[id] = nil
+            edit(id) { $0.releasingOriginals = false }
+            // Refresh interrupted transactions even when the batch task was cancelled.
+            let refresh = Task { await load(profile) }
+            await refresh.value
+        }
+    }
+
+    func cancelReleaseAll(_ id: UUID) {
+        guard let task = releaseTasks[id] else { return }
+        task.cancel()
+        edit(id) { $0.activity = label("正在停止移出原件…", "Stopping removal of originals…") }
+    }
+
+    private static func sourceIsClosed(_ source: ArchiveSource) -> Bool {
+        NSRunningApplication.runningApplications(withBundleIdentifier: source.bundleID).isEmpty
     }
 
     private func credential(_ profile: ConnectionProfile) throws -> ConnectionSecret {
@@ -374,6 +424,12 @@ struct AttachmentArchivePanel: View {
     @State private var draft = ArchivePolicy()
     @State private var settings = false
     @State private var gallery = false
+    @State private var releaseRequest: ReleaseRequest?
+
+    private struct ReleaseRequest {
+        let policy: ArchivePolicy
+        let rows: [ArchiveRecord]
+    }
 
     private var view: ArchiveController.Snapshot { controller.snapshots[profile.id] ?? .init() }
     private func text(_ zh: String, _ en: String) -> String { L.language == .english ? en : zh }
@@ -414,6 +470,10 @@ struct AttachmentArchivePanel: View {
                 let bytes = DisplayFormat.bytes(view.archivedBytes)
                 Text(text("图库已有 \(view.rows.count) 条归档记录 · 文件合计 \(bytes)", "\(view.rows.count) archive records · \(bytes) total file size"))
                     .font(.caption).foregroundStyle(.secondary)
+                ViewThatFits(in: .horizontal) {
+                    HStack { galleryActions(policy) }
+                    VStack(alignment: .leading) { galleryActions(policy) }
+                }
                 ViewThatFits(in: .horizontal) {
                     HStack { archiveActions(policy) }
                     VStack(alignment: .leading) { archiveActions(policy) }
@@ -461,6 +521,17 @@ struct AttachmentArchivePanel: View {
                 ArchiveGallery(controller: controller, profile: profile, policy: policy)
             }
         }
+        .alert(text("移出所有本机原件？", "Remove all local originals?"), isPresented: Binding(
+            get: { releaseRequest != nil }, set: { if !$0 { releaseRequest = nil } }
+        ), presenting: releaseRequest) { request in
+            Button(text("核验并移出全部", "Verify and Remove All"), role: .destructive) {
+                controller.releaseAll(request.rows, profile: profile, policy: request.policy)
+            }
+            Button(text("取消", "Cancel"), role: .cancel) {}
+        } message: { request in
+            Text(text("将检查「\(profile.name)」的 \(request.rows.count) 条已归档聊天附件记录。每项原件与服务器备份和清单核验一致后，才会从原位置移出。移出后原聊天无法直接打开这些附件，可从归档图库放回原位。",
+                      "Harborleaf will check \(request.rows.count) archived attachment records in \(profile.name). Originals are removed only after their server copies and manifests are verified. To open removed attachments in the original chat, restore them from the archive gallery."))
+        }
     }
 
     private var progressDescription: String {
@@ -494,8 +565,18 @@ struct AttachmentArchivePanel: View {
     }
 
     @ViewBuilder
-    private func archiveActions(_ policy: ArchivePolicy) -> some View {
+    private func galleryActions(_ policy: ArchivePolicy) -> some View {
         Button { gallery = true } label: { Label(text("打开归档图库", "Open Archive Gallery"), systemImage: "square.grid.2x2") }
+        Button(text("移出所有本机原件…", "Remove All Local Originals…")) {
+            releaseRequest = ReleaseRequest(policy: policy, rows: view.rows.filter { !$0.source.isSessionSource })
+        }.disabled(!view.canChangeArchive || !view.hasAttachmentRecords)
+        if view.releasingOriginals {
+            Button(text("停止移出", "Stop Removing")) { controller.cancelReleaseAll(profile.id) }
+        }
+    }
+
+    @ViewBuilder
+    private func archiveActions(_ policy: ArchivePolicy) -> some View {
         Button(text("预览候选", "Preview Candidates")) { Task { await controller.inspect(profile) } }
             .disabled(!view.canChangeArchive)
             .help(text("列出这台 Mac 上符合归档规则的文件。", "List files on this Mac that match your archive rules."))

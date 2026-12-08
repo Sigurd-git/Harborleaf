@@ -5,6 +5,20 @@ public enum ArchivePresence: Sendable {
     case original, restored, missing, changed, inaccessible
 }
 
+package struct ArchiveReleaseReport: Sendable {
+    package fileprivate(set) var released: [UUID] = []
+    package fileprivate(set) var skipped = 0
+    package fileprivate(set) var failed = 0
+    package fileprivate(set) var openSources: Set<ArchiveSource> = []
+    package fileprivate(set) var issues: [String] = []
+    package fileprivate(set) var cancelled = false
+
+    fileprivate mutating func recordFailure(_ row: ArchiveRecord, _ error: Error) {
+        failed += 1
+        if issues.count < 5 { issues.append(row.filename + " · " + error.localizedDescription) }
+    }
+}
+
 public actor ArchiveLibrary {
     private let root: URL, home: URL, archiveService: URL?
     private let manager = FileManager.default
@@ -467,6 +481,47 @@ public actor ArchiveLibrary {
         return result
     }
 
+    package func releaseOriginals(_ rows: [ArchiveRecord], policy: ArchivePolicy, profile: ConnectionProfile,
+                                  secret: ConnectionSecret, canRelease: @Sendable (ArchiveSource) async -> Bool,
+                                  progress: @Sendable (Int, ArchiveRecord) async -> Void) async throws -> ArchiveReleaseReport {
+        guard !profile.readOnly, try self.policy() == policy else { throw ArchiveError.invalid }
+        let location = try await location(policy, profile)
+        return try await releaseOriginals(rows, identity: location.identity,
+                                          remote: location.transport(profile: profile, secret: secret, service: archiveService),
+                                          canRelease: canRelease, progress: progress)
+    }
+
+    func releaseOriginals(_ rows: [ArchiveRecord], identity: String, remote: any ArchiveRemote,
+                          canRelease: @Sendable (ArchiveSource) async -> Bool,
+                          progress: @Sendable (Int, ArchiveRecord) async -> Void = { _, _ in }) async throws -> ArchiveReleaseReport {
+        let lock = try begin()
+        defer { end(lock) }
+        var report = ArchiveReleaseReport()
+        for (index, row) in rows.enumerated() {
+            do {
+                try Task.checkCancellation()
+                try row.validate(identity)
+                guard !row.source.isSessionSource else { report.skipped += 1; continue }
+                let state = presence(row)
+                if state == .inaccessible { throw ArchiveError.unavailable }
+                guard state == .original || state == .restored else { report.skipped += 1; continue }
+                guard await canRelease(row.source) else {
+                    report.openSources.insert(row.source)
+                    report.skipped += 1
+                    continue
+                }
+                await progress(index + 1, row)
+                _ = try await releaseOriginal(row, remote: remote, external: nil,
+                                              canRelease: { await canRelease(row.source) }, checkExternal: true)
+                report.released.append(row.id)
+            } catch {
+                if Task.isCancelled || error is CancellationError { report.cancelled = true; break }
+                report.recordFailure(row, error)
+            }
+        }
+        return report
+    }
+
     @discardableResult public func removeCachedPreview(_ row: ArchiveRecord, policy: ArchivePolicy, profile: ConnectionProfile) throws -> Bool {
         let lock = try begin()
         defer { end(lock) }
@@ -487,6 +542,12 @@ public actor ArchiveLibrary {
         guard !row.source.isSessionSource else { throw ArchiveError.invalid }
         let lock = try begin()
         defer { end(lock) }
+        return try await releaseOriginal(row, remote: remote, external: external, canRelease: canRelease, checkExternal: checkExternal)
+    }
+
+    private func releaseOriginal(_ row: ArchiveRecord, remote: any ArchiveRemote, external: URL?,
+                                 canRelease: @Sendable () async -> Bool, checkExternal: Bool) async throws -> Int64 {
+        try Task.checkCancellation()
         guard await canRelease() else { throw ArchiveError.changed }
         let locations = try destinations(row)
         let parent = locations[0].deletingLastPathComponent()

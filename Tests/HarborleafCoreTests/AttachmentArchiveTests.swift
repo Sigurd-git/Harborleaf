@@ -354,6 +354,83 @@ final class AttachmentArchiveTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: original), Data("original".utf8))
     }
 
+    func testBatchReleaseRemovesVerifiedOriginalsAndContinuesAfterAFailedVerification() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        let parent = "test-chat@lid/2/8/"
+        let archived = ["first.txt", "second.txt", "edited.txt", "missing.txt", "corrupt.txt"]
+        for name in archived { try f.make(.whatsapp, parent + name, "backup " + name) }
+        try f.make(.wechat, f.image, "file in a running app")
+        let remote = FixtureArchiveRemote(root: f.root.appendingPathComponent("remote"))
+        let lib = ArchiveLibrary(root: f.rootStore, home: f.home)
+        let identity = "test-target"
+        _ = try await lib.backup(f.rule(), identity: identity, remote: remote, now: f.now)
+        let rows = try await lib.records()
+        let corrupt = try XCTUnwrap(rows.first { $0.filename == "corrupt.txt" })
+        await remote.corruptObject(corrupt.sha256)
+        try f.make(.whatsapp, parent + "edited.txt", "edited edited.txt")
+        try f.make(.whatsapp, parent + "unarchived.txt", "never backed up")
+        try FileManager.default.removeItem(at: f.file(.whatsapp, parent + "missing.txt"))
+
+        let report = try await lib.releaseOriginals([corrupt] + rows.filter { $0.id != corrupt.id },
+                                                    identity: identity, remote: remote, canRelease: { $0 == .whatsapp })
+
+        let verified = rows.filter { ["first.txt", "second.txt"].contains($0.filename) }
+        XCTAssertEqual(Set(report.released), Set(verified.map(\.id)))
+        XCTAssertEqual(report.skipped, 3)
+        XCTAssertEqual(report.failed, 1)
+        XCTAssertEqual(report.openSources, [.wechat])
+        XCTAssertTrue(report.issues.first?.contains("corrupt.txt") == true)
+        XCTAssertFalse(report.cancelled)
+        for row in verified {
+            let local = f.file(.whatsapp, parent + row.filename)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: local.path))
+            try await lib.restore(row, remote: remote)
+            XCTAssertEqual(try String(contentsOf: local, encoding: .utf8), "backup " + row.filename)
+        }
+        for (name, value) in [("edited.txt", "edited edited.txt"), ("corrupt.txt", "backup corrupt.txt"),
+                              ("unarchived.txt", "never backed up")] {
+            XCTAssertEqual(try String(contentsOf: f.file(.whatsapp, parent + name), encoding: .utf8), value)
+        }
+        XCTAssertEqual(try String(contentsOf: f.file(.wechat, f.image), encoding: .utf8), "file in a running app")
+        let remaining = try await lib.records()
+        XCTAssertEqual(remaining, rows)
+    }
+
+    func testCancelledBatchLeavesTheNextOriginalInPlace() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        let parent = "test-chat@lid/2/8/"
+        try f.make(.whatsapp, parent + "first.txt", "verified first")
+        try f.make(.whatsapp, parent + "second.txt", "verified second")
+        let remote = FixtureArchiveRemote(root: f.root.appendingPathComponent("remote"))
+        let lib = ArchiveLibrary(root: f.rootStore, home: f.home)
+        let identity = "test-target"
+        _ = try await lib.backup(f.rule(), identity: identity, remote: remote, now: f.now)
+        let rows = try await lib.records().sorted { $0.filename < $1.filename }
+        let (ready, waiting) = AsyncStream<Void>.makeStream()
+        let (resume, unblock) = AsyncStream<Void>.makeStream()
+        let task = Task {
+            defer { waiting.finish() }
+            return try await lib.releaseOriginals(rows, identity: identity, remote: remote, canRelease: { _ in true }) { index, _ in
+                guard index == 2 else { return }
+                waiting.yield(())
+                var gate = resume.makeAsyncIterator()
+                _ = await gate.next()
+            }
+        }
+        var gate = ready.makeAsyncIterator()
+        let atSecond = await gate.next()
+        XCTAssertNotNil(atSecond)
+        task.cancel()
+        unblock.finish()
+        let report = try await task.value
+        XCTAssertTrue(report.cancelled)
+        XCTAssertEqual(report.released, [rows[0].id])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.file(.whatsapp, parent + "first.txt").path))
+        XCTAssertEqual(try String(contentsOf: f.file(.whatsapp, parent + "second.txt"), encoding: .utf8), "verified second")
+    }
+
     func testScheduleIsOptInAndCatchUpChecksLastAttempt() throws {
         let f = try Fixture()
         defer { f.cleanup() }

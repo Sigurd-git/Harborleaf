@@ -132,6 +132,11 @@ enum UIPreviewRenderer {
         snapshot.presence[rows[1].id] = .restored
         snapshot.presence[rows[4].id] = .changed
         let controller = ArchiveController(preview: profile, snapshot: snapshot, root: output)
+        for (name, width) in [("narrow", 520.0), ("wide", 720.0)] {
+            try render(AttachmentArchivePanel(controller: controller, profile: profile).padding(14),
+                       size: CGSize(width: width, height: 285),
+                       to: output.appendingPathComponent("attachment-archive-\(name).png"))
+        }
         for (name, size) in [("narrow", CGSize(width: 570, height: 470)), ("wide", CGSize(width: 920, height: 650))] {
             let screenshot = output.appendingPathComponent("archive-gallery-\(name).png")
             try render(ArchiveGallery(controller: controller, profile: profile, policy: policy), size: size,
