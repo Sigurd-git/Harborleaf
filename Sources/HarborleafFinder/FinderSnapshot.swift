@@ -6,7 +6,7 @@ enum FinderEnvironment {
     #else
     static let appGroup = "group.com.sigurd.harborleaf"
     #endif
-    static let snapshotKey = "finderSnapshot"
+    static let snapshotFileName = "finderSnapshot.json"
 }
 
 enum FinderBadge: String, Codable, CaseIterable {
@@ -24,8 +24,8 @@ enum FinderBadge: String, Codable, CaseIterable {
     }
 }
 
-/// The entire host-to-extension contract. Values in UserDefaults must be Data,
-/// not a JSON string or a property-list dictionary. No mount or credential access.
+/// The host publishes this snapshot as an atomic JSON file in the App Group.
+/// Interpreting the snapshot requires no mount or credential access.
 struct FinderSnapshot: Codable, Equatable {
     /// A host that has not refreshed the snapshot for this long is treated as
     /// not running: old badges must not keep claiming files are up to date.

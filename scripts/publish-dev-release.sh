@@ -20,7 +20,8 @@ build="$GITHUB_RUN_NUMBER"
 version=$(jq -er '.version | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' "$manifest")
 jq -e --arg sha "$GITHUB_SHA" --arg build "$build" --arg url "$feed_url" --arg key "$public_key" '
   .git.commit == $sha and .git.clean and .build == $build and .architecture == "arm64"
-  and .signature.kind == "adhoc" and .preview_update_public_key != $key
+  and .signature.kind == "adhoc" and .finder_integration_authorized == false
+  and .preview_update_public_key != $key
   and .sparkle.configuration.SUFeedURL == $url and .sparkle.configuration.SUPublicEDKey == $key
   and .sparkle.configuration.SURequireSignedFeed and .sparkle.configuration.SUVerifyUpdateBeforeExtraction
 ' "$manifest" > /dev/null
@@ -63,6 +64,8 @@ fi
 if ! gh release view "$tag" --json isDraft,isPrerelease,apiUrl > "$work/release.json" 2>/dev/null; then
   gh release create "$tag" --verify-tag --draft --prerelease --latest=false \
     --title "Harborleaf $version · Development build $build" --notes "Development channel for Apple Silicon. This macOS build is ad hoc signed and has no Apple notarization.
+
+Finder badges and Harborleaf context menus are disabled to prevent repeated macOS requests to access other apps' data. Mounting, opening mounted folders in Finder, and syncing remain available.
 
 Source commit $GITHUB_SHA
 Build $build

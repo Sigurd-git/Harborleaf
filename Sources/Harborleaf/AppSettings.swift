@@ -391,7 +391,7 @@ struct SettingsView: View {
                     note(settings.notificationStatusMessage)
                 }
             }
-            Section { FinderExtensionStatus() }
+            Section { FinderExtensionStatus { model?.resumeFinderIntegration() } }
             if let updater { UpdateSettingsSection(updater: updater) }
             if !settings.message.isEmpty {
                 Section { Text(settings.message).foregroundStyle(.orange).textSelection(.enabled) }

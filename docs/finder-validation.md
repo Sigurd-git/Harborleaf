@@ -43,7 +43,7 @@ TextEdit 会提示系统 NFS 宗卷不支持永久版本储存；当前保存的
 
 - bundle：`com.sigurd.harborleaf.finder`。
 - app group：`group.com.sigurd.harborleaf`。
-- `UserDefaults(suiteName:)` 只读取 `finderSnapshot` 的 `Data`，用 `JSONDecoder` 解码以下结构。不访问 privateKey、凭证、挂载文件内容或网络，也不运行引擎。
+- 宿主在 App Group 容器中原子发布 `finderSnapshot.json`；扩展在后台读取并用 `JSONDecoder` 解码以下结构。快照不再通过共享 UserDefaults 传递。不访问 privateKey、凭证、挂载文件内容或网络，也不运行引擎。
 
 ```json
 {
@@ -57,9 +57,9 @@ TextEdit 会提示系统 NFS 宗卷不支持永久版本储存；当前保存的
 
 路径必须是绝对 POSIX 路径；badge keys 是文件／目录的完整路径。允许 `ready/downloading/online/pending/conflict/error` 六种值；未知值、相对路径、NUL 和 roots 外的 badge 被过滤。只做词法路径规范化，不调用 `resolvingSymlinksInPath` 或 `stat`，避免访问挂载／网络；宿主应发布与 Finder URL 一致的路径。命令消费者需按当前挂载配置再次验证路径，尤其是 symlink 和文件已被移动的情况。
 
-初始化总是设置 `directoryURLs`，缺少或无效快照时为空。主线程 common run loop 的 2 秒 Timer 重新读取 Data；内容未变则不刷新。变化时更新内存，更新曾收到真实 badge 请求的 URL；删 badge 使用空 identifier。移除 roots 时先清已有徽标，再移除目录注册。没有任何已显示文件回调时，Timer 不会枚举目录主动伪造徽标请求。`endObservingDirectory` 清理该目录直接子项的追踪；Finder API 不提供每个滚出视野文件的退出回调。
+初始化时先将 `directoryURLs` 置空。仅允许接入的构建启动轮询；主线程约每秒调度一次，后台串行读取快照并合并重叠的请求。权限拒绝时停止轮询，清理徽标和目录注册，等用户显式重试。状态变化时只更新曾收到真实 badge 请求的 URL；删 badge 使用空 identifier。移除 roots 时先清已有徽标，再移除目录注册。轮询不会枚举挂载目录或伪造徽标请求。
 
-四项菜单仅在 `.contextualMenuForItems` 且存在 roots 内的实际 selected URLs 时返回。点击绑定菜单创建时的选择，并重读快照检查当前 roots；不会退回到右键背景或 targetedURL。点击只入队，不表示远端操作已执行。
+文件操作菜单仅在 `.contextualMenuForItems` 且存在 roots 内的实际选区时返回。点击绑定菜单创建时的选择，后台重读快照检查当前 roots。点击只入队，不表示远端操作已执行。
 
 | 显示文字 | action |
 | --- | --- |
@@ -67,6 +67,7 @@ TextEdit 会提示系统 NFS 宗卷不支持永久版本储存；当前保存的
 | 仅在线 | unpin |
 | 释放本地空间 | evict |
 | 立即同步 | sync |
+| 永久删除… | delete |
 
 `FileManager.containerURL(forSecurityApplicationGroupIdentifier:)` 定位容器，写入 `Commands/<UUID>.json`：
 
@@ -93,7 +94,7 @@ bash scripts/build-finder.sh "$PWD/dist/Harborleaf.app" "${HARBORLEAF_SIGN_IDENT
 
 脚本接受宿主 `.app` 路径和 identity，生成扩展 plist，通过 `swiftc -parse-as-library -application-extension -framework FinderSync -framework AppKit -Xlinker -e -Xlinker _NSExtensionMain` 编译，签 appex，再嵌入 `Contents/PlugIns/HarborleafFinder.appex`、保留现有宿主 entitlements 并添加 group、重签宿主。不使用 `--deep` 重新签嵌套引擎；最后分别验证扩展和宿主完整签名。bundle ID 必须是宿主 ID 的子域；同名位置已有其他 ID 的扩展时拒绝覆盖。`HARBORLEAF_ARCH` 支持 `arm64/x86_64`，默认本机架构；`HARBORLEAF_MIN_MACOS` 默认 `14.0`。脚本不会注册、启动、安装主应用或改变扩展开关。
 
-这次未执行 `build-app.sh`，未给已安装 Harborleaf 重签。`HarborleafFinderHost.entitlements` 是主代理可用的 group 模板；构建脚本合并宿主现有权限，避免丢失已有能力。实际主应用必须写入 JSON **Data**，例如 `defaults.set(try JSONEncoder().encode(snapshot), forKey: "finderSnapshot")`，并读取上面定义的命令目录。证书／发布配置以及真实主应用的命令执行不在本次编译验证结论内。
+这次未执行 `build-app.sh`，未给已安装 Harborleaf 重签。`HarborleafFinderHost.entitlements` 是主代理可用的 group 模板；构建脚本合并宿主现有权限，避免丢失已有能力。实际主应用须在 App Group 容器内原子写入快照文件，并读取上面定义的命令目录。证书／发布配置以及真实主应用的命令执行不在本次编译验证结论内。
 
 ## 本次代码／编译验证
 
@@ -102,7 +103,9 @@ cd /path/to/harborleaf
 bash scripts/finder-probe/check.sh
 ```
 
-此脚本只使用 `.build/finder-validation` 的 compile-only 宿主、代码检查产物，以及 `.build/finder-probe-v02` 的独立验证宿主。它不启动／注册任何扩展，不调用 Finder 回调。实际完成的检查：
+此脚本只使用 `.build/finder-validation` 的 compile-only 宿主、代码检查产物，以及 `.build/finder-probe-v02` 的独立验证宿主。它不启动／注册任何扩展，不调用 Finder 回调。默认给两个探针 CLI 进程传入新建的临时容器，用文件核对发布与读取，不访问 App Group。只有主动设置 `HARBORLEAF_PROBE_CHECK_APP_GROUP=1` 才测试签名探针自己的 App Group；macOS 可能要求授权。该选项不会访问正式应用的 App Group。
+
+以下是 2026-10-14 原版探针完成的检查记录，其中的共享 defaults 测试针对当时的传输方式：
 
 - 四个 entitlement plist 和 shell 语法。
 - roots 规范化与去重、路径边界与 `..` 逃逸、相对／NUL／非 file URL、混合选择过滤、删除 roots 后选择失效、未知／缺失 badge 和 Codable 往返。
@@ -130,10 +133,10 @@ root="$HOME/Harborleaf/Harborleaf-Finder-Probe-v02"
 bash scripts/finder-probe/launch-host.sh "$app"
 ```
 
-`--prepare` 创建六个本地测试文件并只发布 `finderSnapshot`；不覆盖已有文件。`launch-host.sh` 是明确启动动作，只注册／启用 v02 probe，自身也不会关闭 Finder、原 probe 或其他扩展。实际 CUA 操作由主代理完成：
+`--prepare` 创建六个本地测试文件并原子发布 `finderSnapshot.json`；不覆盖已有文件。`launch-host.sh` 是明确启动动作，只注册／启用 v02 probe，自身也不会关闭 Finder、原 probe 或其他扩展。实际 CUA 操作由主代理完成：
 
 1. 在真实 Finder 中进入新 root，显示六个文件并保存截图。对照 `--report` 中的真实 `directoryURLs`、`beginObserving`、`requestBadge` 和 `badgeApplied`，检查路径、session、PID；观察和绘图提交不是可见徽标验收的替代品。
-2. 选中文件查看四项菜单；分别点击四项，报告中应出现四个实际 `commandQueued` 和四个对应 action 的 JSON。比较路径、UUID、version、createdAt 与 `0600`；后台未集成时文件留在队列，不宣称操作已同步完成。
+2. 选中测试文件，依次点击下载、停止保留、释放空间、立即同步；报告中应出现四个实际 `commandQueued` 和四个对应 action 的 JSON。比较路径、UUID、version、createdAt 与 `0600`；后台未集成时文件留在队列，不宣称操作已同步完成。
 3. 保持文件可见，从命令行改变快照，等待约 2 秒：
 
    ```bash
@@ -152,7 +155,7 @@ bash scripts/finder-probe/inspect.sh "$app" > .build/finder-validation/inspectio
 
 `--report` 只汇总 `FinderProbeEvents/*.json` 的真实事件和 Commands 文件，不写计数，不清日志。报告默认累计，需按 session／PID／时间对齐本次 UI 动作。正式扩展不编入这些事件文件写入；只有统一日志 event 名。事件目录增长只发生于 probe 验证，主代理完成后可归档报告；脚本不自动卸载／清理运行中的 probe。
 
-`--watch 1...10` 是无需界面的快照采样工具，每 2 秒打印一次实际解码的快照，保持同一个 defaults 实例；它不写事件或调用 Finder callback。可先运行 `--watch 4`，在第一条采样后从另一个终端执行 `--state`，复核跨进程状态传递。
+`--watch 1...10` 是无需界面的快照采样工具，每 2 秒打印一次实际解码的快照；每次采样重新读取实际文件，不写事件或调用 Finder callback。可先运行 `--watch 4`，在第一条采样后从另一个终端执行 `--state`，复核跨进程状态传递。
 
 | 验收层 | 当前状态 |
 | --- | --- |

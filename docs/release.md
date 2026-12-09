@@ -47,6 +47,8 @@ bash scripts/package-release.sh
 
 候选包文件名有 `-local` 后缀。普通构建使用 ad hoc 签名。构建清单记录 HEAD、指向 HEAD 的标签、工作区是否干净、源码摘要、工具链和各可执行文件 SHA-256、架构及 Mach-O 部署目标。打包会重新核对源码与成品，打开两种成品并逐一核对签名、二进制、安装指南、链接和许可说明。
 
+ad hoc 签名没有 provisioning profile 为 App Group 授权，macOS 会把共享容器当作其他应用的数据并向用户请求访问。这类构建因此把主程序和 Finder 扩展 Info.plist 的 `HarborleafFinderIntegrationAuthorized` 写为 `false`，两者的签名都不声明 App Group，应用和扩展据此停用依赖共享容器的 Finder 集成。构建清单的 `finder_integration_authorized` 记录该值。开发版同样使用 ad hoc 签名，结果相同。
+
 在 GitHub 提供试用包时，标记为预发布，注明 ad hoc 签名和未经 Apple 公证。从 Release 草稿重新下载 DMG、ZIP 和 SHA256SUMS.txt，校验通过后再发布。
 
 独立 rclone 由固定的仓库内 v1.75.2 源码构建。Harborleaf 的历史连接使用 rclone `serve nfs`。本构建未启用依赖 macFUSE 头文件的 `cmount`。`Engine/bin` 及 `Vendor/rclone/<架构>/rclone` 是既有开发测试路径，可继续手动构建引擎或使用 `scripts/fetch-engine.sh` 取官方归档。验收正式包时直接使用待测 App 内的二进制和许可证。
@@ -80,6 +82,8 @@ xcrun notarytool store-credentials harborleaf-notary \
 ```
 
 Developer ID 构建会从 provisioning profile 读出 Team ID，为主程序和 Finder 扩展写入 `com.apple.application-identifier` 与 `com.apple.developer.team-identifier`。缺少这两项时，系统可能在启动时拒绝 `group.` 前缀的 App Group，即使签名和公证均已通过。
+
+只有这条流程把两份 Info.plist 的 `HarborleafFinderIntegrationAuthorized` 写为 `true`。生成构建清单前，脚本核对主程序和扩展使用同一 Developer ID 团队、各自的 profile 授权该 App Group 且未过期、签名中的受限权限都在 profile 授权范围内；任一项不符时构建失败，不产出可安装的 App。正式打包要求清单中的 `finder_integration_authorized` 为 `true`。
 
 ### 构建与公证
 

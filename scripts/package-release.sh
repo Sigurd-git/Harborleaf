@@ -96,7 +96,7 @@ cat > "$stage/安装与迁移.md" <<INSTRUCTIONS
 
 $provenance
 
-从更名前的版本迁移时，先在旧应用里同步或导出未上传的修改，断开所有连接并退出，备份配置和数据，再把 Harborleaf.app 拖入「应用程序」。首次打开后需要重新建立连接并启用 Finder 扩展。详细步骤见[从旧版更新](Documentation/docs/guide.md#update)。
+从更名前的版本迁移时，先在旧应用里同步或导出未上传的修改，断开所有连接并退出，备份配置和数据，再把 Harborleaf.app 拖入「应用程序」。首次打开后需要重新建立连接。Finder 徽标和右键菜单只在支持 Finder 集成的构建中可用。详细步骤见[从旧版更新](Documentation/docs/guide.md#update)。
 
 [首次使用与迁移](Documentation/docs/guide.md) · [按提示排错](Documentation/docs/troubleshooting.md) · [更新日志](Documentation/CHANGELOG.md) · [English](<Install and Upgrade.md>)
 
@@ -110,7 +110,7 @@ $provenance_en
 
 Drag Harborleaf.app to Applications. Open **Harborleaf → Settings → 通用 (General) → 语言 (Language)** and choose **English**.
 
-Before upgrading, finish pending uploads or export them, disconnect all connections, and quit. If you are moving from the app's old name, back up its data first and recreate your connections in Harborleaf.
+Before upgrading, finish pending uploads or export them, disconnect all connections, and quit. If you are moving from the app's old name, back up its data first and recreate your connections in Harborleaf. Finder badges and context menus are available only in builds that support Finder integration.
 
 [User Guide](Documentation/docs/guide.en.md) · [Troubleshooting](Documentation/docs/troubleshooting.en.md) · [Changelog](Documentation/CHANGELOG.md) · [简体中文](安装与迁移.md)
 

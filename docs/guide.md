@@ -62,6 +62,8 @@ bash scripts/build-app.sh --install
 <a id="finder-extension"></a>
 ## 第二步 打开 Finder 扩展
 
+这一步只适用于带 App Group 授权的正式签名包。使用临时签名的开发或试用包时，跳过这一步；Finder 挂载和文件同步仍然可用。
+
 Finder 的右键菜单和状态图标由 Harborleaf 的访达扩展提供。打开「系统设置 → 通用 → 登录项与扩展 → 访达扩展」，确认 Harborleaf 已勾选。不同版本的 macOS 里这一页的名称和位置略有差别。Harborleaf 的「设置 → 通用」会显示扩展是否启用，也可以从这里打开系统的扩展管理界面。
 
 后面把文件下载到这台 Mac、取消下载和腾出空间，都在这个右键菜单里操作，文件有没有下载完也看文件旁的图标，所以请先启用它。

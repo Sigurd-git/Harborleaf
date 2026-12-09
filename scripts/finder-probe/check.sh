@@ -42,16 +42,58 @@ cat > "$host/Contents/Info.plist" <<'PLIST'
 PLIST
 /usr/bin/codesign --force --sign - --entitlements "$output/compile-host.entitlements" "$host"
 bash "$repo/scripts/build-finder.sh" "$host" - | tee "$output/formal-build.log"
+extension="$host/Contents/PlugIns/HarborleafFinder.appex"
+authorization_key=HarborleafFinderIntegrationAuthorized
+group_key=com.apple.security.application-groups
 /usr/bin/codesign -d --entitlements :- "$host" > "$output/verified-host.entitlements" 2>/dev/null
+/usr/bin/codesign -d --entitlements :- "$extension" > "$output/verified-extension.entitlements" 2>/dev/null
 [[ $(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.network.client' "$output/verified-host.entitlements") == true ]]
-[[ $(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.application-groups:0' "$output/verified-host.entitlements") == group.com.sigurd.harborleaf ]]
-/usr/bin/xcrun nm -u "$host/Contents/PlugIns/HarborleafFinder.appex/Contents/MacOS/HarborleafFinder" | rg '_NSExtensionMain'
+# An ad hoc build has no profile to authorize the App Group, so neither
+# signature may name one and the extension must say the integration is off.
+[[ $(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.app-sandbox' "$output/verified-extension.entitlements") == true ]]
+for signed in "$output/verified-host.entitlements" "$output/verified-extension.entitlements"; do
+  if /usr/libexec/PlistBuddy -c "Print :$group_key" "$signed" >/dev/null 2>&1; then
+    echo "Ad hoc build still claims an App Group: $signed" >&2; exit 1
+  fi
+done
+[[ $(/usr/bin/plutil -extract "$authorization_key" raw -expect bool "$extension/Contents/Info.plist") == false ]]
+[[ ! -e "$extension/Contents/embedded.provisionprofile" ]]
+# A host that claims the integration cannot be completed with ad hoc signing.
+claiming="$output/claiming/Harborleaf.app"
+rm -rf "$output/claiming"
+mkdir -p "$output/claiming"
+/usr/bin/ditto "$host" "$claiming"
+rm -rf "$claiming/Contents/PlugIns"
+/usr/bin/plutil -insert "$authorization_key" -bool YES "$claiming/Contents/Info.plist"
+/usr/bin/codesign --force --sign - "$claiming"
+if bash "$repo/scripts/build-finder.sh" "$claiming" - > "$output/claiming-build.log" 2>&1; then
+  echo "build-finder.sh accepted an ad hoc host that claims Finder integration" >&2; exit 1
+fi
+[[ ! -e "$claiming/Contents/PlugIns" ]]
+/usr/bin/xcrun nm -u "$extension/Contents/MacOS/HarborleafFinder" | rg '_NSExtensionMain'
 bash "$repo/scripts/finder-probe/build-host.sh" | tee "$output/probe-build.log"
+probe_app="$repo/.build/finder-probe-v02/HarborleafFinderProbeV02.app"
+for bundle in "$probe_app" "$probe_app/Contents/PlugIns/HarborleafFinder.appex"; do
+  /usr/bin/codesign -d --entitlements :- "$bundle" 2>/dev/null > "$output/verified-probe.entitlements"
+  [[ $(/usr/libexec/PlistBuddy -c "Print :$group_key:0" "$output/verified-probe.entitlements") == group.com.sigurd.harborleaf.probe.v02 ]]
+done
 probe_host="$repo/.build/finder-probe-v02/HarborleafFinderProbeV02.app/Contents/MacOS/HarborleafFinderProbeV02"
 probe_root="$output/local-probe-root"
-"$probe_host" --prepare "$probe_root"
-"$probe_host" --report > "$output/host-smoke-report.json"
+if [[ "${HARBORLEAF_PROBE_CHECK_APP_GROUP:-0}" == 1 ]]; then
+  "$probe_host" --prepare "$probe_root"
+  "$probe_host" --report > "$output/host-smoke-report.json"
+  [[ $(/usr/bin/plutil -extract usesTestContainer raw -o - "$output/host-smoke-report.json") == false ]]
+  echo "PASS signed CLI host publishes finderSnapshot.json in its App Group"
+else
+  probe_container=$(mktemp -d "$output/probe-container.XXXXXX")
+  "$probe_host" --test-container "$probe_container" --prepare "$probe_root"
+  "$probe_host" --test-container "$probe_container" --report > "$output/host-smoke-report.json"
+  [[ $(/usr/bin/plutil -extract usesTestContainer raw -o - "$output/host-smoke-report.json") == true ]]
+  [[ $(/usr/bin/plutil -extract roots.0 raw -o - "$probe_container/finderSnapshot.json") == "$probe_root" ]]
+  echo "PASS signed CLI host publishes finderSnapshot.json in a temporary container without App Group access"
+fi
 [[ $(/usr/bin/plutil -extract snapshot.roots.0 raw -o - "$output/host-smoke-report.json") == "$probe_root" ]]
-echo "PASS signed CLI host publishes finderSnapshot Data readable by another process"
+echo "PASS separate probe process reads the published snapshot"
 echo "PASS formal/probe compilation, entry point, host entitlement preservation and signatures"
+echo "PASS ad hoc build carries no App Group and reports Finder integration off; probe keeps its own group"
 echo "No launch, registration, extension settings, mounts, or Finder UI changed."

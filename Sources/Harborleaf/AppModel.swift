@@ -105,6 +105,7 @@ final class AppModel: ObservableObject {
     let paths: AppPaths
     lazy var archives = ArchiveController(paths: paths)
     let settings = AppSettings()
+    private var finderPass: Task<Void, Never>?
     private let finderBridge: FinderBridge
     private var manualEjections: Set<UUID> = []
     private var reconnectDates: [UUID: Date] = [:]
@@ -187,7 +188,7 @@ final class AppModel: ObservableObject {
         paths = AppResources.applicationPaths()
         #if DEBUG
         if Bundle.main.bundleIdentifier == "com.sigurd.harborleaf.validation" {
-            finderBridge = FinderBridge(defaults: nil, container: paths.root)
+            finderBridge = FinderBridge(authorized: false)
         } else {
             finderBridge = FinderBridge()
         }
@@ -212,7 +213,7 @@ final class AppModel: ObservableObject {
     init(previewProfiles: [ConnectionProfile], snapshots: [UUID: MountSnapshot]) {
         precondition(Bundle.main.bundleIdentifier == "com.sigurd.harborleaf.validation", "preview state needs the validation bundle")
         paths = AppResources.applicationPaths()
-        finderBridge = FinderBridge(defaults: nil, container: paths.root)
+        finderBridge = FinderBridge(authorized: false)
         profiles = previewProfiles
         self.snapshots = snapshots
         sessionIDs = Set(snapshots.keys)
@@ -420,14 +421,33 @@ final class AppModel: ObservableObject {
                 }
             }
         }
-        await refreshFinderBadges(engine)
-        finderBridge.publish(snapshots)
-        await consumeFinderCommands()
+        scheduleFinderUpdate()
         await reconnectServices()
     }
 
+    // Never make connection polling or user actions wait for a TCC decision.
+    private func scheduleFinderUpdate() {
+        guard FinderBridge.available, !UserDefaults.standard.bool(forKey: FinderBridge.denialKey),
+              finderPass == nil, let engine, !quitting else { return }
+        finderPass = Task {
+            defer { finderPass = nil }
+            await refreshFinderBadges(engine)
+            await finderBridge.publish(snapshots)
+            await consumeFinderCommands()
+        }
+    }
+
+    func resumeFinderIntegration() {
+        guard FinderBridge.available else { return }
+        Task {
+            await finderBridge.resume()
+            scheduleFinderUpdate()
+        }
+    }
+
     private func refreshFinderBadges(_ engine: MountEngine) async {
-        let paths = finderBridge.requestedPaths()
+        let paths = await finderBridge.requestedPaths()
+        guard !paths.isEmpty else { await finderBridge.setRequestedBadges([:]); return }
         let mounts = FinderState.mounts(snapshots).sorted { $0.value.root.count > $1.value.root.count }
         var byMount: [UUID: [String]] = [:]
         for path in paths {
@@ -444,7 +464,7 @@ final class AppModel: ObservableObject {
                 result[id, default: [:]].merge(badges) { _, new in new }
             }
         }
-        finderBridge.requestedBadges = result
+        await finderBridge.setRequestedBadges(result)
     }
 
     func newProfile(kind: RemoteProtocol = .webdav) {
@@ -658,7 +678,7 @@ final class AppModel: ObservableObject {
         if profiles.contains(where: { $0.id == id }) {
             applySnapshot(snapshot, id: id, hasSession: hasSession, canReconnect: canReconnect)
         }
-        finderBridge.publish(snapshots)
+        scheduleFinderUpdate()
     }
 
     /// The same action as "perform", for a caller that shows the outcome in
@@ -732,7 +752,7 @@ final class AppModel: ObservableObject {
             snapshots.removeValue(forKey: id)
             statusSampleTimes.dates.removeValue(forKey: id)
             if selection == id { selection = profiles.first?.id }
-            finderBridge.publish(snapshots)
+            scheduleFinderUpdate()
             if keepCache {
                 let locations = paths.connectionCacheLocations(id).map(\.path).joined(separator: "\n")
                 notice = AppNotice(title: L("连接已删除"), message: L("已下载的文件和还没上传的修改都保留在这台 Mac 上。这个连接不会再同步。\n\n保存位置\n\(locations)"))
@@ -857,19 +877,19 @@ final class AppModel: ObservableObject {
 
     private func consumeFinderCommands() async {
         guard !quitting, !processingFinderCommand else { return }
-        let commands = finderBridge.commands()
+        let commands = await finderBridge.commands()
         guard !commands.isEmpty else { return }
         processingFinderCommand = true
         defer { processingFinderCommand = false }
         for (url, command) in commands {
             if command.action == "evict" {
                 let failure = await freeSpace(command.paths)
-                finderBridge.finish(url, error: failure)
+                await finderBridge.finish(url, error: failure)
                 continue
             }
             // Never reinterpret an old recoverable request as permanent deletion.
             if command.action == "trash" {
-                finderBridge.finish(url, error: L("已停用 Harborleaf 回收站。请重新选择“永久删除…”并确认。"))
+                await finderBridge.finish(url, error: L("已停用 Harborleaf 回收站。请重新选择“永久删除…”并确认。"))
                 notice = AppNotice(title: L("旧回收操作未执行"), message: L("现在删除为永久删除，请重新右键选择“永久删除…”并确认。"))
                 continue
             }
@@ -886,7 +906,7 @@ final class AppModel: ObservableObject {
                 alert.addButton(withTitle: L("永久删除")).keyEquivalent = ""
                 NSApplication.shared.activate(ignoringOtherApps: true)
                 guard alert.runModal() == .alertSecondButtonReturn else {
-                    finderBridge.finish(url, error: L("已取消，未删除文件。"))
+                    await finderBridge.finish(url, error: L("已取消，未删除文件。"))
                     continue
                 }
             }
@@ -908,7 +928,7 @@ final class AppModel: ObservableObject {
                     break
                 }
             }
-            finderBridge.finish(url, error: failure)
+            await finderBridge.finish(url, error: failure)
             if let failure {
                 finderNotice = AppNotice(title: L("Finder 操作未完成"), message: failure,
                                          connectionID: failedConnection, filePath: failedPath)

@@ -31,6 +31,9 @@ SPARKLE_HELPERS = (
     ("XPCServices/Downloader.xpc", "Contents/MacOS/Downloader"),
     ("XPCServices/Installer.xpc", "Contents/MacOS/Installer"),
 )
+FINDER_AUTHORIZATION = "HarborleafFinderIntegrationAuthorized"
+APP_GROUP = "group.com.sigurd.harborleaf"
+APP_GROUP_KEY = "com.apple.security.application-groups"
 
 
 def run(*command: str, cwd: Path | None = None) -> str:
@@ -115,7 +118,8 @@ def code_entitlements(bundle: Path) -> dict:
         ["/usr/bin/codesign", "--display", "--entitlements", ":-", str(bundle)],
         stderr=subprocess.PIPE,
     )
-    return plistlib.loads(content)
+    # A signature without entitlements prints nothing.
+    return plistlib.loads(content) if content.strip() else {}
 
 
 def updater_manifest(contents: Path, info: dict, architecture: str) -> dict:
@@ -165,11 +169,7 @@ def app_manifest(app: Path, release: dict) -> dict:
                           ("LSMinimumSystemVersion", release["minimum_macos"])):
         if info.get(key) != expected or finder.get(key) != expected:
             raise ValueError(f"Application and Finder {key} must match the build metadata ({expected})")
-    group = "group.com.sigurd.harborleaf"
-    group_key = "com.apple.security.application-groups"
-    for bundle in (app, extension):
-        if group not in code_entitlements(bundle).get(group_key, []):
-            raise ValueError(f"Missing App Group entitlement in {bundle.name}")
+    finder_authorized = finder_integration(app, extension, info, finder)
 
     executables = {}
     for relative in EXECUTABLES:
@@ -198,11 +198,68 @@ def app_manifest(app: Path, release: dict) -> dict:
         "architecture": architecture,
         "executables": executables,
         "signature": codesign_details(app),
+        "finder_integration_authorized": finder_authorized,
         "sparkle": updater_manifest(app / "Contents", info, architecture),
         "licensing_sha256": digest(app / "Contents/Resources/ThirdPartyLicenses/manifest.json"),
         "troubleshooting_sha256": digest(app / "Contents/Resources/troubleshooting.md"),
         "troubleshooting_en_sha256": digest(app / "Contents/Resources/troubleshooting.en.md"),
     }
+
+
+def finder_integration(app: Path, extension: Path, info: dict, finder: dict) -> bool:
+    """Return the Finder integration claim after checking that the signatures back it.
+
+    The app and the extension use the App Group only when their Info.plist says
+    so. A claim needs the Developer ID grant. Without it neither signature may
+    name a group, because macOS would ask the user for access to another app's data.
+    """
+    claim = info.get(FINDER_AUTHORIZATION)
+    if not isinstance(claim, bool) or finder.get(FINDER_AUTHORIZATION) is not claim:
+        raise ValueError(f"Application and Finder must set the same boolean {FINDER_AUTHORIZATION}")
+    if claim:
+        require_app_group_grant(app, extension)
+        return True
+    for bundle in (app, extension):
+        if APP_GROUP_KEY in code_entitlements(bundle):
+            raise ValueError(f"App Group entitlement without Finder integration authorization: {bundle.name}")
+    return False
+
+
+def require_app_group_grant(app: Path, finder: Path) -> None:
+    team = codesign_details(app)["team"]
+    for bundle in (app, finder):
+        details = codesign_details(bundle)
+        if details["kind"] != "developer-id" or not team or details["team"] != team:
+            raise ValueError(f"Finder integration needs the same Developer ID team: {bundle.name}")
+        profile = bundle / "Contents/embedded.provisionprofile"
+        if not profile.is_file():
+            raise ValueError(f"Missing Developer ID App Group provisioning profile: {bundle.name}")
+        decoded = plistlib.loads(
+            subprocess.check_output(["/usr/bin/security", "cms", "-D", "-i", str(profile)])
+        )
+        grants = decoded.get("Entitlements", {})
+        profile_groups = grants.get(APP_GROUP_KEY, [])
+        bundle_id = read_plist(bundle / "Contents/Info.plist")["CFBundleIdentifier"]
+        expected_identifier = f"{team}.{bundle_id}"
+        identifier = grants.get("com.apple.application-identifier") or grants.get("application-identifier")
+        if (team not in decoded.get("TeamIdentifier", [])
+                or APP_GROUP not in profile_groups
+                or identifier != expected_identifier):
+            raise ValueError(f"Provisioning profile does not authorize this team and App Group: {bundle.name}")
+        expires = decoded.get("ExpirationDate")
+        if not isinstance(expires, datetime) or expires.replace(tzinfo=timezone.utc) <= datetime.now(timezone.utc):
+            raise ValueError(f"Provisioning profile has expired or has no expiration date: {bundle.name}")
+        signed = code_entitlements(bundle)
+        if APP_GROUP not in signed.get(APP_GROUP_KEY, []):
+            raise ValueError(f"Missing App Group entitlement in {bundle.name}")
+        if (signed.get("com.apple.application-identifier") != expected_identifier
+                or signed.get("com.apple.developer.team-identifier") != team):
+            raise ValueError(f"Signature lacks the team-scoped application identifier {expected_identifier}: {bundle.name}")
+        for key, value in signed.items():
+            if not restricted_entitlement(key):
+                continue
+            if key not in grants or not profile_grants(grants[key], value):
+                raise ValueError(f"Provisioning profile does not grant signed entitlement {key}: {bundle.name}")
 
 
 def require_distribution(app: Path, build: dict) -> None:
@@ -223,39 +280,15 @@ def require_distribution(app: Path, build: dict) -> None:
         if (details["kind"] != "developer-id" or not details["hardened_runtime"]
                 or not details["secure_timestamp"] or details["team"] != signature["team"]):
             raise ValueError(f"Expected the same Developer ID team, hardened runtime and timestamp in {code.name}")
-    for bundle in (app, finder):
-        profile = bundle / "Contents/embedded.provisionprofile"
-        if not profile.is_file():
-            raise ValueError(f"Missing Developer ID App Group provisioning profile: {bundle.name}")
-        decoded = plistlib.loads(
-            subprocess.check_output(["/usr/bin/security", "cms", "-D", "-i", str(profile)])
-        )
-        grants = decoded.get("Entitlements", {})
-        profile_groups = grants.get("com.apple.security.application-groups", [])
-        bundle_id = read_plist(bundle / "Contents/Info.plist")["CFBundleIdentifier"]
-        expected_identifier = f"{signature['team']}.{bundle_id}"
-        identifier = grants.get("com.apple.application-identifier") or grants.get("application-identifier")
-        if (signature["team"] not in decoded.get("TeamIdentifier", [])
-                or "group.com.sigurd.harborleaf" not in profile_groups
-                or identifier != expected_identifier):
-            raise ValueError(f"Provisioning profile does not authorize this team and App Group: {bundle.name}")
-        expires = decoded.get("ExpirationDate")
-        if not isinstance(expires, datetime) or expires.replace(tzinfo=timezone.utc) <= datetime.now(timezone.utc):
-            raise ValueError(f"Provisioning profile has expired or has no expiration date: {bundle.name}")
-        signed = code_entitlements(bundle)
-        if (signed.get("com.apple.application-identifier") != expected_identifier
-                or signed.get("com.apple.developer.team-identifier") != signature["team"]):
-            raise ValueError(f"Signature lacks the team-scoped application identifier {expected_identifier}: {bundle.name}")
-        for key, value in signed.items():
-            if not restricted_entitlement(key):
-                continue
-            if key not in grants or not profile_grants(grants[key], value):
-                raise ValueError(f"Provisioning profile does not grant signed entitlement {key}: {bundle.name}")
+    # Verification has already matched this recorded claim against the profiles
+    # and signatures of the app under test.
+    if build.get("finder_integration_authorized") is not True:
+        raise ValueError("Distribution requires the Developer ID App Group grant for Finder integration")
 
 
 RESTRICTED_ENTITLEMENTS = {
     "com.apple.application-identifier",
-    "com.apple.security.application-groups",
+    APP_GROUP_KEY,
     "keychain-access-groups",
 }
 

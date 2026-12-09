@@ -114,31 +114,79 @@ struct FinderCommand: Decodable {
     }
 }
 
-@MainActor
-final class FinderBridge {
+actor FinderBridge {
     nonisolated static let group = "group.com.sigurd.harborleaf"
-    private let defaults: UserDefaults?
-    private(set) var container: URL?
+    nonisolated static var available: Bool {
+        Bundle.main.object(forInfoDictionaryKey: "HarborleafFinderIntegrationAuthorized") as? Bool == true
+    }
+    nonisolated static let denialKey = "finderBridgePermissionDenied"
+    private let authorized: Bool
+    private let preferences: UserDefaults
+    private let resolveContainer: () -> URL?
+    private var suspended: Bool
+    private var cachedContainer: URL?
+    private var container: URL? {
+        guard authorized, !suspended else { return nil }
+        if let cachedContainer { return cachedContainer }
+        guard let url = resolveContainer() else { suspend(); return nil }
+        cachedContainer = url
+        return url
+    }
     private var lastMounts: [UUID: FinderState.Mount] = [:]
     private var lastState: FinderState?
-    private var lastWritten: Data?
     var requestedBadges: [UUID: [String: String]]?
     private var lastPublished = Date.distantPast
     /// The extension treats a snapshot older than a minute as a stopped app.
     nonisolated static let heartbeat: TimeInterval = 10
 
-    init(defaults: UserDefaults? = UserDefaults(suiteName: FinderBridge.group),
-         container: URL? = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: FinderBridge.group)) {
-        self.defaults = defaults
-        self.container = container
+    init(authorized: Bool = FinderBridge.available, preferences: UserDefaults = .standard,
+         resolveContainer: @escaping () -> URL? = { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: FinderBridge.group) }) {
+        self.authorized = authorized
+        self.preferences = preferences
+        self.resolveContainer = resolveContainer
+        suspended = authorized && preferences.bool(forKey: Self.denialKey)
     }
 
+    func resume() {
+        guard authorized else { return }
+        preferences.removeObject(forKey: Self.denialKey)
+        suspended = false
+        cachedContainer = nil
+        lastPublished = .distantPast
+    }
+
+    private func suspend() {
+        suspended = true
+        cachedContainer = nil
+        preferences.set(true, forKey: Self.denialKey)
+    }
+
+    // A missing request directory is ordinary. TCC refusal must survive relaunch.
+    private func access<T>(_ work: () throws -> T) -> T? {
+        guard authorized, !suspended else { return nil }
+        do { return try work() }
+        catch {
+            var cause: NSError? = error as NSError
+            while let e = cause {
+                if (e.domain == NSPOSIXErrorDomain && [Int(EPERM), Int(EACCES)].contains(e.code)) ||
+                    (e.domain == NSCocoaErrorDomain && [NSFileReadNoPermissionError, NSFileWriteNoPermissionError].contains(e.code)) {
+                    suspend()
+                    break
+                }
+                cause = e.userInfo[NSUnderlyingErrorKey] as? NSError
+            }
+            return nil
+        }
+    }
+
+    func setRequestedBadges(_ result: [UUID: [String: String]]) { requestedBadges = result }
+
     func publish(_ snapshots: [UUID: MountSnapshot], now: Date = Date()) {
-        guard let defaults else { return }
+        guard let file = container?.appendingPathComponent("finderSnapshot.json") else { return }
         let mounts = FinderState.mounts(snapshots, badges: requestedBadges)
         let language = HarborleafLanguage.selected.resolved.rawValue
         let due = now.timeIntervalSince(lastPublished) >= Self.heartbeat
-        let repair = defaults.data(forKey: "finderSnapshot") != lastWritten
+        let repair = !due && access({ try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile }) != true
         let state: FinderState
         if let lastState, mounts == lastMounts, lastState.language == language {
             guard due || repair else { return }
@@ -154,25 +202,24 @@ final class FinderBridge {
         timestamped.publishedAt = now.timeIntervalSince1970
         let encoder = JSONEncoder(); encoder.outputFormatting = .sortedKeys
         guard let data = try? encoder.encode(timestamped) else { return }
-        defaults.set(data, forKey: "finderSnapshot")
+        guard access({ try data.write(to: file, options: .atomic) }) != nil else { return }
         lastMounts = mounts
         lastState = state
-        lastWritten = data
         lastPublished = now
     }
 
     func requestedPaths(now: Date = Date()) -> [String] {
         guard let directory = container?.appendingPathComponent("BadgeRequests"),
-              let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return [] }
+              let files = access({ try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) }) else { return [] }
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey]
         var paths: Set<String> = []
         for url in files where url.pathExtension == "json" && UUID(uuidString: url.deletingPathExtension().lastPathComponent) != nil {
-            guard let info = try? url.resourceValues(forKeys: keys), info.isRegularFile == true, info.isSymbolicLink == false,
+            guard let info = access({ try url.resourceValues(forKeys: keys) }), info.isRegularFile == true, info.isSymbolicLink == false,
                   let modified = info.contentModificationDate else { continue }
             let age = now.timeIntervalSince(modified)
-            if age > 86_400 { try? FileManager.default.removeItem(at: url); continue }
+            if age > 86_400 { _ = access { try FileManager.default.removeItem(at: url) }; continue }
             guard (-5...20).contains(age), (info.fileSize ?? 0) <= 262_144,
-                  let data = try? Data(contentsOf: url), data.count <= 262_144,
+                  let data = self.access({ try Data(contentsOf: url) }), data.count <= 262_144,
                   let batch = try? JSONDecoder().decode([String].self, from: data), batch.count <= 1024 else { continue }
             for path in batch where !path.contains("\\") && !path.contains("\n") && !path.contains("\r") &&
                 path.utf8.count <= 4096 && FinderState.normalizedPath(path) == path {
@@ -180,18 +227,18 @@ final class FinderBridge {
                 if paths.count >= 2048 { return paths.sorted() }
             }
         }
-        return paths.sorted()
+        return suspended ? [] : paths.sorted()
     }
 
     func commands() -> [(URL, FinderCommand)] {
         guard let directory = container?.appendingPathComponent("Commands"),
-              let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]) else { return [] }
+              let files = access({ try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]) }) else { return [] }
         let commands = files.sorted { $0.lastPathComponent < $1.lastPathComponent }.lazy.compactMap { url -> (URL, FinderCommand)? in
             guard url.pathExtension == "json",
-                  let metadata = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+                  let metadata = self.access({ try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]) }),
                   metadata.isRegularFile == true, metadata.isSymbolicLink == false,
                   let size = metadata.fileSize, size <= 1_048_576,
-                  let data = try? Data(contentsOf: url), data.count <= 1_048_576,
+                  let data = self.access({ try Data(contentsOf: url) }), data.count <= 1_048_576,
                   let command = try? JSONDecoder().decode(FinderCommand.self, from: data), command.version == 1,
                   UUID(uuidString: command.id) != nil, url.deletingPathExtension().lastPathComponent == command.id,
                   ["pin", "unpin", "evict", "sync", "delete", "trash"].contains(command.action),
@@ -199,16 +246,17 @@ final class FinderBridge {
                   command.paths.allSatisfy({ FinderState.normalizedPath($0) == $0 }) else { return nil }
             return (url, command)
         }
-        return Array(commands.prefix(32))
+        let batch = Array(commands.prefix(32))
+        return suspended ? [] : batch
     }
 
     func finish(_ url: URL, error: String?) {
         guard let container else { return }
         let destination = container.appendingPathComponent("Results/" + url.lastPathComponent)
         let result = ["ok": error == nil ? "true" : "false", "error": error ?? ""]
-        do {
+        _ = access {
             try protectedAtomicWrite(JSONEncoder().encode(result), to: destination)
             try FileManager.default.removeItem(at: url)
-        } catch { NSLog("Harborleaf Finder command result unavailable") }
+        }
     }
 }

@@ -4,7 +4,22 @@ import OSLog
 
 @objc(HarborleafFinderSync)
 final class HarborleafFinderSync: FIFinderSync {
-    private let defaults = UserDefaults(suiteName: FinderEnvironment.appGroup)
+    private static let authorized: Bool = {
+        #if HARBORLEAF_FINDER_PROBE
+        return true // The separately built probe uses its own isolated group.
+        #else
+        return Bundle.main.object(forInfoDictionaryKey: "HarborleafFinderIntegrationAuthorized") as? Bool == true
+        #endif
+    }()
+    private let io = DispatchQueue(label: "com.sigurd.harborleaf.finder.io", qos: .utility)
+    // Created and used only on io. Resolving the group itself can request permission.
+    private lazy var access = FinderGroupAccess(authorized: Self.authorized, resolve: {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: FinderEnvironment.appGroup)
+    })
+    private var pollPending = false
+    private var generation = 0 // Discard completions from a previous attempt.
+    private var suspended = false
+    private var cachedSnapshot = FinderSnapshot.empty // io only
     private let logger = Logger(subsystem: "com.sigurd.harborleaf.finder", category: "FinderSync")
     private let sessionID = UUID().uuidString
     private var snapshot = FinderSnapshot.empty
@@ -15,9 +30,6 @@ final class HarborleafFinderSync: FIFinderSync {
     private var lastDemand: [String] = []
     private var lastDemandWrite = Date.distantPast
     private var recentSelection: (paths: [String], date: Date)?
-    private lazy var demandFile = FileManager.default.containerURL(
-        forSecurityApplicationGroupIdentifier: FinderEnvironment.appGroup
-    )?.appendingPathComponent("BadgeRequests").appendingPathComponent(sessionID + ".json")
     private var appliedBadges: [String: String] = [:]
     private var menuSelections: [Int: MenuSelection] = [:]
     private var nextMenuTag = 1
@@ -25,20 +37,88 @@ final class HarborleafFinderSync: FIFinderSync {
     override init() {
         super.init()
         onMain {
+            // Finder must start with no roots even when the package is ineligible.
+            FIFinderSyncController.default().directoryURLs = []
+            guard Self.authorized else { return }
+            startPolling()
             record("init", detail: FinderEnvironment.appGroup)
-            // Even an absent snapshot must register an empty directory set.
-            reloadSnapshot(force: true)
-            let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-                self?.reloadSnapshot()
-                self?.publishBadgeRequests()
-            }
-            timer.tolerance = 0.2
-            self.timer = timer
-            RunLoop.main.add(timer, forMode: .common)
         }
     }
 
     deinit { timer?.invalidate() }
+
+    private func startPolling() {
+        guard Self.authorized, timer == nil else { return }
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.poll() }
+        timer.tolerance = 0.2
+        self.timer = timer
+        RunLoop.main.add(timer, forMode: .common)
+        poll(force: true)
+    }
+
+    // Finder callbacks never wait for a filesystem or privacy decision. While a
+    // read is outstanding, ticks are coalesced instead of growing a queue.
+    private func poll(force: Bool = false) {
+        guard !pollPending else { return }
+        pollPending = true
+        let attempt = generation
+        let now = Date()
+        let selected = recentSelection.flatMap { now.timeIntervalSince($0.date) < 20 ? $0.paths : nil } ?? []
+        let demand = Set(displayedURLs.keys).union(selected)
+        io.async { [weak self] in
+            guard let self else { return }
+            var next = FinderSnapshot.empty
+            do {
+                next = try access.perform { container in
+                    let state = try self.readSnapshot(in: container)
+                    let visible = state.isStale() ? [] : Array(demand.filter(state.contains).sorted().prefix(1024))
+                    try self.publishBadgeRequests(visible, in: container, now: now)
+                    return state
+                }
+            } catch {
+                if !access.isSuspended { logger.error("Finder refresh failed: \(error.localizedDescription, privacy: .private)") }
+            }
+            let result = next
+            let paused = access.isSuspended
+            DispatchQueue.main.async {
+                guard self.generation == attempt else { return }
+                self.pollPending = false
+                if paused { self.pauseIntegration() }
+                else { self.applySnapshot(result, force: force) }
+            }
+        }
+    }
+
+    private func pauseIntegration() {
+        guard !suspended else { return }
+        suspended = true
+        generation += 1
+        pollPending = false
+        timer?.invalidate()
+        timer = nil
+        menuSelections.removeAll()
+        recentSelection = nil
+        applySnapshot(.empty)
+        logger.notice("Finder integration paused; an explicit retry is required")
+    }
+
+    override var toolbarItemName: String { "Harborleaf" }
+    override var toolbarItemToolTip: String { "Harborleaf" }
+    override var toolbarItemImage: NSImage {
+        NSImage(systemSymbolName: "leaf", accessibilityDescription: "Harborleaf") ?? NSImage(size: NSSize(width: 16, height: 16))
+    }
+
+    private var usesChinese: Bool { Locale.preferredLanguages.first?.hasPrefix("zh") == true }
+
+    @objc private func retryIntegration(_ sender: NSMenuItem) {
+        onMain {
+            guard Self.authorized, suspended else { return }
+            suspended = false
+            generation += 1
+            io.async { self.access.resume() }
+            startPolling()
+        }
+    }
 
     override func beginObservingDirectory(at url: URL) {
         onMain { record("beginObserving", paths: [url.path]) }
@@ -74,8 +154,21 @@ final class HarborleafFinderSync: FIFinderSync {
 
     override func menu(for menuKind: FIMenuKind) -> NSMenu? {
         onMain {
-            guard menuKind == .contextualMenuForItems else { return nil }
-            reloadSnapshot()
+            if menuKind == .toolbarItemMenu, Self.authorized {
+                let menu = NSMenu(title: "Harborleaf")
+                menu.autoenablesItems = false
+                if suspended {
+                    let item = menu.addItem(withTitle: usesChinese ? "重试 Finder 集成" : "Retry Finder Integration",
+                                            action: #selector(retryIntegration(_:)), keyEquivalent: "")
+                    item.target = self
+                } else {
+                    let item = menu.addItem(withTitle: usesChinese ? "Finder 集成已启用" : "Finder integration enabled",
+                                            action: nil, keyEquivalent: "")
+                    item.isEnabled = false
+                }
+                return menu
+            }
+            guard menuKind == .contextualMenuForItems, !suspended else { return nil }
             let paths = snapshot.selectedPaths(FIFinderSyncController.default().selectedItemURLs() ?? [])
             guard !paths.isEmpty else { return nil }
             recentSelection = (paths, Date())
@@ -85,7 +178,7 @@ final class HarborleafFinderSync: FIFinderSync {
             menu.autoenablesItems = false
             // The state is also readable here when another Finder extension
             // owns the icon badge, and when the selection is a whole connection.
-            if let line = snapshot.statusLine(for: paths, stale: stale) {
+            if let line = snapshot.statusLine(for: paths, stale: snapshot.isStale()) {
                 let header = NSMenuItem(title: line, action: nil, keyEquivalent: "")
                 header.isEnabled = false
                 menu.addItem(header)
@@ -95,7 +188,7 @@ final class HarborleafFinderSync: FIFinderSync {
                 item.target = self
                 // A command queued while the app is not running would run at
                 // some later launch, long after the user chose it.
-                item.isEnabled = !stale && paths.count <= FinderCommandQueue.maximumPaths &&
+                item.isEnabled = !snapshot.isStale() && paths.count <= FinderCommandQueue.maximumPaths &&
                     (action != .delete || !paths.contains(where: snapshot.roots.contains))
                 // Freeze the actual selection from menu construction, never the
                 // background target or a subsequently changed Finder selection.
@@ -119,77 +212,69 @@ final class HarborleafFinderSync: FIFinderSync {
 
     @objc private func performCommand(_ sender: NSMenuItem) {
         onMain {
-            guard let selection = menuSelections[sender.tag] else { return }
-            // A root may disappear while the menu is open. Recheck current state.
-            reloadSnapshot()
-            let paths = selection.paths.filter(snapshot.contains)
-            guard !stale, !paths.isEmpty, paths.count <= FinderCommandQueue.maximumPaths else { return }
-            guard let container = FileManager.default.containerURL(
-                forSecurityApplicationGroupIdentifier: FinderEnvironment.appGroup) else {
-                record("commandError", detail: "app group container unavailable")
-                return
-            }
-            do {
-                let command = FinderCommand(action: selection.action, paths: paths)
-                try FinderCommandQueue.enqueue(command, container: container, english: snapshot.english)
-                record("commandQueued", paths: paths, detail: "\(command.action.rawValue) \(command.id.uuidString)")
-            } catch {
-                record("commandError", detail: error.localizedDescription)
-            }
-        }
-    }
-
-    private func publishBadgeRequests() {
-        let now = Date()
-        let selected = recentSelection.flatMap { now.timeIntervalSince($0.date) < 20 ? $0.paths : nil } ?? []
-        let visible = stale ? [] : Array(Set(displayedURLs.keys).union(selected.filter(snapshot.contains)).sorted().prefix(1024))
-        guard (visible != lastDemand || (!visible.isEmpty && now.timeIntervalSince(lastDemandWrite) >= 5)),
-              let file = demandFile else { return }
-        do {
-            if visible.isEmpty {
-                if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
-            } else {
-                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-                // Bound the shared payload even when Finder requests very long paths.
-                var bytes = 2
-                let bounded = visible.prefix { path in
-                    bytes += path.utf8.count * 2 + 4
-                    return bytes <= 262_144
+            guard Self.authorized, !suspended, let selection = menuSelections[sender.tag] else { return }
+            let attempt = generation
+            io.async { [weak self] in
+                guard let self else { return }
+                do {
+                    try access.perform { container in
+                        // A root or heartbeat may have changed since the menu opened.
+                        let current = try self.readSnapshot(in: container)
+                        let paths = selection.paths
+                        guard !current.isStale(), !paths.isEmpty, paths.count <= FinderCommandQueue.maximumPaths,
+                              paths.allSatisfy(current.contains),
+                              selection.action != .delete || !paths.contains(where: current.roots.contains) else { return }
+                        let command = FinderCommand(action: selection.action, paths: paths)
+                        try FinderCommandQueue.enqueue(command, container: container, english: current.english)
+                        DispatchQueue.main.async { self.record("commandQueued", paths: paths, detail: command.id.uuidString) }
+                    }
+                } catch {
+                    let paused = access.isSuspended
+                    DispatchQueue.main.async {
+                        if paused && self.generation == attempt { self.pauseIntegration() }
+                        self.record("commandError", detail: error.localizedDescription)
+                    }
                 }
-                try JSONEncoder().encode(Array(bounded)).write(to: file, options: .atomic)
             }
-            lastDemand = visible
-            lastDemandWrite = now
-        } catch {
-            record("badgeRequestWriteFailed")
         }
     }
 
-    private func reloadSnapshot(force: Bool = false) {
-        let data = defaults?.data(forKey: FinderEnvironment.snapshotKey)
-        guard force || data != lastSnapshotData else {
-            // Unchanged data can still age: the host stopped publishing.
-            let nowStale = snapshot.isStale()
-            if nowStale != stale {
-                stale = nowStale
-                for (path, url) in displayedURLs { applyBadge(to: url, path: path) }
-                record("staleness", detail: nowStale ? "stale" : "fresh")
-            }
-            return
-        }
-        lastSnapshotData = data
-        let updated: FinderSnapshot
-        if let data {
-            do {
-                updated = try JSONDecoder().decode(FinderSnapshot.self, from: data).normalized()
-            } catch {
-                // Fail closed: malformed data must not preserve old menu authority.
-                updated = .empty
-                record("snapshotError", detail: error.localizedDescription)
-            }
+    // All three files (snapshot, badge demand, and queued commands) use the
+    // same serial access gate. Only an absent file is equivalent to empty data.
+    private func publishBadgeRequests(_ visible: [String], in container: URL, now: Date) throws {
+        guard visible != lastDemand || (!visible.isEmpty && now.timeIntervalSince(lastDemandWrite) >= 5) else { return }
+        let file = container.appendingPathComponent("BadgeRequests").appendingPathComponent(sessionID + ".json")
+        if visible.isEmpty {
+            do { try FileManager.default.removeItem(at: file) }
+            catch where FinderGroupAccess.isMissing(error) { }
         } else {
-            updated = .empty
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            var bytes = 2
+            let bounded = visible.prefix { path in
+                bytes += path.utf8.count * 2 + 4
+                return bytes <= 262_144
+            }
+            try JSONEncoder().encode(Array(bounded)).write(to: file, options: .atomic)
         }
+        lastDemand = visible
+        lastDemandWrite = now
+    }
+
+    private func readSnapshot(in container: URL) throws -> FinderSnapshot {
+        let data: Data?
+        do { data = try Data(contentsOf: container.appendingPathComponent(FinderEnvironment.snapshotFileName)) }
+        catch where FinderGroupAccess.isMissing(error) { data = nil }
+        if data != lastSnapshotData {
+            // Invalidate before decoding: malformed data must fail closed.
+            cachedSnapshot = .empty
+            lastSnapshotData = data
+            if let data { cachedSnapshot = try JSONDecoder().decode(FinderSnapshot.self, from: data).normalized() }
+        }
+        return cachedSnapshot
+    }
+
+    private func applySnapshot(_ updated: FinderSnapshot, force: Bool = false) {
+        guard force || updated != snapshot || stale != updated.isStale() else { return }
         let rootsChanged = force || snapshot.roots != updated.roots
         if force || snapshot.english != updated.english {
             let controller = FIFinderSyncController.default()
@@ -232,13 +317,23 @@ final class HarborleafFinderSync: FIFinderSync {
 
     /// An aged snapshot shows no badge rather than a possibly outdated one.
     private func badgeIdentifier(for url: URL) -> String {
-        stale ? "" : snapshot.badgeIdentifier(for: url)
+        snapshot.isStale() ? "" : snapshot.badgeIdentifier(for: url)
     }
 
     private func record(_ event: String, paths: [String] = [], detail: String = "") {
         logger.notice("event=\(event, privacy: .public) session=\(self.sessionID, privacy: .public) pathCount=\(paths.count, privacy: .public) roots=\(self.snapshot.roots.count, privacy: .public) requested=\(self.displayedURLs.count, privacy: .public) detail=\(detail, privacy: .private) paths=\(paths.description, privacy: .private)")
         #if HARBORLEAF_FINDER_PROBE
-        FinderProbeEvents.record(event, paths: paths, detail: detail)
+        guard !suspended else { return }
+        let attempt = generation
+        io.async { [weak self] in
+            guard let self else { return }
+            do { try access.perform { try FinderProbeEvents.record(event, paths: paths, detail: detail, container: $0) } }
+            catch {
+                if access.isSuspended {
+                    DispatchQueue.main.async { if self.generation == attempt { self.pauseIntegration() } }
+                }
+            }
+        }
         #endif
     }
 
@@ -255,5 +350,68 @@ private final class MenuSelection: NSObject {
     init(action: FinderAction, paths: [String]) {
         self.action = action
         self.paths = paths
+    }
+}
+
+// Queue-confined. Only extension-private preferences are touched when paused;
+// no container lookup, snapshot read, badge write, or command can get past it.
+final class FinderGroupAccess {
+    private let authorized: Bool
+    private let defaults: UserDefaults
+    private let resolve: () -> URL?
+    private var container: URL?
+    private static let deniedKey = "HarborleafFinderGroupAccessDenied"
+    private(set) var isSuspended: Bool
+
+    init(authorized: Bool, defaults: UserDefaults = .standard, resolve: @escaping () -> URL?) {
+        self.authorized = authorized
+        self.defaults = defaults
+        self.resolve = resolve
+        isSuspended = authorized && defaults.bool(forKey: Self.deniedKey)
+    }
+
+    func perform<T>(_ operation: (URL) throws -> T) throws -> T {
+        // Finder and Open/Save panels can host separate instances. Honor a
+        // sibling’s denial before attempting a group operation in this process.
+        if authorized && !isSuspended { isSuspended = defaults.bool(forKey: Self.deniedKey) }
+        guard authorized, !isSuspended else { throw CocoaError(.fileReadNoPermission) }
+        do {
+            if container == nil { container = resolve() }
+            guard let container else { throw CocoaError(.fileReadNoPermission) }
+            return try operation(container)
+        } catch {
+            if Self.isDenied(error) {
+                isSuspended = true
+                container = nil
+                defaults.set(true, forKey: Self.deniedKey)
+            }
+            throw error
+        }
+    }
+
+    // Only an explicit menu action in this extension may release its latch.
+    func resume() {
+        guard authorized, isSuspended else { return }
+        defaults.removeObject(forKey: Self.deniedKey)
+        isSuspended = false
+    }
+
+    static func isMissing(_ error: Error) -> Bool {
+        !isDenied(error) && matches(error, cocoa: [NSFileNoSuchFileError, NSFileReadNoSuchFileError], posix: [Int(ENOENT)])
+    }
+
+    private static func isDenied(_ error: Error) -> Bool {
+        matches(error, cocoa: [NSFileReadNoPermissionError, NSFileWriteNoPermissionError], posix: [Int(EPERM), Int(EACCES)])
+    }
+
+    private static func matches(_ error: Error, cocoa: Set<Int>, posix: Set<Int>) -> Bool {
+        var current: NSError? = error as NSError
+        var seen: Set<ObjectIdentifier> = []
+        while let next = current, seen.insert(ObjectIdentifier(next)).inserted {
+            if (next.domain == NSCocoaErrorDomain && cocoa.contains(next.code)) ||
+                (next.domain == NSPOSIXErrorDomain && posix.contains(next.code)) { return true }
+            current = next.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return false
     }
 }

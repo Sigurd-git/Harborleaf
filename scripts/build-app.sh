@@ -36,6 +36,15 @@ minimum=$(/usr/bin/plutil -extract minimum_macos raw release.json)
 go_toolchain=$(/usr/bin/plutil -extract go_toolchain raw release.json)
 rclone_version=$(/usr/bin/plutil -extract version raw Vendor/rclone/manifest.json)
 identity="${HARBORLEAF_SIGN_IDENTITY:--}"
+# Finder integration shares state through an App Group. macOS grants that group
+# only to a Developer ID signature backed by provisioning profiles, so every
+# other build ships with the integration off and without the entitlement.
+finder_authorized=NO
+if [[ "$identity" != "-" ]]; then
+  : "${HARBORLEAF_APP_PROVISIONING_PROFILE:?Developer ID signing needs the app provisioning profile.}"
+  : "${HARBORLEAF_FINDER_PROVISIONING_PROFILE:?Developer ID signing needs the Finder extension provisioning profile.}"
+  finder_authorized=YES
+fi
 update_key="${HARBORLEAF_UPDATE_PUBLIC_KEY:-}"
 update_root=https://raw.githubusercontent.com/Sigurd-git/Harborleaf
 update_url="$update_root/main/updates/macos-updates/appcast.xml"
@@ -141,6 +150,9 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict></plist>
 PLIST
+# The app and its Finder extension read this before touching the App Group.
+# build-finder.sh copies the value and release-manifest.py verifies the claim.
+/usr/bin/plutil -insert HarborleafFinderIntegrationAuthorized -bool "$finder_authorized" "$app/Contents/Info.plist"
 if [[ -n "$update_key" ]]; then
   info="$app/Contents/Info.plist"
   /usr/bin/plutil -insert SUFeedURL -string "$update_url" "$info"
@@ -157,13 +169,12 @@ app_entitlements=()
 if [[ "$identity" != "-" ]]; then
   sign_flags=(--timestamp --options runtime)
   # Developer ID builds claim the App Group through the team-scoped profile.
-  : "${HARBORLEAF_APP_PROVISIONING_PROFILE:?Developer ID signing needs the app provisioning profile.}"
   bash scripts/team-entitlements.sh entitlements/HarborleafFinderHost.entitlements \
     "$HARBORLEAF_APP_PROVISIONING_PROFILE" com.sigurd.harborleaf "$stage/Harborleaf.entitlements"
   app_entitlements=(--entitlements "$stage/Harborleaf.entitlements")
-fi
-if [[ -n "${HARBORLEAF_APP_PROVISIONING_PROFILE:-}" ]]; then
   cp "$HARBORLEAF_APP_PROVISIONING_PROFILE" "$app/Contents/embedded.provisionprofile"
+elif [[ -n "${HARBORLEAF_APP_PROVISIONING_PROFILE:-}${HARBORLEAF_FINDER_PROVISIONING_PROFILE:-}" ]]; then
+  echo "Ad hoc signing cannot use provisioning profiles; building without Finder integration." >&2
 fi
 # Sign from the inside out so that the framework and host seal their nested code.
 sparkle_version="$sparkle_framework/Versions/Current"

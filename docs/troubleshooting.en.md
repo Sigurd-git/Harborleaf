@@ -10,6 +10,10 @@
 
 ## Finder commands or badges are missing
 
+Starting in 0.2.46, ad hoc signed development and local builds do not access the Finder extension's shared container. These builds have no Harborleaf badges or context menu, but you can still open mounted folders in Finder and sync files.
+
+In a distribution build authorized to use the App Group, denying shared container access pauses the integration. To retry, use **Settings → General → Finder Badges and Context Menu** in Harborleaf. If the Finder extension was also denied, choose **Retry Finder Integration** in the Harborleaf menu in the Finder toolbar. You may need to add the button to the toolbar first.
+
 In **Settings → General**, check **Finder Badges and Context Menu** and enable Harborleaf in macOS Finder Extensions. Open a mounted Harborleaf folder and right-click an item in it. Another extension may take precedence for badges. Harborleaf still includes status at the top of its context menu.
 
 ## A download or upload is stalled
