@@ -434,10 +434,10 @@ public enum ConflictAdvisor {
         ]
         if evidence.isDeletion {
             lines += [
-                "This conflict is a deletion: the person deleted the file on this Mac, but before the deletion reached the server, the file on the server was changed by someone or something else.",
+                "This conflict is a deletion: the person requested deletion, but Harborleaf could not safely confirm the server version. Do not infer that someone edited it.",
                 "",
                 "Choose exactly one:",
-                "- keepRemote: keep the server's changed file and cancel the deletion.",
+                "- keepRemote: cancel the deletion and keep any current server file.",
                 "- keepLocal: delete the file on the server anyway. This cannot be undone.",
                 "Do not choose keepBoth for a deletion."
             ]

@@ -332,7 +332,7 @@ private func checkFocusedInputs(_ L: HarborleafLocalizer, report: inout MatrixRe
     let conflicts = MountSnapshot(phase: .mounted, online: true, conflicts: 2, engineVersion: 2)
     let conflict = renderCard(.conflicts, conflicts, profile: profile, L)
     try check(conflict.title == L("\(conflicts.conflicts) 个文件等你选择") && conflict.button?.action == .recover &&
-              conflict.detail == L("它们在服务器上和这台 Mac 上都被改过。两个版本都还在，选一下留哪个就行。") &&
+              conflict.detail == L("请逐项查看同步冲突，选择要保留的版本或确认删除。") &&
               Presentation.recoveryTitle(conflicts, name: profile.name, localize: L) == L("“\(profile.name)”有 \(conflicts.conflicts) 个文件等你选择"),
               "Conflict asks for a choice and says both versions remain")
 

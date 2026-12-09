@@ -761,13 +761,23 @@ func hashFile(p string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 func remoteHash(ctx context.Context, b remote.Backend, p string) (string, error) {
+	return remoteHashSized(ctx, b, p, -1)
+}
+func remoteHashSized(ctx context.Context, b remote.Backend, p string, size int64) (string, error) {
 	f, e := b.Open(ctx, p, 0, -1)
 	if e != nil {
 		return "", e
 	}
 	defer f.Close()
 	h := sha256.New()
-	_, e = io.CopyBuffer(h, f, make([]byte, 256<<10))
+	var r io.Reader = f
+	if size >= 0 {
+		r = io.LimitReader(f, size+1)
+	}
+	n, e := io.Copy(h, r)
+	if e == nil && size >= 0 && n != size {
+		return "", remote.ErrConflict
+	}
 	if e != nil {
 		return "", e
 	}

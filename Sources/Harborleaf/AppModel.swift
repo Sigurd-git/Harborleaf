@@ -838,7 +838,7 @@ final class AppModel: ObservableObject {
                 alert.alertStyle = .warning
                 alert.messageText = L("永久删除所选的 \(selectedPaths.count) 个项目？")
                 let names = selectedPaths.prefix(5).map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: "\n")
-                alert.informativeText = names + (selectedPaths.count > 5 ? "\n…" : "") + L("\n\n这些文件和文件夹会从服务器上永久删除，不会放进废纸篓，Harborleaf 无法帮你找回。断网时会先记下来，联网后再删除；如果服务器上的文件在这期间变了，会先来问你。")
+                alert.informativeText = names + (selectedPaths.count > 5 ? "\n…" : "") + L("\n\n这些文件和文件夹会从服务器上永久删除，不会放进废纸篓，Harborleaf 无法帮你找回。断网时会先记下来，联网后再删除；如果文件变了，或无法核对原来的版本，会先来问你。")
                 alert.addButton(withTitle: L("取消"))
                 alert.addButton(withTitle: L("永久删除")).keyEquivalent = ""
                 NSApplication.shared.activate(ignoringOtherApps: true)

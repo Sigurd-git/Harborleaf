@@ -213,7 +213,7 @@ struct ConnectionDetail: View {
         }
         connectivityMessage(snapshot, step: step)
         if snapshot.conflicts > 0, !snapshot.identityBlocked, step != .conflicts {
-            Notice(L("\(snapshot.conflicts) 个文件在服务器上和这台 Mac 上都被改过，等你选择留哪个。"), symbol: "arrow.triangle.branch", color: .orange) {
+            Notice(L("\(snapshot.conflicts) 个文件有同步冲突，等你选择如何处理。"), symbol: "arrow.triangle.branch", color: .orange) {
                 Button(L("去选择")) { model.recoveryID = profile.id }
             }
         }

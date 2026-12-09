@@ -276,7 +276,7 @@ struct ConflictDetails: View {
                         .fixedSize(horizontal: false, vertical: true)
                     if isDelete {
                         Text(item.isDirectory ? L("服务器上的文件夹还没删除，请选择保留或重试删除。")
-                             : L("你在这台 Mac 上删除了它，但服务器上的它之后又被改过。")).font(.caption).foregroundStyle(.orange)
+                             : L("Harborleaf 无法确认可以安全删除这个文件。请选择保留服务器文件，或确认仍要删除。")).font(.caption).foregroundStyle(.orange)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -284,7 +284,7 @@ struct ConflictDetails: View {
             // The two versions side by side, so they can be compared at a glance.
             HStack(alignment: .top, spacing: 8) {
                 version("server.rack", L("服务器上的版本"), item.conflictOriginal,
-                        note: L("就在原来的位置"), newer: newer(item.conflictOriginal, than: item.conflictCopy))
+                        note: isDelete && item.conflictOriginal == nil ? L("尚未确认服务器版本") : L("就在原来的位置"), newer: newer(item.conflictOriginal, than: item.conflictCopy))
                 if let copy = item.conflictCopy {
                     version("laptopcomputer", L("这台 Mac 上的版本"), copy,
                             note: L("已另存为旁边的副本：") + (copy.path as NSString).lastPathComponent, newer: newer(copy, than: item.conflictOriginal))

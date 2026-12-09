@@ -18,7 +18,7 @@ enum FinderBadge: String, Codable, CaseIterable {
         case .downloading: return english ? "Downloading" : "正在下载"
         case .online: return english ? "Downloads When Opened" : "还没下载，打开时再下载"
         case .pending: return english ? "Waiting to Upload" : "等待上传"
-        case .conflict: return english ? "Both Versions Changed" : "两边都改过，等你选择"
+        case .conflict: return english ? "Sync Conflict" : "同步冲突，等你选择"
         case .error: return english ? "Upload Failed" : "上传出了问题"
         }
     }

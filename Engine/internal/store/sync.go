@@ -381,7 +381,15 @@ func (s *Store) execute(o *Operation) {
 		s.recordSyncStage("snapshot", started)
 	}
 	preflightStarted := time.Now()
-	if e = s.checkBaseline(ctx, b, o.Path, o.Base); e != nil {
+	current, statErr := b.Stat(ctx, o.Path)
+	if o.Kind == "delete" && missingRemoteEntry(statErr) {
+		s.recordSyncStage("preflight", preflightStarted)
+		if err := s.finishDelete(o); err != nil {
+			s.retry(o, err, false)
+		}
+		return
+	}
+	if e = compareBaseline(ctx, b, o.Path, o.Base, current, statErr); e != nil {
 		s.recordSyncStage("preflight", preflightStarted)
 		if errors.Is(e, remote.ErrConflict) {
 			s.conflict(ctx, b, o, e)
@@ -526,6 +534,9 @@ func (s *Store) execute(o *Operation) {
 }
 func (s *Store) checkBaseline(ctx context.Context, b remote.Backend, p string, base remote.Version) error {
 	v, e := b.Stat(ctx, p)
+	return compareBaseline(ctx, b, p, base, v, e)
+}
+func compareBaseline(ctx context.Context, b remote.Backend, p string, base, v remote.Version, e error) error {
 	if missingRemoteEntry(e) {
 		if base.Exists {
 			return remote.ErrConflict
@@ -1401,7 +1412,7 @@ func observedVersion(ctx context.Context, b remote.Backend, p string) (remote.Ve
 		return v, e
 	}
 	if !v.IsDir && v.Size <= 1<<20 && !strong(v) {
-		hash, e := remoteHash(ctx, b, p)
+		hash, e := remoteHashSized(ctx, b, p, v.Size)
 		if e != nil {
 			return v, e
 		}
