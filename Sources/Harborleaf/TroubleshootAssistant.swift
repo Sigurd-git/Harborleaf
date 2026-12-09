@@ -265,58 +265,101 @@ struct TroubleshootView: View {
         Binding(get: { panel == nil ? model.notice : nil }, set: { model.notice = $0 })
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 12) {
-                SymbolDisc(symbol: "stethoscope", size: 36)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(L("排障助手")).font(Theme.display(24)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
-                    Text(L("说说哪里不对劲。AI 只读一份状态摘要，然后提出几种办法；它自己什么都做不了，每一步都要你点了才会执行。"))
-                        .font(.callout).foregroundStyle(Theme.mutedInk).fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 8)
-                Button(L("完成")) { dismiss() }.keyboardShortcut(.cancelAction)
-            }.padding(.horizontal, 22).padding(.top, 18).padding(.bottom, 14)
-            Rectangle().fill(Theme.hairline).frame(height: 1)
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        if !settings.aiAdvice { aiOff }
-                        if session.rounds.isEmpty { intake } else { conversation }
-                        if let error = session.error {
-                            Notice(error, symbol: "exclamationmark.triangle.fill", color: Theme.attention)
-                        }
-                        Color.clear.frame(height: 1).id("end")
-                    }.padding(22)
-                }
-                .onChange(of: session.rounds.count) { _, _ in withAnimation { proxy.scrollTo("latest", anchor: .top) } }
+    // The body is split into small pieces: as one expression it exceeds the type checker's budget.
+    private var header: some View {
+        HStack(alignment: .top, spacing: 12) {
+            SymbolDisc(symbol: "stethoscope", size: 36)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(L("排障助手")).font(Theme.display(24)).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
+                Text(L("说说哪里不对劲。AI 只读一份状态摘要，然后提出几种办法；它自己什么都做不了，每一步都要你点了才会执行。"))
+                    .font(.callout).foregroundStyle(Theme.mutedInk).fixedSize(horizontal: false, vertical: true)
             }
-            Rectangle().fill(Theme.hairline).frame(height: 1)
+            Spacer(minLength: 8)
+            Button(L("完成")) { dismiss() }.keyboardShortcut(.cancelAction)
+        }
+        .padding(.horizontal, 22).padding(.top, 18).padding(.bottom, 14)
+    }
+
+    private var hairline: some View { Rectangle().fill(Theme.hairline).frame(height: 1) }
+
+    @ViewBuilder private var answers: some View {
+        if !settings.aiAdvice { aiOff }
+        if session.rounds.isEmpty { intake } else { conversation }
+        if let error = session.error {
+            Notice(error, symbol: "exclamationmark.triangle.fill", color: Theme.attention)
+        }
+        Color.clear.frame(height: 1).id("end")
+    }
+
+    private var content: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) { answers }.padding(22)
+            }
+            .onChange(of: session.rounds.count) { _, _ in withAnimation { proxy.scrollTo("latest", anchor: .top) } }
+        }
+    }
+
+    private var page: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            hairline
+            content
+            hairline
             footer.padding(.horizontal, 22).padding(.vertical, 12).background(Theme.surface)
         }
         .frame(width: 760, height: height).background(Theme.canvas).tint(Theme.controlAccent)
-        .sheet(item: $panel) { panel in
-            switch panel {
-            case .conflicts(let profile): RecoveryPanel(model: model, profile: profile, offersAssistant: false)
-            case .log(let profile): LogViewer(profile: profile, paths: model.paths)
-            case .remainder(let profile, let item):
-                DeleteRemainderReview(model: model, profile: profile, item: item) { self.panel = nil }
+    }
+
+    @ViewBuilder private func sheet(_ panel: Panel) -> some View {
+        switch panel {
+        case .conflicts(let profile): RecoveryPanel(model: model, profile: profile, offersAssistant: false)
+        case .log(let profile): LogViewer(profile: profile, paths: model.paths)
+        case .remainder(let profile, let item):
+            DeleteRemainderReview(model: model, profile: profile, item: item) { self.panel = nil }
+        }
+    }
+
+    private var confirming: Binding<Bool> {
+        Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })
+    }
+
+    private func warning(_ pending: Pending) -> String {
+        var lines: [String] = [pending.command, ""]
+        lines.append(contentsOf: pending.reasons)
+        lines.append("")
+        lines.append(L("命令做过的事，Harborleaf 没法帮你撤销。"))
+        return lines.joined(separator: "\n")
+    }
+
+    private var summaryKey: [String] {
+        let connection: String = session.connection?.uuidString ?? ""
+        return [String(showingSummary), connection, String(session.includeLog), String(session.rounds.count)]
+    }
+
+    private func refreshSummary() async {
+        guard showingSummary, session.rounds.isEmpty, !Self.isPreview(summary) else { return }
+        let context = await model.troubleshootContext(scope: session.connection, includeLog: session.includeLog)
+        summary = Self.pretty(context)
+    }
+
+    private var dialogs: some View {
+        page
+            .sheet(item: $panel) { sheet($0) }
+            .confirmationDialog(L("仍要运行这条命令？"), isPresented: confirming, titleVisibility: .visible, presenting: pending) { pending in
+                Button(L("运行"), role: .destructive) { session.runCommand(pending.command, key: pending.key, model: model) }
+                Button(L("取消"), role: .cancel) {}
+            } message: { pending in
+                Text(warning(pending))
             }
-        }
-        .confirmationDialog(L("仍要运行这条命令？"), isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
-                            titleVisibility: .visible, presenting: pending) { pending in
-            Button(L("运行"), role: .destructive) { session.runCommand(pending.command, key: pending.key, model: model) }
-            Button(L("取消"), role: .cancel) {}
-        } message: { pending in
-            Text(([pending.command, ""] + pending.reasons + ["", L("命令做过的事，Harborleaf 没法帮你撤销。")]).joined(separator: "\n"))
-        }
-        .alert(item: notice) { notice in
-            Alert(title: Text(notice.title), message: Text(notice.message), dismissButton: .default(Text(L("知道了"))))
-        }
-        .task(id: [String(showingSummary), session.connection?.uuidString ?? "", String(session.includeLog), String(session.rounds.count)]) {
-            guard showingSummary, session.rounds.isEmpty, !Self.isPreview(summary) else { return }
-            summary = Self.pretty(await model.troubleshootContext(scope: session.connection, includeLog: session.includeLog))
-        }
+    }
+
+    var body: some View {
+        dialogs
+            .alert(item: notice) { notice in
+                Alert(title: Text(notice.title), message: Text(notice.message), dismissButton: .default(Text(L("知道了"))))
+            }
+            .task(id: summaryKey) { await refreshSummary() }
     }
 
     /// A summary handed in for a rendered preview stays as it is.
