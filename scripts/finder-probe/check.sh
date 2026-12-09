@@ -70,7 +70,7 @@ if bash "$repo/scripts/build-finder.sh" "$claiming" - > "$output/claiming-build.
   echo "build-finder.sh accepted an ad hoc host that claims Finder integration" >&2; exit 1
 fi
 [[ ! -e "$claiming/Contents/PlugIns" ]]
-/usr/bin/xcrun nm -u "$extension/Contents/MacOS/HarborleafFinder" | rg '_NSExtensionMain'
+/usr/bin/xcrun nm -u "$extension/Contents/MacOS/HarborleafFinder" | /usr/bin/grep -F '_NSExtensionMain'
 bash "$repo/scripts/finder-probe/build-host.sh" | tee "$output/probe-build.log"
 probe_app="$repo/.build/finder-probe-v02/HarborleafFinderProbeV02.app"
 for bundle in "$probe_app" "$probe_app/Contents/PlugIns/HarborleafFinder.appex"; do
