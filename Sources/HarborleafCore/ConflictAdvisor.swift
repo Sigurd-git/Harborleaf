@@ -845,8 +845,6 @@ public enum ConflictAdvisor {
 /// Rules for carrying out advice after the user approves it. Kept apart from
 /// the UI so that what one approval can do is decided, and tested, in one place.
 public enum ConflictApproval {
-    public typealias Entry = (item: OfflineTransfer, advice: ConflictAdvice)
-
     /// Identifies the two versions a piece of advice describes. Advice is shown
     /// and carried out only while both versions are still exactly these.
     public static func basis(_ item: OfflineTransfer) -> String {
@@ -865,49 +863,63 @@ public enum ConflictApproval {
         return nil
     }
 
-    /// What one approval settles together, and what it leaves to the user.
-    public struct Batch {
-        /// Settled by the approval. Both versions of each of these stay available.
-        public var entries: [Entry] = []
-        /// Advice the AI was unsure about.
-        public var unsure = 0
-        /// Advice to replace or delete the server's file.
-        public var separate = 0
-        public init() {}
+    /// One conflict and the choice a batch would make for it. A batch is a list
+    /// of these, shown to the user in full before any of it is carried out.
+    public struct Step: Identifiable, Sendable {
+        public let item: OfflineTransfer
+        public let resolution: ConflictAdvice.Choice
+        /// The two versions as they were when the step was listed. The step is
+        /// carried out only while both are still exactly these.
+        public let basis: String
+        /// Advice the AI itself was unsure about.
+        public let unsure: Bool
+        /// Whether the step starts out ticked in the list the user reviews.
+        public let preselected: Bool
+        /// The reason given with the advice, if the step comes from advice.
+        public let note: String
+
+        public var id: String { item.id }
+        public var isDeletion: Bool { item.kind == "delete" }
+        /// Deletes or replaces the server's file, which cannot be undone here.
+        public var changesServer: Bool { resolution == .keepLocal }
+
+        public init(item: OfflineTransfer, resolution: ConflictAdvice.Choice, unsure: Bool = false, preselected: Bool = true, note: String = "") {
+            self.item = item; self.resolution = resolution; self.basis = ConflictApproval.basis(item)
+            self.unsure = unsure; self.preselected = preselected; self.note = note
+        }
     }
 
-    /// Sorts the conflicts that have advice for exactly their current versions.
-    /// One approval covers only advice that keeps both versions. Replacing or
-    /// deleting the server's file cannot be undone, so each such file is
-    /// confirmed on its own, and so is anything the AI was unsure about.
-    public static func batch(_ items: [OfflineTransfer], readOnly: Bool,
-                             advice: (OfflineTransfer) -> (advice: ConflictAdvice, basis: String)?) -> Batch {
-        var batch = Batch()
-        guard !readOnly else { return batch }
-        for item in items {
-            guard item.state == "conflict", let given = advice(item), given.basis == basis(item) else { continue }
-            if given.advice.confidence == .low { batch.unsure += 1 }
-            else if given.advice.recommendation == .keepLocal { batch.separate += 1 }
-            else { batch.entries.append((item, given.advice)) }
+    /// The same choice for every conflict of one kind: `deletions` picks the
+    /// files deleted on this Mac, otherwise the files changed in both places.
+    /// A conflict that cannot take the choice right now is left out, never
+    /// given a different one. The user picked this choice, so every step
+    /// starts out ticked.
+    public static func steps(_ items: [OfflineTransfer], resolution: ConflictAdvice.Choice, deletions: Bool,
+                             readOnly: Bool, identityBlocked: Bool) -> [Step] {
+        guard !readOnly else { return [] }
+        return items.compactMap { item in
+            guard item.state == "conflict", (item.kind == "delete") == deletions else { return nil }
+            if resolution == .keepLocal,
+               keepLocalBlockedReason(item, readOnly: readOnly, identityBlocked: identityBlocked) != nil { return nil }
+            return Step(item: item, resolution: resolution)
         }
-        return batch
     }
 
-    /// Exactly what one approval will do, counted per kind of action.
-    public static func summary(_ batch: Batch) -> String {
-        func count(_ choice: ConflictAdvice.Choice, deletion: Bool) -> Int {
-            batch.entries.filter { $0.advice.recommendation == choice && ($0.item.kind == "delete") == deletion }.count
+    /// The advice that exists for exactly the current versions, as steps.
+    /// Advice that keeps both versions starts out ticked. Advice to delete or
+    /// replace the server's file, and advice the AI was unsure about, is
+    /// listed but left for the user to tick.
+    public static func adviceSteps(_ items: [OfflineTransfer], readOnly: Bool, identityBlocked: Bool,
+                                   advice: (OfflineTransfer) -> (advice: ConflictAdvice, basis: String)?) -> [Step] {
+        guard !readOnly else { return [] }
+        return items.compactMap { item in
+            guard item.state == "conflict", let given = advice(item), given.basis == basis(item) else { return nil }
+            let choice = given.advice.recommendation, unsure = given.advice.confidence == .low
+            if choice == .keepLocal,
+               keepLocalBlockedReason(item, readOnly: readOnly, identityBlocked: identityBlocked) != nil { return nil }
+            return Step(item: item, resolution: choice, unsure: unsure, preselected: !unsure && choice != .keepLocal,
+                        note: given.advice.summary)
         }
-        var lines: [String] = []
-        let remote = count(.keepRemote, deletion: false), both = count(.keepBoth, deletion: false)
-        let keepDeleted = count(.keepRemote, deletion: true) + count(.keepBoth, deletion: true)
-        if remote > 0 { lines.append(L("· \(remote) 个文件用服务器上的版本。这台 Mac 上的版本保留为旁边的副本文件。")) }
-        if both > 0 { lines.append(L("· \(both) 个文件两个版本都留着，由你之后自己合并。")) }
-        if keepDeleted > 0 { lines.append(L("· \(keepDeleted) 个你删除过的文件保留服务器上的版本，不再删除。")) }
-        lines.append(L("\n这一步不会删除或替换任何文件。"))
-        if batch.separate > 0 { lines.append(L("另有 \(batch.separate) 个文件的建议是替换或删除服务器上的文件，不会一起处理，需要你在那个文件上单独确认。")) }
-        if batch.unsure > 0 { lines.append(L("另有 \(batch.unsure) 个文件 AI 不太确定，不会一起处理，留给你自己决定。")) }
-        return lines.joined(separator: "\n")
     }
 }
 

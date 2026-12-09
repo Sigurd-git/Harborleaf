@@ -30,10 +30,11 @@ enum UIPreviewRenderer {
                                  busy: scene.busy.map { [profile.id: $0] } ?? [:])
                 try render(RecoveryPanel(model: model, profile: profile), size: CGSize(width: 720, height: 600),
                            to: output.appendingPathComponent("recovery-\(scene.name).png"))
-                if ["paused", "advice", "recovered"].contains(scene.name) {
+                if ["paused", "advice", "recovered", "batch"].contains(scene.name) {
                     try render(MainView(model: model), size: CGSize(width: 1040, height: 720),
                                to: output.appendingPathComponent("main-\(scene.name).png"))
                 }
+                if scene.name == "batch" { try renderBatchReviews(model, profile, scene.snapshot, output: output) }
             }
             try renderWholeApp(profile, output: output)
             try renderArchiveGallery(output: output)
@@ -264,6 +265,32 @@ enum UIPreviewRenderer {
         OfflineTransfer(id: id, path: path, kind: "upload", state: state, bytes: bytes, total: total, tries: 1)
     }
 
+    /// The lists a batch button opens, drawn from the same steps the app would build.
+    private static func renderBatchReviews(_ model: AppModel, _ profile: ConnectionProfile, _ snapshot: MountSnapshot, output: URL) throws {
+        let items = snapshot.transferItems.filter { $0.state == "conflict" }
+        let size = CGSize(width: 640, height: 580)
+        let deletions = ConflictApproval.steps(items, resolution: .keepLocal, deletions: true, readOnly: false, identityBlocked: false)
+        let plans: [(String, ConflictBatchPlan)] = [
+            ("advice", ConflictBatchPlan(kind: .advice, steps: model.adviceSteps(items, connectionID: profile.id))),
+            ("delete", ConflictBatchPlan(kind: .deleteAnyway, steps: deletions)),
+            ("use-mac", ConflictBatchPlan(kind: .useMac, steps: ConflictApproval.steps(items, resolution: .keepLocal, deletions: false,
+                                                                                   readOnly: false, identityBlocked: false), omitted: 1))
+        ]
+        for (name, plan) in plans {
+            try render(ConflictBatchReview(plan: plan) { _ in }, size: size, to: output.appendingPathComponent("batch-review-\(name).png"))
+        }
+        try render(ConflictBatchReview(plan: plans[1].1) { _ in }, size: size,
+                   to: output.appendingPathComponent("batch-review-delete-dark.png"), appearance: .darkAqua)
+        // The bar alone, with AI advice on: no conflict card is drawn, so nothing is asked of an AI.
+        let enabled = model.settings.aiAdvice
+        model.settings.setAIAdvice(true)
+        defer { model.settings.setAIAdvice(enabled) }
+        for (label, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            try render(ConflictBatchBar(model: model, profile: profile, snapshot: snapshot, items: items).padding(20).background(Theme.canvas),
+                       size: CGSize(width: 712, height: 400), to: output.appendingPathComponent("batch-bar-\(label).png"), appearance: appearance)
+        }
+    }
+
     private struct Scene {
         var name: String
         var snapshot: MountSnapshot
@@ -305,6 +332,13 @@ enum UIPreviewRenderer {
         var healthy = conflicts
         healthy.conflicts = 0; healthy.transferItems = []
         let claude = ConflictAdvice.Source.ai(.claude)
+        // Many conflicts at once, as after deleting a folder of figures that the server still holds.
+        let figures = (1...4).map { index in
+            conflict("d0a1b2c3-00\(index)0-4a11-9000-00000000001\(index)", "figures/v2/fig4c_panel_\(index).png", kind: "delete",
+                     serverSize: Int64(180_000 + index * 9_100), mineSize: 0, serverTime: 1_795_420_000 + Int64(index) * 60, mineTime: 0)
+        }
+        var many = conflicts
+        many.transferItems = items + figures; many.conflicts = many.transferItems.count
         return [
             Scene(name: "paused", snapshot: paused),
             Scene(name: "paused-verifying", snapshot: paused, busy: "正在核对已下载的文件：已核对 1,050 个，共约 1,542 个（303.3 MB）。通过后会自动恢复同步…"),
@@ -323,6 +357,17 @@ enum UIPreviewRenderer {
             Scene(name: "advice-failed", snapshot: conflicts, advice: [
                 items[0].id: .failed("这台 Mac 上的 Codex 版本太旧，ChatGPT 已不再支持。请先把 Codex 更新到最新版，然后再试。"),
                 items[1].id: .compared(.different)
+            ]),
+            Scene(name: "batch", snapshot: many, advice: [
+                items[1].id: .ready(ConflictAdvice(recommendation: .keepBoth, confidence: .high,
+                    summary: sample("两边各有对方没有的内容，建议两个都留着再手动合并。", "Each side has content the other lacks. Keep both and merge by hand."), reasons: [], source: claude)),
+                items[2].id: .ready(ConflictAdvice(recommendation: .keepLocal, confidence: .high,
+                    summary: sample("这台 Mac 上的版本补全了第四季度的数字，服务器上的版本只改了表头。", "This Mac's version completes the Q4 figures; the server's only changes the header."), reasons: [], source: claude)),
+                items[3].id: .ready(ConflictAdvice(recommendation: .keepRemote, confidence: .low,
+                    summary: sample("服务器上的提纲在你删除之后又加了两节，可能还有人在用。", "Two sections were added on the server after you deleted the outline. Someone may still be using it."), reasons: [], source: claude)),
+                figures[0].id: .ready(ConflictAdvice(recommendation: .keepRemote, confidence: .medium,
+                    summary: sample("服务器上的图在你删除之后重新生成过，建议先保留。", "The figure was regenerated on the server after you deleted it. Keep it for now."), reasons: [], source: claude)),
+                figures[1].id: .failed(sample("连不上 Claude。请检查网络后再试。", "Could not reach Claude. Check the network and try again."))
             ]),
             Scene(name: "recovered", snapshot: healthy,
                   recovery: SharedDirectoryVerification(verifiedFiles: 1482, verifiedBytes: 672_843_418, remoteUpdatedFiles: 56, remoteRemovedItems: 2))

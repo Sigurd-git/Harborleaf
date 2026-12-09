@@ -9,8 +9,6 @@ struct RecoveryPanel: View {
     let profile: ConnectionProfile
     @Environment(\.dismiss) private var dismiss
     @State private var confirmingDirectory = false
-    @State private var confirmingAll = false
-    @State private var batch = ConflictApproval.Batch()
 
     private var snapshot: MountSnapshot? { model.snapshots[profile.id] }
     private var busy: Bool { model.isBusy(profile.id) }
@@ -62,16 +60,6 @@ struct RecoveryPanel: View {
             Button(L("取消"), role: .cancel) {}
         } message: {
             Text(L("请确认账号和文件夹都和以前一样，只是换了连接的节点。\n\nHarborleaf 会先暂时断开这个连接，逐个核对已下载的文件，通过后自动重新连上。这几分钟里，Finder 中的这个文件夹会暂时消失。服务器上的文件不会被改动。"))
-        }
-        // `batch` was fixed when the dialog opened: what is carried out is exactly what the dialog lists.
-        .confirmationDialog(L("按建议处理这 \(batch.entries.count) 个文件？"), isPresented: $confirmingAll, titleVisibility: .visible) {
-            Button(L("同意并处理")) {
-                let approved = batch.entries
-                Task { await model.applyAdvice(approved, connectionID: profile.id) }
-            }
-            Button(L("取消"), role: .cancel) {}
-        } message: {
-            Text(ConflictApproval.summary(batch))
         }
         .alert(item: $model.notice) { notice in
             Alert(title: Text(notice.title), message: Text(notice.message), dismissButton: .default(Text(L("知道了"))))
@@ -175,16 +163,7 @@ struct RecoveryPanel: View {
             Text(L("需要你选择的项目")).font(.headline)
             Text(L("请查看每项冲突的原因，再选择保留哪个版本，或是否继续删除。"))
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            ConflictGuidanceButton(model: model, profile: profile, snapshot: snapshot, items: items)
-            let ready = model.adviceBatch(profile.id)
-            if ready.entries.count > 1 {
-                HStack {
-                    Label(L("有 \(ready.entries.count) 个文件的建议可以一起处理"), systemImage: "sparkles").font(.callout)
-                    Spacer()
-                    Button(L("全部按建议处理…")) { batch = ready; confirmingAll = true }.buttonStyle(.borderedProminent)
-                        .disabled(busy || snapshot.phase != .mounted)
-                }.padding(12).background(Theme.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            }
+            ConflictBatchBar(model: model, profile: profile, snapshot: snapshot, items: items)
             ForEach(items) { item in
                 ConflictDetails(model: model, profile: profile, snapshot: snapshot, item: item).card(padding: 14)
             }
@@ -358,7 +337,7 @@ struct ConflictDetails: View {
     /// file still states its consequence first.
     private func approve(_ advice: ConflictAdvice) {
         if advice.recommendation == .keepLocal { confirmOverwrite() }
-        else { Task { await model.applyAdvice([(item, advice)], connectionID: profile.id) } }
+        else { Task { await model.applySteps([ConflictApproval.Step(item: item, resolution: advice.recommendation)], connectionID: profile.id) } }
     }
 
     private func newer(_ version: OfflineTransfer.Version?, than other: OfflineTransfer.Version?) -> Bool {
@@ -495,29 +474,6 @@ struct ConflictDetails: View {
 
     private func resolve(_ resolution: String, basis: String? = nil) {
         Task { await model.resolveConflict(profile.id, operationID: item.id, resolution: resolution, basis: basis) }
-    }
-}
-
-struct ConflictGuidanceButton: View {
-    @Environment(\.harborleafLocalizer) private var L
-    @ObservedObject var model: AppModel
-    let profile: ConnectionProfile
-    let snapshot: MountSnapshot
-    let items: [OfflineTransfer]
-    @State private var showing = false
-
-    var body: some View {
-        if model.settings.aiAdvice, !items.isEmpty {
-            Button { showing = true } label: {
-                Label(items.count == snapshot.conflicts ? L("用提示词重新判断全部…") : L("用提示词重新判断已列出的项目…"), systemImage: "sparkles")
-            }
-            .disabled(snapshot.phase != .mounted || profile.readOnly)
-            .sheet(isPresented: $showing) {
-                ConflictGuidanceSheet(scope: L("此连接的 \(items.count) 项冲突")) {
-                    model.reconsiderConflicts(items, connectionID: profile.id, guidance: $0)
-                }
-            }
-        }
     }
 }
 

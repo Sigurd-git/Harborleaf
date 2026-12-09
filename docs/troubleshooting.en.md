@@ -31,6 +31,8 @@ Enable **AI Conflict Suggestions** and check the sign-in status in **Settings �
 
 For static PNG and JPEG conflicts, choose **Compare images and choose…** to view the versions side by side, overlay them or highlight changed pixels. Capture, creation and file modification times are identified separately. The comparison works with AI off. Asking AI sends two metadata-stripped previews and the displayed measurements and times after a separate confirmation. Close the comparison to leave the choice open.
 
+When a connection has two or more conflicts, **Resolve These Conflicts Together** appears above the conflict cards. You can keep or delete all files you deleted that are still on the server, use the server version or this Mac’s version for all files changed in both places, or review and apply AI suggestions. Each button opens a list of every file and what would happen to it. Deselect any file before confirming; suggestions that delete or replace a server file, and suggestions the AI was unsure about, start out deselected. Files that changed after the list opened are skipped and reported. Asking AI about several files sends only the beginning of a large text file.
+
 ## A folder will not disconnect
 
 Save and close files in the folder. Leave it in Terminal with `cd ~` and stop any active transfers before retrying. Harborleaf keeps pending changes that it has already saved locally. Unsaved edits in other apps still need to be saved in those apps.

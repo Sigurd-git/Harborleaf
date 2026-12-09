@@ -152,6 +152,31 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Restores every listed item in turn. One that cannot be restored, for
+    /// example because a file of the same name is in its place, stays listed.
+    func restoreAllTrash(_ id: UUID) async {
+        let items = trashItems[id] ?? []
+        guard !isBusy(id), !items.isEmpty, profiles.first(where: { $0.id == id })?.readOnly == false else { return }
+        busyIDs.insert(id)
+        var failures: [String] = [], done = 0
+        for (offset, item) in items.enumerated() {
+            guard let operationID = UUID(uuidString: item.id) else { continue }
+            busyLabels[id] = L("正在恢复 \(offset + 1)/\(items.count)…")
+            trashRestoringIDs.insert(item.id)
+            do { try await fileIntegration.restore(id, operationID: operationID); done += 1 }
+            catch { failures.append("\(item.originalPath)：\(error.localizedDescription)") }
+            trashRestoringIDs.remove(item.id)
+        }
+        busyIDs.remove(id); busyLabels.removeValue(forKey: id)
+        trashErrors.removeValue(forKey: id)
+        await refreshTrash(id)
+        await collectSnapshots()
+        if !failures.isEmpty {
+            notice = AppNotice(title: done == 0 ? L("没有恢复成功") : L("已恢复 \(done) 个，\(failures.count) 个没有恢复"),
+                               message: failures.prefix(5).joined(separator: "\n") + (failures.count > 5 ? "\n…" : "") + L("\n\n没有恢复的内容仍在列表里，可以稍后再试。"))
+        }
+    }
+
     init() {
         paths = AppResources.applicationPaths()
         #if DEBUG
@@ -941,7 +966,10 @@ final class AppModel: ObservableObject {
     /// `automatic` requests come from a card appearing on screen.
     /// `background` requests come from a status update, with no card on screen:
     /// they only compare the two versions on this Mac and never ask an AI.
-    func requestAdvice(_ item: OfflineTransfer, connectionID: UUID, automatic: Bool, background: Bool = false, guidance: String? = nil) {
+    /// `bounded` requests are part of asking about many files at once: each
+    /// sends the same short excerpt an automatic request would, never whole files.
+    func requestAdvice(_ item: OfflineTransfer, connectionID: UUID, automatic: Bool, background: Bool = false,
+                       bounded: Bool = false, guidance: String? = nil) {
         guard item.state == "conflict", let snapshot = snapshots[connectionID], snapshot.phase == .mounted,
               let profile = profiles.first(where: { $0.id == connectionID }) else { return }
         let basis = Self.adviceBasis(item)
@@ -991,7 +1019,7 @@ final class AppModel: ObservableObject {
             // Read again when its turn comes: switching advice off also stops requests still waiting.
             guard wantsAI, self.settings.aiAdvice else { self.conflictAdvice[item.id] = .compared(evidence.comparison); return }
             let provider = self.settings.aiProvider
-            guard let tool = await self.settings.aiTool(refresh: !automatic && guidance == nil) else {
+            guard let tool = await self.settings.aiTool(refresh: !automatic && !bounded && guidance == nil) else {
                 if current() { self.conflictAdvice[item.id] = .failed(L("无法使用此 AI 账号。请在 Harborleaf 设置的「文件冲突」中检查 CLI 和登录状态。")) }
                 return
             }
@@ -1001,7 +1029,7 @@ final class AppModel: ObservableObject {
             }
             let state: ConflictAdviceState?
             do {
-                if !automatic, !item.isDirectory, item.kind != "delete",
+                if !automatic, !bounded, !item.isDirectory, item.kind != "delete",
                    evidence.server?.isBinary == false, evidence.mine?.isBinary == false,
                    max(evidence.server?.size ?? 0, evidence.mine?.size ?? 0) > 48 * 1024 {
                     let full = await ConflictEvidence.gather(item: item, mountPath: mountPath, allowsKeepLocal: allowsKeepLocal,
@@ -1027,14 +1055,43 @@ final class AppModel: ObservableObject {
 
     func reconsiderConflicts(_ items: [OfflineTransfer], connectionID: UUID, guidance: String) {
         guard settings.aiAdvice else { return }
-        for item in items where item.state == "conflict" {
-            requestAdvice(item, connectionID: connectionID, automatic: false, guidance: guidance)
+        let conflicts = items.filter { $0.state == "conflict" }
+        for item in conflicts {
+            requestAdvice(item, connectionID: connectionID, automatic: false, bounded: conflicts.count > 1, guidance: guidance)
         }
+    }
+
+    /// The conflicts that asking about "the rest" would cover: those with no
+    /// advice for their current versions, including ones whose last request
+    /// failed. Images are compared one at a time in their own window.
+    func adviceCandidates(_ items: [OfflineTransfer]) -> [OfflineTransfer] {
+        guard settings.aiAdvice else { return [] }
+        return items.filter { item in
+            guard item.state == "conflict", !Self.isImageConflict(item) else { return false }
+            switch currentAdvice(item) {
+            case .none, .compared, .failed: return true
+            case .loading, .ready, .image: return false
+            }
+        }
+    }
+
+    /// Asks about each of these in turn. More than one at a time sends only excerpts.
+    func askAdvice(_ items: [OfflineTransfer], connectionID: UUID) {
+        for item in items { requestAdvice(item, connectionID: connectionID, automatic: false, bounded: items.count > 1) }
+    }
+
+    /// The conflicts an AI is being asked about, or that are waiting their turn.
+    func adviceWaiting(_ items: [OfflineTransfer]) -> [OfflineTransfer] {
+        items.filter { if case .loading(usingAI: true) = currentAdvice($0) { return true }; return false }
     }
 
     func cancelAdvice(_ item: OfflineTransfer) {
         adviceTasks.removeValue(forKey: item.id)?.cancel()
         conflictAdvice[item.id] = .compared(.unknown)
+    }
+
+    func cancelAdvice(_ items: [OfflineTransfer]) {
+        for item in adviceWaiting(items) { cancelAdvice(item) }
     }
 
     static func isImageFile(_ item: OfflineTransfer) -> Bool {
@@ -1215,49 +1272,60 @@ final class AppModel: ObservableObject {
         return state
     }
 
-    /// The conflicts of one connection that a single approval may settle now,
-    /// with counts of those left for the user. See `ConflictApproval.batch`.
-    func adviceBatch(_ id: UUID) -> ConflictApproval.Batch {
+    /// The advice that can be carried out now for these conflicts, one step
+    /// per file. See `ConflictApproval.adviceSteps`.
+    func adviceSteps(_ items: [OfflineTransfer], connectionID id: UUID) -> [ConflictApproval.Step] {
         guard let snapshot = snapshots[id], snapshot.phase == .mounted,
-              let profile = profiles.first(where: { $0.id == id }) else { return ConflictApproval.Batch() }
-        return ConflictApproval.batch(snapshot.transferItems, readOnly: profile.readOnly) { item in
+              let profile = profiles.first(where: { $0.id == id }) else { return [] }
+        return ConflictApproval.adviceSteps(items, readOnly: profile.readOnly, identityBlocked: snapshot.identityBlocked) { item in
             guard case .ready(let advice) = conflictAdvice[item.id], let basis = adviceBasis[item.id] else { return nil }
             return (advice, basis)
         }
     }
 
-    /// Carries out advice the user has just approved. Each conflict is settled
-    /// by the same engine request as its manual button; one failure does not
-    /// stop the rest, and nothing is applied that was not shown for approval.
-    func applyAdvice(_ approved: [ConflictApproval.Entry], connectionID id: UUID) async {
+    /// Carries out the steps the user has just approved. Each conflict is
+    /// settled by the same engine request as its manual button; one failure
+    /// does not stop the rest, and nothing is done that was not shown for approval.
+    func applySteps(_ approved: [ConflictApproval.Step], connectionID id: UUID) async {
         guard let engine, !isBusy(id), !approved.isEmpty else { return }
         busyIDs.insert(id)
-        var failures: [String] = [], done = 0
-        for (offset, entry) in approved.enumerated() {
-            busyLabels[id] = approved.count == 1 ? L("正在按建议处理…") : L("正在按建议处理 \(offset + 1)/\(approved.count)…")
-            // The approval covered the versions on screen. Each file is compared with the
-            // engine's report of this moment; one that changed since is asked about again.
-            guard let current = await currentConflict(id, operationID: entry.item.id),
-                  Self.adviceBasis(current) == adviceBasis[entry.item.id], Self.adviceBasis(current) == Self.adviceBasis(entry.item) else {
-                failures.append(L("\(entry.item.conflictOriginal?.path ?? entry.item.path)：这个文件在你同意之后又变了，需要重新看一下建议。"))
-                conflictAdvice.removeValue(forKey: entry.item.id)
+        var failures: [String] = [], done = 0, serverChanges = 0
+        var reported: [String: OfflineTransfer] = [:], readAt = Date.distantPast
+        for (offset, step) in approved.enumerated() {
+            busyLabels[id] = approved.count == 1 ? L("正在处理…") : L("正在处理 \(offset + 1)/\(approved.count)…")
+            let path = step.item.conflictOriginal?.path ?? step.item.path
+            // The approval covered the versions on screen. Each file is compared with what the
+            // engine reports now, read again at least once a second while a long list is worked through.
+            if Date().timeIntervalSince(readAt) > 1 {
+                let conflicts = await engine.snapshot(id).transferItems.filter { $0.state == "conflict" }
+                reported = Dictionary(conflicts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                readAt = Date()
+            }
+            guard let current = reported[step.id], Self.adviceBasis(current) == step.basis else {
+                failures.append(L("\(path)：这个文件在你确认之后又变了，这次没有处理。"))
+                conflictAdvice.removeValue(forKey: step.id)
                 continue
             }
             do {
-                try await engine.resolveConflict(id, operationID: entry.item.id, resolution: entry.advice.recommendation.rawValue)
+                try await engine.resolveConflict(id, operationID: step.id, resolution: step.resolution.rawValue)
                 done += 1
-                conflictAdvice.removeValue(forKey: entry.item.id); adviceBasis.removeValue(forKey: entry.item.id)
+                if step.changesServer { serverChanges += 1 }
+                adviceTasks.removeValue(forKey: step.id)?.cancel()
+                conflictAdvice.removeValue(forKey: step.id); adviceBasis.removeValue(forKey: step.id)
             } catch {
-                failures.append("\(entry.item.conflictOriginal?.path ?? entry.item.path)：\(error.localizedDescription)")
+                failures.append("\(path)：\(error.localizedDescription)")
             }
         }
         busyIDs.remove(id); busyLabels.removeValue(forKey: id)
         await collectSnapshots()
+        let scheduled = serverChanges == 0 ? "" : L("\(serverChanges) 个文件已安排删除或替换，会在同步时执行。如果服务器上的文件在那之前又变了，Harborleaf 会再来问你。")
         if !failures.isEmpty {
             notice = AppNotice(title: done == 0 ? L("没有处理成功") : L("已处理 \(done) 个，\(failures.count) 个没有处理"),
-                               message: failures.prefix(5).joined(separator: "\n") + (failures.count > 5 ? "\n…" : "") + L("\n\n没有处理的文件保持原样，可以稍后再试。"))
+                               message: failures.prefix(5).joined(separator: "\n") + (failures.count > 5 ? "\n…" : "") + L("\n\n没有处理的文件保持原样，可以稍后再试。")
+                                   + (scheduled.isEmpty ? "" : "\n\n" + scheduled))
         } else if approved.count > 1 {
-            notice = AppNotice(title: L("已按建议处理 \(done) 个文件"), message: L("没有文件被删除或替换。用服务器上的版本时，这台 Mac 上的版本仍保留为旁边的副本文件。"))
+            notice = AppNotice(title: L("已处理 \(done) 个冲突"),
+                               message: scheduled.isEmpty ? L("没有文件被删除或替换。服务器上的版本留在原位；这台 Mac 上改过的版本仍保留为旁边的副本文件。") : scheduled)
         }
     }
 

@@ -606,7 +606,7 @@ final class ConflictAdvisorTests: XCTestCase {
         XCTAssertThrowsError(try ConflictCleanup.setAside(conflict(path: "report.txt", copy: copyName, serverSize: size, mineSize: size + 1), mountPath: root.path, staging: staging, trash: trash))
     }
 
-    func testOneApprovalCoversOnlyCurrentConfidentAdviceThatKeepsBothVersions() {
+    func testAdviceStepsTickOnlyCurrentConfidentAdviceThatKeepsBothVersions() {
         func advice(_ choice: ConflictAdvice.Choice, _ confidence: ConflictAdvice.Confidence = .high) -> ConflictAdvice {
             ConflictAdvice(recommendation: choice, confidence: confidence, summary: "s", reasons: [], source: .ai(.claude))
         }
@@ -624,31 +624,43 @@ final class ConflictAdvisorTests: XCTestCase {
             "g": (advice(.keepRemote), ConflictApproval.basis(resolved))
         ]
         let items = [remote, local, unsure, changed, deleted, incomplete, resolved]
-        func batch(readOnly: Bool = false) -> ConflictApproval.Batch {
-            ConflictApproval.batch(items, readOnly: readOnly) { item in given[item.id].map { ($0.0, $0.1) } }
+        func steps(readOnly: Bool = false, identityBlocked: Bool = false) -> [ConflictApproval.Step] {
+            ConflictApproval.adviceSteps(items, readOnly: readOnly, identityBlocked: identityBlocked) { item in given[item.id].map { ($0.0, $0.1) } }
         }
-        // Only advice that keeps both versions is settled together. Replacing or
-        // deleting the server's file ("b", "e", "f") waits for its own confirmation,
-        // unsure advice ("c") for the user, and advice for an older version ("d") is ignored.
-        XCTAssertEqual(batch().entries.map(\.item.id), ["a"])
-        XCTAssertEqual(batch().separate, 3)
-        XCTAssertEqual(batch().unsure, 1)
-        XCTAssertTrue(batch(readOnly: true).entries.isEmpty)
-        XCTAssertEqual(batch(readOnly: true).separate + batch(readOnly: true).unsure, 0)
-        XCTAssertFalse(batch().entries.contains { $0.advice.recommendation == .keepLocal })
+        // Advice for an older version ("d") and a settled conflict ("g") is never listed, nor is a
+        // replacement that cannot be made yet ("f"). Of the rest, only advice that keeps both
+        // versions starts out ticked: replacing or deleting the server's file ("b", "e") and
+        // unsure advice ("c") are listed for the user to tick.
+        XCTAssertEqual(steps().map(\.id), ["a", "b", "c", "e"])
+        XCTAssertEqual(steps().filter(\.preselected).map(\.id), ["a"])
+        XCTAssertEqual(steps().filter(\.changesServer).map(\.id), ["b", "e"])
+        XCTAssertEqual(steps().filter(\.unsure).map(\.id), ["c"])
+        XCTAssertFalse(steps().contains { $0.preselected && ($0.changesServer || $0.unsure) })
+        XCTAssertTrue(steps().allSatisfy { $0.basis == ConflictApproval.basis($0.item) })
+        XCTAssertTrue(steps(readOnly: true).isEmpty)
+        // While sync is paused nothing on the server may be replaced or deleted.
+        XCTAssertEqual(steps(identityBlocked: true).map(\.id), ["a", "c"])
         XCTAssertNotEqual(ConflictApproval.basis(remote), ConflictApproval.basis(conflict(id: "a", mineSize: 1)))
+    }
 
-        var shown = ConflictApproval.Batch()
-        shown.entries = [(remote, advice(.keepRemote)), (unsure, advice(.keepBoth)), (deleted, advice(.keepRemote))]
-        shown.unsure = 2; shown.separate = 3
-        let summary = ConflictApproval.summary(shown)
-        XCTAssertTrue(summary.contains("1 个文件用服务器上的版本"))
-        XCTAssertTrue(summary.contains("1 个文件两个版本都留着"))
-        XCTAssertTrue(summary.contains("1 个你删除过的文件保留服务器上的版本"))
-        XCTAssertTrue(summary.contains("这一步不会删除或替换任何文件"))
-        XCTAssertTrue(summary.contains("另有 3 个文件的建议是替换或删除服务器上的文件"))
-        XCTAssertTrue(summary.contains("另有 2 个文件 AI 不太确定"))
-        var plain = ConflictApproval.Batch(); plain.entries = [(remote, advice(.keepRemote))]
-        XCTAssertFalse(ConflictApproval.summary(plain).contains("另有"))
+    func testOneChoiceForManyCoversOnlyConflictsOfThatKindThatCanTakeIt() {
+        let edited = conflict(id: "a"), incomplete = conflict(id: "b", mineComplete: false)
+        let deleted = conflict(id: "c", kind: "delete", copy: nil), alsoDeleted = conflict(id: "d", kind: "delete", copy: nil)
+        var settled = conflict(id: "e", kind: "delete", copy: nil); settled.state = "resolved"
+        let items = [edited, incomplete, deleted, alsoDeleted, settled]
+        func ids(_ choice: ConflictAdvice.Choice, deletions: Bool, readOnly: Bool = false, identityBlocked: Bool = false) -> [String] {
+            ConflictApproval.steps(items, resolution: choice, deletions: deletions, readOnly: readOnly, identityBlocked: identityBlocked).map(\.id)
+        }
+        // Deletions and edits are never mixed, and a settled conflict is never touched.
+        XCTAssertEqual(ids(.keepLocal, deletions: true), ["c", "d"])
+        XCTAssertEqual(ids(.keepRemote, deletions: true), ["c", "d"])
+        XCTAssertEqual(ids(.keepRemote, deletions: false), ["a", "b"])
+        // A version not fully saved on this Mac cannot replace the server's; it is left out, not given another choice.
+        XCTAssertEqual(ids(.keepLocal, deletions: false), ["a"])
+        XCTAssertTrue(ids(.keepLocal, deletions: true, identityBlocked: true).isEmpty)
+        XCTAssertEqual(ids(.keepRemote, deletions: true, identityBlocked: true), ["c", "d"])
+        XCTAssertTrue(ids(.keepRemote, deletions: true, readOnly: true).isEmpty)
+        let steps = ConflictApproval.steps(items, resolution: .keepLocal, deletions: true, readOnly: false, identityBlocked: false)
+        XCTAssertTrue(steps.allSatisfy { $0.preselected && $0.changesServer && $0.isDeletion && $0.basis == ConflictApproval.basis($0.item) })
     }
 }
