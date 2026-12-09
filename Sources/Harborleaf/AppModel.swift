@@ -93,6 +93,9 @@ final class AppModel: ObservableObject {
     @Published var logID: UUID?
     /// The three-step introduction, shown once to someone who has no connection yet.
     @Published var showingGuide = false
+    @Published var showingTroubleshooter = false
+    /// The assistant's conversation outlives its window, so closing it loses nothing.
+    let troubleshooter = TroubleshootSession()
     @Published private(set) var activity = L("正在载入连接…")
     @Published private(set) var trashItems: [UUID: [TrashItem]] = [:]
     @Published private(set) var trashLoadingIDs: Set<UUID> = []
@@ -119,6 +122,9 @@ final class AppModel: ObservableObject {
     private var started = false
     private var collectingSnapshots = false
     private var processingFinderCommand = false
+    /// Connections whose next failed action is handed back to the caller instead of raising an alert.
+    private var quietActions: Set<UUID> = []
+    private var quietFailures: [UUID: String] = [:]
     private lazy var fileIntegration = FileIntegration(paths: paths)
 
     func refreshTrash(_ id: UUID) async {
@@ -644,7 +650,7 @@ final class AppModel: ObservableObject {
             case .pause, .resume: title = L("同步状态未改变")
             case .rebindSharedDirectory: title = L("这次没有恢复同步")
             }
-            showError(title, error)
+            if quietActions.contains(id) { quietFailures[id] = L("\(title)：\(error.localizedDescription)") } else { showError(title, error) }
         }
         let snapshot = await engine.snapshot(id)
         let hasSession = await engine.hasSession(id)
@@ -653,6 +659,18 @@ final class AppModel: ObservableObject {
             applySnapshot(snapshot, id: id, hasSession: hasSession, canReconnect: canReconnect)
         }
         finderBridge.publish(snapshots)
+    }
+
+    /// The same action as "perform", for a caller that shows the outcome in
+    /// its own place: returns what went wrong, or nil when it went through.
+    func performQuietly(_ action: ConnectionAction, id: UUID) async -> String? {
+        guard editor == nil, !isBusy(id), engine != nil, profiles.contains(where: { $0.id == id }) else {
+            return L("现在没法执行：这个连接正在处理别的操作，或者 Harborleaf 还没准备好。")
+        }
+        quietActions.insert(id); quietFailures[id] = nil
+        defer { quietActions.remove(id); quietFailures[id] = nil }
+        await perform(action, id: id)
+        return quietFailures[id]
     }
 
     private func applySnapshot(_ snapshot: MountSnapshot, id: UUID, hasSession: Bool, canReconnect: Bool) {
@@ -970,7 +988,9 @@ final class AppModel: ObservableObject {
     /// sends the same short excerpt an automatic request would, never whole files.
     func requestAdvice(_ item: OfflineTransfer, connectionID: UUID, automatic: Bool, background: Bool = false,
                        bounded: Bool = false, guidance: String? = nil) {
-        guard item.state == "conflict", let snapshot = snapshots[connectionID], snapshot.phase == .mounted,
+        // A deleted folder has no two versions to compare: it is settled by reviewing what is left in it.
+        guard item.state == "conflict", !ConflictApproval.isFolderDeletion(item),
+              let snapshot = snapshots[connectionID], snapshot.phase == .mounted,
               let profile = profiles.first(where: { $0.id == connectionID }) else { return }
         let basis = Self.adviceBasis(item)
         let image = Self.isImageConflict(item)
@@ -1067,7 +1087,7 @@ final class AppModel: ObservableObject {
     func adviceCandidates(_ items: [OfflineTransfer]) -> [OfflineTransfer] {
         guard settings.aiAdvice else { return [] }
         return items.filter { item in
-            guard item.state == "conflict", !Self.isImageConflict(item) else { return false }
+            guard item.state == "conflict", !Self.isImageConflict(item), !ConflictApproval.isFolderDeletion(item) else { return false }
             switch currentAdvice(item) {
             case .none, .compared, .failed: return true
             case .loading, .ready, .image: return false
@@ -1109,6 +1129,23 @@ final class AppModel: ObservableObject {
     func imageReview(_ id: UUID, operationID: String) async throws -> ImageReview {
         guard let engine else { throw HarborleafError.unavailable(L("请先连接。")) }
         return try await engine.reviewImages(id, operationID: operationID)
+    }
+
+    /// What the server still holds in a folder whose deletion was refused. Reads only.
+    func deleteRemainder(_ id: UUID, operationID: String) async throws -> DeleteRemainder {
+        guard let engine else { throw HarborleafError.unavailable(L("请先连接。")) }
+        return try await engine.reviewDeleteRemainder(id, operationID: operationID)
+    }
+
+    /// Deletes the reviewed listing minus the excluded paths.
+    @discardableResult
+    func confirmDeleteRemainder(_ id: UUID, remainder: DeleteRemainder, excluded: [String]) async throws -> DeleteRemainderResult {
+        guard let engine, !isBusy(id) else { throw HarborleafError.pending(L("连接正在处理其他操作。")) }
+        busyIDs.insert(id)
+        defer { busyIDs.remove(id) }
+        let result = try await engine.confirmDeleteRemainder(id, operationID: remainder.operationID, token: remainder.token, excluded: excluded)
+        await collectSnapshots()
+        return result
     }
 
     func imageAdvice(_ review: ImageReview, provider: AIProvider, modelID: String?, guidance: String? = nil) async throws -> ImageAdvice {

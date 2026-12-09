@@ -9,11 +9,21 @@ struct OfflineAction: Codable, Sendable {
     var resolution: String?
     var serverSHA256: String?
     var localSHA256: String?
+    var token: String?
+    var excluded: [String]?
 
     func validate() throws {
-        guard ["pin", "unpin", "evict", "pause", "resume", "retry", "sync", "import", "resolve", "flush", "shutdown", "delete", "restore", "export", "reviewImages", "resolveImages"].contains(action) else {
+        guard ["pin", "unpin", "evict", "pause", "resume", "retry", "sync", "import", "resolve", "flush", "shutdown", "delete", "restore", "export", "reviewImages", "resolveImages",
+               "reviewDeleteRemainder", "confirmDeleteRemainder"].contains(action) else {
             throw HarborleafError.invalid(L("未知离线服务操作。"))
         }
+        if ["reviewDeleteRemainder", "confirmDeleteRemainder"].contains(action) {
+            guard let operationID, UUID(uuidString: operationID) != nil, path == nil else { throw FileIntegrationError.invalidRequest }
+            if action == "confirmDeleteRemainder" {
+                guard let token, token.count == 64, token.allSatisfy(\.isHexDigit), (excluded ?? []).count <= 2000 else { throw FileIntegrationError.invalidRequest }
+                for path in excluded ?? [] { try OfflineControl.validatePath(path) }
+            }
+        } else if token != nil || excluded != nil { throw FileIntegrationError.invalidRequest }
         if action == "export" {
             guard let path else { throw FileIntegrationError.invalidPath }
             try MountPathSafety.validateSyntax(path)
@@ -125,6 +135,9 @@ struct OfflineControl: Sendable {
                 case "needs_network": throw FileIntegrationError.needsNetwork
                 case "image_unavailable": throw HarborleafError.engine(L("无法读取图片。请确认图片完整且格式受支持，或在 Finder 中查看。"))
                 case "conflict_changed": throw HarborleafError.engine(L("图片版本已经变化，请重新比较后再选择。"))
+                case "folder_not_empty": throw DeleteRemainderError.folderNotEmpty
+                case "remainder_changed": throw DeleteRemainderError.changed
+                case "remainder_too_large": throw DeleteRemainderError.tooLarge
                 case "busy": throw FileIntegrationError.busy
                 case "forbidden": throw FileIntegrationError.forbidden
                 case "read_only": throw FileIntegrationError.readOnly
@@ -223,6 +236,35 @@ struct OfflineControl: Sendable {
         let result: Result = try await call("action", body: JSONEncoder().encode(action), timeout: 180)
         guard result.ok, let review = result.review else { throw FileIntegrationError.invalidResponse }
         return review
+    }
+
+    /// Lists what the server still holds in a folder whose deletion was refused. Reads only.
+    func reviewDeleteRemainder(_ operationID: String) async throws -> DeleteRemainder {
+        let action = OfflineAction(action: "reviewDeleteRemainder", operationID: operationID)
+        try action.validate()
+        _ = try await summaryStatus()
+        struct Result: Decodable { let ok: Bool; let remainder: DeleteRemainder? }
+        let result: Result = try await call("action", body: JSONEncoder().encode(action), timeout: 90)
+        guard result.ok, let remainder = result.remainder, remainder.operationID.caseInsensitiveCompare(operationID) == .orderedSame,
+              Set(remainder.entries.map(\.path)).count == remainder.entries.count else { throw FileIntegrationError.invalidResponse }
+        try Self.validatePath(remainder.path)
+        for entry in remainder.entries {
+            try Self.validatePath(entry.path)
+            guard entry.path.hasPrefix(remainder.path + "/") else { throw FileIntegrationError.invalidResponse }
+        }
+        return remainder
+    }
+
+    /// Deletes exactly the reviewed listing minus the excluded paths. The
+    /// service refuses when the server no longer matches what was reviewed.
+    func confirmDeleteRemainder(_ operationID: String, token: String, excluded: [String]) async throws -> DeleteRemainderResult {
+        let action = OfflineAction(action: "confirmDeleteRemainder", operationID: operationID, token: token, excluded: excluded)
+        try action.validate()
+        _ = try await summaryStatus()
+        struct Result: Decodable { let ok: Bool; let result: DeleteRemainderResult? }
+        let result: Result = try await call("action", body: JSONEncoder().encode(action), timeout: 90)
+        guard result.ok, let outcome = result.result else { throw FileIntegrationError.invalidResponse }
+        return outcome
     }
 
     func exportChanges(to parent: URL) async throws -> OfflineExportReceipt {

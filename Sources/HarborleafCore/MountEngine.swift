@@ -570,6 +570,24 @@ public actor MountEngine {
         return try await runtime.record.control.reviewImages(operationID)
     }
 
+    public func reviewDeleteRemainder(_ id: UUID, operationID: String) async throws -> DeleteRemainder {
+        guard let runtime = offline[id] else { throw HarborleafError.unavailable(L("该操作需要已恢复的离线引擎会话。")) }
+        guard disconnects[id] == nil, busy.insert(id).inserted else { throw HarborleafError.pending(L("该连接正在执行操作。")) }
+        defer { busy.remove(id) }
+        try await waitForObservation(id)
+        guard runtime.record.owned else { throw HarborleafError.engine(L("离线服务已退出或 PID 身份改变，拒绝操作。")) }
+        return try await runtime.record.control.reviewDeleteRemainder(operationID)
+    }
+
+    public func confirmDeleteRemainder(_ id: UUID, operationID: String, token: String, excluded: [String]) async throws -> DeleteRemainderResult {
+        guard let runtime = offline[id] else { throw HarborleafError.unavailable(L("该操作需要已恢复的离线引擎会话。")) }
+        guard disconnects[id] == nil, busy.insert(id).inserted else { throw HarborleafError.pending(L("该连接正在执行操作。")) }
+        defer { busy.remove(id) }
+        try await waitForObservation(id)
+        guard runtime.record.owned else { throw HarborleafError.engine(L("离线服务已退出或 PID 身份改变，拒绝操作。")) }
+        return try await runtime.record.control.confirmDeleteRemainder(operationID, token: token, excluded: excluded)
+    }
+
     public func resolveImages(_ id: UUID, operationID: String, resolution: String, review: ImageReview) async throws {
         try await action(id, OfflineAction(action: "resolveImages", operationID: operationID, resolution: resolution,
                                            serverSHA256: review.server.sha256, localSHA256: review.local.sha256))

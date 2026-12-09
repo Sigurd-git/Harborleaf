@@ -631,6 +631,7 @@ struct ConnectionDetail: View {
         HStack(spacing: 16) {
             Button(action: logs) { Label(L("查看日志"), systemImage: "doc.text.magnifyingglass") }
             Button { model.showTroubleshooting() } label: { Label(L("查看帮助"), systemImage: "questionmark.circle") }
+            Button { model.openTroubleshooter(profile.id) } label: { Label(L("排障助手"), systemImage: "stethoscope") }
             Spacer()
             StatusSampleTime(samples: model.statusSampleTimes, connectionID: profile.id)
         }

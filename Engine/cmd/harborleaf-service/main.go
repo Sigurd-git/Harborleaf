@@ -52,6 +52,8 @@ type action struct {
 	ServerSHA256 string           `json:"serverSHA256,omitempty"`
 	LocalSHA256  string           `json:"localSHA256,omitempty"`
 	Merge        *store.TextMerge `json:"merge,omitempty"`
+	Token        string           `json:"token,omitempty"`
+	Excluded     []string         `json:"excluded,omitempty"`
 }
 
 type connections struct {

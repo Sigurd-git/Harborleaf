@@ -62,6 +62,7 @@ struct HarborleafApp: App {
             CommandGroup(replacing: .help) {
                 Button(L("使用引导")) { model.showingGuide = true }
                 Button(L("查看帮助")) { model.showTroubleshooting() }
+                Button(L("排障助手…")) { model.openTroubleshooter(model.selection) }.disabled(model.blocked)
             }
             CommandMenu(L("连接")) {
                 if let profile = model.selectedProfile {

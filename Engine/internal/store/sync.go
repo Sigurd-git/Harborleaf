@@ -1541,6 +1541,13 @@ func (s *Store) resolve(id, resolution string, reviewed *imagePair, serverHash s
 		return e
 	}
 	if o.Kind == "delete" {
+		if o.Base.IsDir {
+			// Replaying a refused folder deletion against the same contents
+			// can only reproduce the same conflict.
+			if e := s.requireEmptyRemoteFolder(o.Path); e != nil {
+				return e
+			}
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		n, e := s.nodeByID(o.Node)

@@ -500,9 +500,11 @@ func (s *Store) statusTransferPage(now time.Time, running bool, filter string) (
 			}
 		}
 		o.IsDirectory = o.Base.IsDir || o.Kind == "mkdir"
-		if o.State != "retry" && o.State != "verify" {
+		if o.State == "conflict" {
+			o.ReasonCode = conflictReasonCode(o)
+		} else if o.State != "retry" && o.State != "verify" {
 			o.ReasonCode = ""
-			if o.State != "conflict" && o.State != "queued" && o.State != "uploading" {
+			if o.State != "queued" && o.State != "uploading" {
 				o.ReasonCode = "unknown_state"
 			}
 		} else if running && o.Available > now.UnixNano() {

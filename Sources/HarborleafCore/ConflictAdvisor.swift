@@ -854,11 +854,16 @@ public enum ConflictApproval {
         return item.kind + "|\(item.isDirectory)|" + describe(item.conflictOriginal) + "|" + describe(item.conflictCopy)
     }
 
+    /// A folder this Mac deleted but the server still holds. It is settled by
+    /// reviewing what is left inside, never by a plain "delete anyway".
+    public static func isFolderDeletion(_ item: OfflineTransfer) -> Bool { item.kind == "delete" && item.isDirectory }
+
     /// Why "use this Mac's version" cannot be chosen right now, in the user's words.
     public static func keepLocalBlockedReason(_ item: OfflineTransfer, readOnly: Bool, identityBlocked: Bool) -> String? {
         if readOnly { return L("这个连接是只读的，不能用这台 Mac 上的版本替换服务器上的。") }
         if item.isDirectory && item.kind != "delete" { return L("文件夹不能整个替换，请进入文件夹逐个处理里面的文件。") }
         if identityBlocked { return L("同步暂停期间还不能用这台 Mac 上的版本替换服务器上的。恢复同步后就可以选了。") }
+        if isFolderDeletion(item) { return L("删除文件夹前需要先看一下服务器上还剩什么。请在这个文件夹的卡片上点“查看剩余内容并删除…”。") }
         if item.kind != "delete", item.conflictCopy?.complete == false { return L("这台 Mac 上的版本还没有保存完整，暂时不能用它替换。") }
         return nil
     }
