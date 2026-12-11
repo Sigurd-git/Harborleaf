@@ -40,6 +40,11 @@ type webDAV struct {
 	uploadLocks            sync.Map
 	syncCollections        sync.Map // exact collection -> *davSyncCapability
 	admission              davAdmission
+
+	// Set after MOVE answered 405 while replacing an existing destination.
+	// Cloudreve ignores Overwrite:T and refuses to rename onto a taken name, so
+	// later replacements on this connection use a direct PUT instead.
+	moveCannotReplace atomic.Bool
 }
 
 func newWebDAV(config Config) (Backend, error) {

@@ -52,6 +52,11 @@ use MOVE with a destination-tagged DAV `If` header after a read-only bad-tag pro
 has returned 412. The source's If-Match alone does not protect the destination.
 Creation uses Overwrite:F. If tagged conditions are ignored, ordinary commit is
 allowed only with `allow_unconditional_writes=true`, with Conditional()==false.
+Some servers, including Cloudreve 4, ignore Overwrite:T and answer 405 when MOVE
+targets an existing file. The adapter then rechecks the destination, PUTs the
+staged bytes directly onto it and removes the temporary. Later replacements on
+that connection PUT directly after the usual preflight, keeping the same
+check-to-commit window as ordinary unconditional commits.
 Weak/missing versions remain metadata checks. Legacy WebDAV Put without an ID
 still streams directly to the destination and can leave a partial file if the
 server commits incoming bytes before a connection failure.

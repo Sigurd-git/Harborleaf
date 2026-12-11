@@ -43,6 +43,7 @@ type davFixture struct {
 	loseDelete                                                  bool
 	headerETagBackslashQuoted, xmlETagUnquoted, omitPutModified bool
 	ignoreTaggedConditions                                      bool
+	rejectMoveReplace                                           bool
 	afterPut                                                    func(string, map[string]davFile)
 }
 
@@ -253,6 +254,11 @@ func (f *davFixture) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		if !f.taggedConditionMatches(r.Header.Get("If")) {
 			w.WriteHeader(412)
+			return
+		}
+		if _, exists := f.files[dest]; exists && f.rejectMoveReplace {
+			// Cloudreve 4 ignores Overwrite and cannot rename onto a taken name.
+			w.WriteHeader(405)
 			return
 		}
 		if _, exists := f.files[dest]; exists && r.Header.Get("Overwrite") == "F" {
