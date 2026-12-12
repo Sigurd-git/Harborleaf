@@ -1,6 +1,6 @@
 # Harborleaf
 
-[**Official website ↗**](https://harborleaf.foamy-spice-3305.chatgpt.site/en/) · [Download 0.2.42](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.42) · [User guide](docs/guide.en.md)
+[**Official website ↗**](https://harborleaf.foamy-spice-3305.chatgpt.site/en/) · [Download 0.2.47](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.47) · [User guide](docs/guide.en.md)
 
 <a href="README.zh-CN.md"><img src="https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/language.png" alt="Simplified Chinese" width="150"></a>
 
@@ -28,7 +28,7 @@ Create an SFTP connection, choose the option to use this computer’s SSH settin
 
 ### Take a folder with you in Finder
 
-Right-click a file or folder and choose **Download to This Mac for Offline Use**. Finder badges show download and upload status. Wait for the download to finish before taking your Mac offline.
+The menu and badges shown below require an authorized Finder extension. The 0.2.47 preview disables both. You can still browse mounted folders in Finder and check sync status in Harborleaf.
 
 ![An illustration of the macOS Finder menu highlights Download to This Mac for Offline Use.](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/en/finder.png)
 
@@ -48,7 +48,7 @@ Harborleaf keeps both the server and local versions. If you want help, enable **
 
 | Item | Status |
 | --- | --- |
-| Version | [0.2.42 prerelease, build 48](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.42) |
+| Version | [0.2.47 prerelease, build 53](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.47) |
 | Architecture | The macOS release targets Apple Silicon (arm64). The Linux desktop and command-line clients are built and tested on x86_64. The Windows desktop app targets x86-64 (AMD64). |
 | Operating system | The macOS binary targets macOS 14.0. GitHub Actions verifies candidate packages on Apple Silicon running macOS 15. |
 | Downloads | macOS packages, the Linux desktop and CLI archive, the Windows portable ZIP, and SHA-256 checksums are available from [GitHub Releases](https://github.com/Sigurd-git/Harborleaf/releases). |
@@ -62,7 +62,7 @@ Choose English, Simplified Chinese, or the system language in **Settings → Gen
 
 | What you want to do | Where to go |
 | --- | --- |
-| Download a package | [Current release for macOS, Linux and Windows](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.42) |
+| Download a package | [Current release for macOS, Linux and Windows](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.47) |
 | Install a downloaded package | [macOS installation](docs/guide.en.md#install) · [Linux installation](docs/linux-gui.en.md#install) · [Windows installation](docs/windows.en.md#install) |
 | Build and install from source | [Build macOS](docs/guide.en.md#build-from-source) · [Build Windows](docs/windows.en.md#settings-and-source-builds) |
 | Update an existing installation | [Update and back up](docs/guide.en.md#update-and-back-up) |
@@ -71,10 +71,12 @@ Choose English, Simplified Chinese, or the system language in **Settings → Gen
 ## Main features
 
 - **Connect to WebDAV, FTP, FTPS, or SFTP.** SFTP can use the aliases, keys, jump hosts, and active SSH master connections from your local `~/.ssh/config`.
-- **Keep a working copy offline.** In Finder, choose **Download to This Mac for Offline Use** to keep a file or folder on the Mac. Once downloads finish, you can open, edit, create, rename, and delete items offline. Changes stay on the Mac until they upload automatically.
+- **Work offline.** Check that your files are fully downloaded before going offline. Once downloads finish, you can open, edit, create, rename, and delete items offline. Changes stay on the Mac until they upload automatically.
 - **Keep both sides of a conflict.** The server version stays at the original path. Harborleaf saves the local edit beside it as a named conflict copy so you can choose which to keep. An optional setting can resolve byte-identical duplicates. When enabled, Harborleaf keeps a copy in the Mac’s Trash before removing the redundant copy from the folder and server. This setting is off by default.
-- **Control sync from Finder.** The context menu lets you keep items offline, stop keeping them, free local space, sync now, or delete permanently. File badges show whether an item has downloaded and whether changes have uploaded.
+- **Finder integration.** Authorized builds provide context menus and file status badges.
 - **Permanent deletion.** Deleting an item is permanent. Harborleaf does not provide a recycle bin.
+
+On macOS, **Find WeChat Files** filters by filename, path, modification date and missing local copies. Each computer can use one WeChat backup destination. Choose **Recover Gallery Entries** to see attachments from other computers sharing the same archive.
 
 Back up WeChat and WhatsApp attachments and Codex and Claude Code sessions over WebDAV, FTP, FTPS, or SFTP. Search the gallery and preview verified files while a backup runs. On macOS, you can schedule backups and restore files to their original locations. [Attachment Archive guide](docs/attachment-archive.md)
 

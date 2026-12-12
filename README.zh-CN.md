@@ -1,6 +1,6 @@
 # Harborleaf
 
-[**访问官网 ↗**](https://harborleaf.foamy-spice-3305.chatgpt.site/zh/) · [下载 0.2.42](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.42) · [使用指南](docs/guide.md)
+[**访问官网 ↗**](https://harborleaf.foamy-spice-3305.chatgpt.site/zh/) · [下载 0.2.47](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.47) · [使用指南](docs/guide.md)
 
 <a href="README.md"><img src="https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/language.png" alt="English" width="102"></a>
 
@@ -28,7 +28,7 @@ macOS 提供 Swift 桌面应用与 Finder 扩展，Linux 提供 GTK 桌面应用
 
 ### 把文件夹留在 Finder
 
-右键点文件或文件夹，选择「下载到这台 Mac，断网也能用」。文件旁的图标显示下载与上传状态。等下载完成，再带电脑出门。
+下图中的右键菜单和徽标需要已获授权的 Finder 扩展。0.2.47 预览版停用了这两项功能，仍可在 Finder 打开挂载目录，并在 Harborleaf 查看同步状态。
 
 ![macOS Finder 右键菜单示意，高亮「下载到这台 Mac，断网也能用」。](https://raw.githubusercontent.com/Sigurd-git/Harborleaf/main/docs/media/finder.png)
 
@@ -48,7 +48,7 @@ Harborleaf 会保留服务器版和本机版。如果需要协助，可以开启
 
 | 项目 | 状态 |
 | --- | --- |
-| 版本 | [0.2.42（build 48）预发布](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.42) |
+| 版本 | [0.2.47（build 53）预发布](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.47) |
 | 架构 | macOS 的发布目标为 Apple Silicon（arm64）。Linux 桌面版和命令行在 x86_64 上构建和测试。Windows 桌面版的发布目标为 x64（x86-64） |
 | 系统 | 二进制的部署目标为 macOS 14.0。GitHub Actions 在 Apple Silicon 的 macOS 15 上验证候选安装包 |
 | 获取方式 | [全部发行版本](https://github.com/Sigurd-git/Harborleaf/releases)提供 macOS 安装包、Linux 桌面版和命令行压缩包、Windows 便携 ZIP 及 SHA-256 校验文件 |
@@ -62,7 +62,7 @@ Harborleaf 会保留服务器版和本机版。如果需要协助，可以开启
 
 | 你的情况 | 入口 |
 | --- | --- |
-| 想下载安装包 | [下载当前版本（macOS / Linux / Windows）](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.42) |
+| 想下载安装包 | [下载当前版本（macOS / Linux / Windows）](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.47) |
 | 已经下载，需要安装步骤 | [macOS 安装指南](docs/guide.md#install-package) · [Linux 安装指南](docs/linux-gui.md#安装) · [Windows 安装指南](docs/windows.md#安装) |
 | 有源码，想自己构建 | [构建 macOS](docs/guide.md#install-source) · [构建 Windows](docs/windows.md#设置与构建) |
 | 已经在用旧版 | [从旧版更新](docs/guide.md#update) |
@@ -71,10 +71,12 @@ Harborleaf 会保留服务器版和本机版。如果需要协助，可以开启
 ## 主要功能
 
 - 支持 WebDAV、FTP / FTPS 和 SFTP。SFTP 可以直接使用本机 `~/.ssh/config` 里的别名、密钥、跳板机和已有的 SSH 主连接。
-- 对文件或文件夹选「下载到这台 Mac，断网也能用」后，内容下载到这台 Mac 并长期保留。断网时可以打开、编辑、新建、重命名和删除，修改先保存在这台 Mac 上，联网后自动上传。
+- 需要离线使用时，先确认文件已完整下载。断网时可以打开、编辑、新建、重命名和删除，修改先保存在这台 Mac 上，联网后自动上传。
 - 这台 Mac 和服务器同时改了同一个文件时，两个版本都会保留。服务器上的版本留在原路径，这台 Mac 上的修改另存为同一个文件夹里的 `文件名 (Harborleaf 冲突 …)` 副本，由你选择留哪个。如果在「设置」中打开「两个版本内容完全一样时，自动处理」，Harborleaf 会先在这台 Mac 的废纸篓中保留一份相同副本，再从文件夹和服务器上移除多余的副本。这项设置默认关闭。
-- Finder 右键菜单提供「下载到这台 Mac，断网也能用」「不再保留在这台 Mac」「腾出这台 Mac 的空间」「立即同步」和「永久删除…」，文件旁的图标表示它是否已下载、是否已上传。
+- 支持 Finder 扩展的授权构建提供右键菜单和文件状态徽标。
 - 删除一律是永久删除，Harborleaf 不提供回收站。
+
+在 Mac 上点「找微信附件」，可按文件名、路径、修改日期和本机是否缺失筛选。每台电脑只允许一个微信备份目标。多台电脑共用同一目录时，点「补回图库记录」查看其他电脑的附件。
 
 在连接详情页可以备份微信、WhatsApp 附件以及 Codex、Claude Code 会话。备份运行时仍可在图库搜索和预览已核验的文件。macOS 支持定时备份和放回原位。支持 WebDAV、FTP、FTPS 和 SFTP。[附件归档指南](docs/attachment-archive.md)
 
