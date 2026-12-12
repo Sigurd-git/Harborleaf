@@ -820,7 +820,9 @@ func (s *Store) enqueue(tx *sql.Tx, n *Node, kind, p, dest string, base remote.V
 	}
 	available := time.Now().Add(delay).UnixNano()
 	if id != "" {
-		_, e := tx.Exec(`UPDATE ops SET generation=?,size=?,mtime=?,available=?,state='queued',error='' WHERE id=?`, n.Generation, n.Size, n.Mtime, available, id)
+		// The snapshot hash identifies the previous generation's immutable
+		// bytes. Retaining it could upload those bytes and retire newer edits.
+		_, e := tx.Exec(`UPDATE ops SET generation=?,size=?,mtime=?,available=?,state='queued',hash='',error='',reason_code='' WHERE id=?`, n.Generation, n.Size, n.Mtime, available, id)
 		return e
 	}
 	var deps []string

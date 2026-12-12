@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 // The server format predates the portable gallery. Foundation encodes archived
@@ -136,8 +137,28 @@ func parseRecord(data []byte, target, id string) (record, error) {
 }
 
 func galleryRecords(rows []record) []record {
+	hidden := supersededWeChatRecords(rows)
+	slices.SortFunc(rows, newestRecordFirst)
+	copies := make(map[archiveCopy]bool)
+	return slices.DeleteFunc(rows, func(row record) bool {
+		if hidden[row.ID] {
+			return true
+		}
+		if row.Session != nil {
+			return false
+		}
+		key := row.copyKey()
+		if copies[key] {
+			return true
+		}
+		copies[key] = true
+		return false
+	})
+}
+
+func supersededWeChatRecords(rows []record) map[string]bool {
 	if !slices.ContainsFunc(rows, func(row record) bool { return row.WeChatMigration != nil }) {
-		return rows
+		return nil
 	}
 	originals := make(map[string]record, len(rows))
 	for _, row := range rows {
@@ -156,7 +177,75 @@ func galleryRecords(rows []record) []record {
 			hidden[original.ID] = true
 		}
 	}
-	return slices.DeleteFunc(rows, func(row record) bool { return hidden[row.ID] })
+	return hidden
+}
+
+type archiveCopy struct {
+	target, source, paths, sha256, legacyPaths string
+	size                                       int64
+}
+
+func pathGroupKey(paths []string) string {
+	if len(paths) <= 1 {
+		return strings.Join(paths, "\x00")
+	}
+	sorted := slices.Clone(paths)
+	slices.Sort(sorted)
+	return strings.Join(sorted, "\x00")
+}
+
+func (r record) copyKey() archiveCopy {
+	key := archiveCopy{target: r.Target, source: r.Source, paths: pathGroupKey(r.Paths), sha256: r.SHA256, size: r.Bytes}
+	if r.WeChatMigration != nil {
+		key.legacyPaths = pathGroupKey(r.WeChatMigration.Paths)
+	}
+	return key
+}
+
+func newestRecordFirst(a, b record) int {
+	if a.Archived > b.Archived {
+		return -1
+	}
+	if a.Archived < b.Archived {
+		return 1
+	}
+	return strings.Compare(b.ID, a.ID)
+}
+
+func (r record) searchText() string {
+	modified := time.Unix(r.Stamp.Mtime, int64(r.Stamp.Mnanos)).In(time.Local)
+	fields := []string{r.Source, r.ID, r.SHA256, "sha256", modified.Format("2006-01-02 2006/01/02 2006年1月2日")}
+	fields = append(fields, r.Paths...)
+	if r.Session != nil {
+		fields = append(fields, r.Session.Title, r.Session.SessionID, r.Session.Project)
+	}
+	switch r.Source {
+	case "claudeCode":
+		fields = append(fields, "Claude Code")
+	case "whatsapp":
+		fields = append(fields, "WhatsApp")
+	case "wechat":
+		fields = append(fields, "微信 WeChat")
+		if r.WeChatMigration != nil {
+			fields = append(fields, r.WeChatMigration.Paths...)
+		}
+		for _, name := range r.Paths {
+			parts := strings.Split(name, "/")
+			switch parts[2] {
+			case "file":
+				fields = append(fields, "文件 文档 附件 file document attachment")
+			case "video":
+				fields = append(fields, "视频 附件 video attachment")
+			case "attach":
+				fields = append(fields, "图片 照片 图像 附件 image photo attachment")
+			}
+		}
+	}
+	return searchText(strings.Join(fields, " "))
+}
+
+func searchText(value string) string {
+	return strings.ToLower(strings.ReplaceAll(value, "\\", "/"))
 }
 
 func sameVersion(a, b record) bool {

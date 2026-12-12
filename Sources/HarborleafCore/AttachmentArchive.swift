@@ -4,8 +4,19 @@ import Foundation
 
 enum ArchiveError: LocalizedError {
     case invalid, changed, conflict, checksum, independentCopy, unavailable, missing, response(String, Int), transfer(String)
+    case weChatTarget(String), weChatInactive, weChatExternal, unreadablePolicy(String)
     var errorDescription: String? {
         switch self {
+        case .weChatTarget(let name):
+            return HarborleafLanguage.selected.resolved == .english
+                ? "WeChat already backs up to “\(name)”. This Mac can use only one destination. Deselect WeChat there before switching."
+                : "微信已在「\(name)」设置备份。这台 Mac 的微信附件只能备份到一个连接。要换盘，请先在原连接取消勾选微信并保存。"
+        case .unreadablePolicy(let name):
+            return HarborleafLanguage.selected.resolved == .english
+                ? "Could not check WeChat settings in “\(name)”. Check access and save its Archive Settings again."
+                : "无法核对「\(name)」的微信备份设置。请检查访问权限并重新保存该连接的归档设置。"
+        case .weChatInactive: return L("此连接的微信备份设置已变更或停用。请检查归档设置。")
+        case .weChatExternal: return L("微信附件只能设置一个备份目标，不能同时备份到另一块硬盘。")
         case .invalid: return L("归档设置或路径无效。")
         case .changed: return L("本机文件已经变化，请重新扫描。")
         case .conflict: return L("原路径已有不同的文件。Harborleaf 没有覆盖它。")
@@ -109,8 +120,8 @@ public struct ArchivePolicy: Codable, Equatable, Sendable {
     public var cacheHours = 24
     public var scheduled = false
     public init() {}
-    func validate() throws {
-        guard connectionID != nil, ArchiveFiles.parts(directory) != nil, !sources.isEmpty, !media.isEmpty,
+    func validate(allowInactive: Bool = false) throws {
+        guard connectionID != nil, ArchiveFiles.parts(directory) != nil, allowInactive || !sources.isEmpty, !media.isEmpty,
               (1...3650).contains(minimumDays), (0...102_400).contains(minimumMiB),
               (1...720).contains(intervalHours), (1...720).contains(cacheHours) else { throw ArchiveError.invalid }
     }
@@ -157,19 +168,7 @@ public struct ArchiveRecord: Codable, Identifiable, Equatable, Sendable {
     public var filename: String { ArchiveFiles.name(paths) }
     public var media: ArchiveMedia { paths.first.map(source.media) ?? .document }
     public func matches(_ query: String) -> Bool {
-        matches(terms: query.split(whereSeparator: \.isWhitespace).map(String.init))
-    }
-
-    package func matches(terms: [String]) -> Bool {
-        guard !terms.isEmpty else { return true }
-        var values = [filename, source.title, modified.formatted(.iso8601.year().month().day()),
-                      archived.formatted(.iso8601.year().month().day())] + paths
-        if let session {
-            values += [session.title, session.sessionID]
-            if let project = session.project { values.append(project) }
-            if let date = session.started { values.append(date.formatted(.iso8601.year().month().day())) }
-        }
-        return terms.allSatisfy { term in values.contains { $0.localizedStandardContains(term) } }
+        ArchiveSearch(query).rank(self) != nil
     }
     func validate(_ key: String) throws {
         guard key == target, let first = paths.first, source.accepts(first), Set(paths).count == paths.count,

@@ -292,7 +292,12 @@ public actor MountEngine {
         if let runtime = offline[id] {
             if !busy.contains(id), disconnects[id] == nil, observing.insert(id).inserted {
                 defer { observing.remove(id) }
-                do { _ = try await observe(runtime) } catch { fail(runtime, error) }
+                do {
+                    try Task.checkCancellation()
+                    _ = try await observe(runtime)
+                } catch {
+                    if !Task.isCancelled { fail(runtime, error) }
+                }
             }
             var value = runtime.value
             value.phase = runtime.record.phase; value.mountPath = runtime.record.mountPath
@@ -671,8 +676,9 @@ public actor MountEngine {
         defer { busy.remove(id) }
         try await waitForObservation(id)
         guard runtime.record.owned else { throw HarborleafError.engine(L("离线服务已退出或 PID 身份改变，拒绝操作。")) }
-        do { try await runtime.record.control.action(action) }
-        catch { fail(runtime, error); throw error }
+        // The caller reports action failures. Only a lifecycle observation can
+        // determine whether the connection itself failed.
+        try await runtime.record.control.action(action)
     }
 
     private func connectOffline(_ profile: ConnectionProfile, secret: ConnectionSecret, legacyMountPath: String? = nil) async throws {

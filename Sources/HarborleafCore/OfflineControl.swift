@@ -198,7 +198,16 @@ struct OfflineControl: Sendable {
     func action(_ action: OfflineAction) async throws -> CacheEvictionResult? {
         try action.validate()
         _ = try await summaryStatus()
-        let timeout: TimeInterval = ["import", "delete", "evict"].contains(action.action) ? 1800 : (action.action == "resolveImages" ? 180 : (action.action == "resume" ? 30 : 5))
+        let timeout: TimeInterval
+        switch action.action {
+        case "import", "delete", "evict": timeout = 1800
+        // Keeping the local version can snapshot a large file or recheck a remote folder.
+        case "resolve" where action.resolution == "keepLocal": timeout = 1800
+        case "resolveImages": timeout = 180
+        // Explicit refresh can wait on a remote directory listing.
+        case "resume", "sync": timeout = 30
+        default: timeout = 5
+        }
         let result: ActionResult = try await call("action", body: JSONEncoder().encode(action), timeout: timeout)
         guard result.ok else { throw HarborleafError.engine(L("离线服务未确认操作成功。")) }
         return result.eviction

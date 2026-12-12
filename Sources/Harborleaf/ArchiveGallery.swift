@@ -12,19 +12,19 @@ struct ArchiveGallery: View {
     let policy: ArchivePolicy
 
     private enum Field: Hashable { case search, grid }
-    private struct Criteria: Equatable, Sendable {
-        let connectionID: UUID
-        let media: ArchiveMedia?
-        let terms: [String]
-        var isEmpty: Bool { media == nil && terms.isEmpty }
-    }
     private struct Query: Equatable {
-        let criteria: Criteria
+        let connectionID: UUID
+        let criteria: ArchiveSearch
         let revision: Int
+        let refreshing: Bool
     }
     @Namespace private var viewport
     @FocusState private var focus: Field?
     @State private var search = ""
+    @State private var source: ArchiveSource?
+    @State private var missingOnly = false
+    @State private var matchDay = false
+    @State private var day = Date()
     @State private var filter: ArchiveMedia?
     @State private var filtered: (query: Query, rows: [ArchiveRecord])?
     @State private var selection: UUID?
@@ -36,16 +36,28 @@ struct ArchiveGallery: View {
     @State private var previewMonitor: Any?
     @State private var confirmation: ArchiveRecord?
     @State private var unsupportedPreview = false
+    private let findWeChat: Bool
+
+    init(controller: ArchiveController, profile: ConnectionProfile, policy: ArchivePolicy, findWeChat: Bool = false) {
+        self.controller = controller
+        self.profile = profile
+        self.policy = policy
+        self.findWeChat = findWeChat
+        _source = State(initialValue: findWeChat ? .wechat : nil)
+    }
 
     private var snapshot: ArchiveController.Snapshot { controller.snapshots[profile.id] ?? .init() }
     private func text(_ zh: String, _ en: String) -> String { L.language == .english ? en : zh }
 
     var body: some View {
         let current = snapshot
-        let criteria = Criteria(connectionID: profile.id, media: filter,
-                                terms: search.split(whereSeparator: \.isWhitespace).map(String.init))
-        let query = Query(criteria: criteria, revision: current.rowsRevision)
-        let rows = criteria.isEmpty ? current.rows : filtered?.query.criteria == criteria ? filtered?.rows ?? [] : []
+        let criteria = ArchiveSearch(search, source: source, media: filter,
+                                     day: matchDay ? Calendar.current.dateInterval(of: .day, for: day) : nil,
+                                     missingOnly: missingOnly)
+        let query = Query(connectionID: profile.id, criteria: criteria, revision: current.rowsRevision,
+                          refreshing: missingOnly && current.busy)
+        let sameSearch = filtered?.query.criteria == criteria && filtered?.query.connectionID == profile.id
+        let rows = criteria.isEmpty ? current.rows : (sameSearch ? filtered?.rows ?? [] : [])
         let selected = rows.prefix(limit).first { $0.id == selection } ?? rows.first
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
@@ -55,22 +67,13 @@ struct ArchiveGallery: View {
                     Text(profile.name).font(.callout).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
+                Button(text("补回图库记录", "Recover Gallery Entries")) {
+                    Task { await controller.rebuild(profile, policy: policy) }
+                }.disabled(!current.canChangeArchive)
+                    .help(text("读取服务器清单，找回其他电脑上的备份。", "Read server manifests to find backups from other computers."))
                 Button(text("完成", "Done")) { dismiss() }.keyboardShortcut(.cancelAction)
             }
-            HStack(spacing: 12) {
-                TextField(text("搜索文件名、应用、项目或会话", "Search by filename, app, project, or session"), text: $search)
-                    .focused($focus, equals: .search)
-                Picker(text("类型", "Type"), selection: $filter) {
-                    Text(text("全部类型", "All Types")).tag(ArchiveMedia?.none)
-                    ForEach(ArchiveMedia.allCases) { kind in
-                        Text(kind.title(L)).tag(Optional(kind))
-                    }
-                }
-                .labelsHidden()
-                .fixedSize()
-                Text(text("\(rows.count) 项", "\(rows.count) items"))
-                    .font(.caption).foregroundStyle(.secondary).monospacedDigit().fixedSize()
-            }
+            searchBar(count: rows.count, active: !criteria.isEmpty)
 
             if rows.isEmpty && !criteria.isEmpty && filtered?.query != query && !current.rows.isEmpty {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -81,7 +84,8 @@ struct ArchiveGallery: View {
                     description: Text(snapshot.rows.isEmpty
                         ? text("文件备份并核验后会逐条显示。曾在另一台电脑备份？可在连接页补回图库记录。",
                                "Files appear as they finish backing up and pass verification. For earlier backups, recover gallery entries from the connection page.")
-                        : text("试试其他关键词或类型。", "Try a different search or file type."))
+                        : text("试试文件名的一部分或取消日期限制。其他电脑的备份可点「补回图库记录」。",
+                               "Try part of the filename or clear the date. Recover Gallery Entries includes backups from other computers."))
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -101,9 +105,8 @@ struct ArchiveGallery: View {
         }
         .padding(22)
         .frame(minWidth: 570, idealWidth: 760, maxWidth: 980, minHeight: 470, idealHeight: 590, maxHeight: 720)
-        .onAppear { focus = rows.isEmpty ? .search : .grid }
-        .onChange(of: search) { _, _ in resetSelection() }
-        .onChange(of: filter) { _, _ in resetSelection() }
+        .onAppear { focus = findWeChat || rows.isEmpty ? .search : .grid }
+        .onChange(of: criteria) { _, _ in resetSelection() }
         .task(id: query) {
             await filterRows(current.rows, query: query)
         }
@@ -135,15 +138,56 @@ struct ArchiveGallery: View {
             Button(text("移出原件，只留服务器副本", "Remove Original and Keep Server Copy"), role: .destructive) {
                 Task { await controller.release(row, profile: profile, policy: policy, serverOnly: true) }
             }
-            Button(text("选择另一块硬盘…", "Choose a Separate Disk…"), role: .destructive) {
-                Task { await controller.release(row, profile: profile, policy: policy) }
+            if row.source != .wechat {
+                Button(text("选择另一块硬盘…", "Choose a Separate Disk…"), role: .destructive) {
+                    Task { await controller.release(row, profile: profile, policy: policy) }
+                }
             }
             Button(text("取消", "Cancel"), role: .cancel) {}
         } message: { row in
             let scope = row.hasWeChatMigration
                 ? text("\n清单中记录的旧版微信硬链接也会一并移出。", "\nRecorded links in the legacy WeChat folder will also be removed.") : ""
-            Text(row.filename + "\n" + text("将回读服务器文件并核对本机原件。只留服务器副本时，原聊天将无法直接打开附件；服务器副本丢失后无法恢复。也可先备份到另一块硬盘。",
-                                               "Harborleaf verifies the server copy and local original first. Keeping only the server copy removes access from the original chat until restored. Losing the server copy means losing the file. You can also back up to a separate disk first.") + scope)
+            Text(row.filename + "\n" + text("将回读「\(profile.name)」的副本并核对本机原件。移出后需要放回才能从聊天打开。若唯一的服务器副本丢失，文件将无法恢复。",
+                                               "Harborleaf checks the original against “\(profile.name)”. Restore the file before opening it from the chat. If the only server copy is lost, you cannot recover it.") + scope)
+        }
+    }
+
+    private func searchBar(count: Int, active: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Button { focus = .search } label: { Image(systemName: "magnifyingglass") }
+                    .buttonStyle(.plain).keyboardShortcut("f", modifiers: .command)
+                    .help(text("查找（⌘F）", "Find (⌘F)"))
+                TextField(text("文件名、路径、日期或会话", "Filename, path, date or session"), text: $search)
+                    .focused($focus, equals: .search)
+                    .onSubmit { if count > 0 { focus = .grid } }
+                Picker(text("来源", "Source"), selection: $source) {
+                    Text(text("全部来源", "All Sources")).tag(ArchiveSource?.none)
+                    ForEach(ArchiveSource.allCases) { app in
+                        Text(app == .wechat ? text("微信", "WeChat") : app.title).tag(Optional(app))
+                    }
+                }.labelsHidden().fixedSize()
+                Picker(text("类型", "Type"), selection: $filter) {
+                    Text(text("全部类型", "All Types")).tag(ArchiveMedia?.none)
+                    ForEach(ArchiveMedia.allCases) { kind in Text(kind.title(L)).tag(Optional(kind)) }
+                }.labelsHidden().fixedSize()
+            }
+            HStack(spacing: 10) {
+                Toggle(text("本机缺失", "Missing locally"), isOn: $missingOnly)
+                    .help(text("只检查原路径是否缺文件，不下载附件。", "Check original paths for missing files without downloading them."))
+                Toggle(text("修改日期", "Modified"), isOn: $matchDay)
+                if matchDay {
+                    DatePicker(text("文件修改日期", "File modification date"), selection: $day, displayedComponents: .date)
+                        .labelsHidden().fixedSize()
+                }
+                Spacer()
+                Text(text("\(count) 项", "\(count) items")).monospacedDigit().foregroundStyle(.secondary)
+                if active {
+                    Button(text("重置", "Reset")) {
+                        search = ""; source = nil; filter = nil; matchDay = false; missingOnly = false; focus = .search
+                    }
+                }
+            }.controlSize(.small).font(.callout)
         }
     }
 
@@ -154,17 +198,15 @@ struct ArchiveGallery: View {
             return
         }
         let criteria = query.criteria
-        let work = Task.detached(priority: .userInitiated) {
-            var matches: [ArchiveRecord] = []
-            for row in rows {
-                if Task.isCancelled { break }
-                if (criteria.media == nil || row.media == criteria.media) && row.matches(terms: criteria.terms) {
-                    matches.append(row)
-                }
-            }
-            return matches
+        if !search.isEmpty, filtered?.query.criteria != criteria { try? await Task.sleep(for: .milliseconds(120)) }
+        guard !Task.isCancelled else { return }
+        let work = Task.detached(priority: .userInitiated) { try criteria.results(rows) }
+        guard var matches = try? await withTaskCancellationHandler(operation: { try await work.value },
+                                                                   onCancel: { work.cancel() }) else { return }
+        if criteria.missingOnly {
+            guard let missing = try? await controller.missingOriginals(matches, profile: profile) else { return }
+            matches = missing
         }
-        let matches = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
         guard !Task.isCancelled else { return }
         filtered = (query, matches)
     }
@@ -250,13 +292,13 @@ struct ArchiveGallery: View {
     private func itemDetails(_ row: ArchiveRecord) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(row.session?.title ?? row.filename).font(.callout.weight(.semibold)).lineLimit(1).help(row.filename)
-            let date = (row.session?.started ?? row.modified).formatted(date: .abbreviated, time: .omitted)
+            let date = (row.session?.started ?? row.modified).formatted(date: .abbreviated, time: .shortened)
             Text("\(row.source.title) · \(DisplayFormat.bytes(row.bytes)) · \(date)")
                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            Text(row.source.isSessionSource
-                 ? text("会话原件不会自动移出。此处可清除临时预览，不删除会话历史。", "Session originals stay in their app. Clear a temporary preview without removing session history.")
-                 : text("缓存到期只清除临时预览。聊天原件会保留，直到你选择移出。", "Only temporary previews expire. The chat original stays until you remove it."))
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if let path = row.paths.first, !row.source.isSessionSource {
+                Text(path).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    .textSelection(.enabled).help(row.paths.joined(separator: "\n") + "\nSHA-256 " + row.sha256)
+            }
             if let session = row.session {
                 Text([session.project, session.sessionID].compactMap { $0 }.joined(separator: " · "))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
@@ -274,11 +316,24 @@ struct ArchiveGallery: View {
             Button(text("放回原位", "Restore to Original Location")) {
                 Task { await controller.restore(row, profile: profile, policy: policy) }
             }.disabled(!snapshot.canChangeArchive)
-            if !row.source.isSessionSource, snapshot.presence[row.id] == .original || snapshot.presence[row.id] == .restored {
+            if !row.source.isSessionSource, snapshot.activeSources.contains(row.source),
+               snapshot.presence[row.id] == .original || snapshot.presence[row.id] == .restored {
                 Button(text("移出本机原件…", "Remove Local Original…")) { confirmation = row }
                     .disabled(!snapshot.canChangeArchive)
             }
             Menu {
+                Button(text("在 Finder 中显示临时副本", "Show Temporary Copy in Finder")) {
+                    Task { await controller.reveal(row, profile: profile, policy: policy) }
+                }.disabled(!snapshot.canPreview)
+                Button(text("复制原相对路径", "Copy Original Relative Path")) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(row.paths.joined(separator: "\n"), forType: .string)
+                }
+                Button(text("复制 SHA-256 校验值", "Copy SHA-256 Checksum")) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(row.sha256, forType: .string)
+                }
+                Divider()
                 Button(text("临时打开", "Open Temporary Copy")) {
                     Task { await controller.open(row, profile: profile, policy: policy) }
                 }.disabled(!snapshot.canPreview)
@@ -332,7 +387,8 @@ struct ArchiveGallery: View {
         case .original: return text("原件在本机", "Original on this Mac")
         case .changed: return text("本机有变化", "Local changes")
         case .inaccessible: return text("本机未验证", "Local copy unverified")
-        case .missing, nil: return text("已归档", "Archived")
+        case .missing: return text("本机缺失", "Missing locally")
+        case nil: return missingOnly ? text("本机缺失", "Missing locally") : text("已归档", "Archived")
         }
     }
 }
@@ -383,6 +439,8 @@ private struct ArchiveGalleryTile: View {
                 .frame(height: 92)
                 .accessibilityHidden(true)
                 Text(name).font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                Text("\((record.session?.started ?? record.modified).formatted(date: .numeric, time: .omitted)) · \(DisplayFormat.bytes(record.bytes))")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 Text("\(record.source.title) · \(status)")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }

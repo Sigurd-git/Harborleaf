@@ -332,6 +332,23 @@ final class OfflineEngineTests: XCTestCase {
         XCTAssertEqual(requests.last?.httpMethod, "POST")
     }
 
+    func testActionsWaitForDirectoryChecksAndLargeConflictCopies() async throws {
+        let id = UUID(), recorder = RequestRecorder()
+        let status = try JSONSerialization.data(withJSONObject: statusObject(id: id))
+        OfflineURLProtocol.install { request in
+            recorder.append(request)
+            return (200, request.url?.path == "/v1/status" ? status : Data(#"{"ok":true}"#.utf8))
+        }
+        let session = mockSession(); defer { session.invalidateAndCancel(); OfflineURLProtocol.clear() }
+        let control = OfflineControl(port: 15577, token: String(repeating: "a", count: 44), volumeID: id, pid: 42, session: session)
+        let operationID = UUID().uuidString
+        try await control.action(OfflineAction(action: "sync", path: "folder"))
+        try await control.action(OfflineAction(action: "resolve", operationID: operationID, resolution: "keepLocal"))
+        try await control.action(OfflineAction(action: "resolve", operationID: operationID, resolution: "keepRemote"))
+        let timeouts = recorder.requests.map(\.timeoutInterval)
+        XCTAssertEqual(timeouts, [5, 30, 5, 1800, 5, 5])
+    }
+
     func testFullStatusAcceptsLargeResponseAndPresentationStaysScopedOnAnOlderHelper() async throws {
         let id = UUID(), recorder = RequestRecorder()
         var object = statusObject(id: id)

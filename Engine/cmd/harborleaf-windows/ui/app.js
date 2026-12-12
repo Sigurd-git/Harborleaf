@@ -14,11 +14,18 @@ const words = {
     archiveSaving: "Saving archive folder…", archiveCandidates: (count, size) => `${count} backup candidates · ${size}`,
     archiveBackedUp: (added, unchanged, skipped) => `${added} newly archived · ${unchanged} unchanged · ${skipped} skipped`,
     archiveRecovered: (added, skipped) => `Recovered ${added} gallery entries from server manifests · ${skipped} skipped`,
+    archiveWeChatSwitch: "Switch WeChat backup here…", archiveWeChatSwitchTitle: "Switch WeChat backup here?",
+    archiveWeChatSwitchBody: folder => `Future WeChat backups from this computer will use the server folder “${folder}” on this connection. Existing archived files stay where they are.`,
+    archiveWeChatSwitchConfirm: "Switch destination", archiveWeChatSwitching: "Switching WeChat backup destination…",
+    archiveWeChatSwitched: "Future WeChat backups from this computer will use this folder.",
     archive_invalid: "Check the archive folder and connection settings.", archive_failed: "Archive operation failed.",
     archive_checksum: "The server copy or manifest failed verification.", archive_missing: "The archive file or manifest could not be found.",
     archive_preview_type: "This archive format has no desktop preview.", archive_preview_changed: "The local preview copy has changed and was kept.",
     archive_conflict: "Archive publication conflicted with a server file.", archive_cancelled: "Archive operation cancelled.",
     archive_busy: "Wait for the current archive operation to finish.", archive_no_viewer: "No desktop viewer could open this file.",
+    archive_wechat_bound: "This computer can back up WeChat attachments to only one location at a time. Use the existing backup location or switch WeChat backup here.",
+    archive_wechat_busy: "A WeChat backup or destination change is in progress. Wait for it to finish and try again.",
+    archive_wechat_binding: "Harborleaf could not read or save the WeChat backup destination on this computer.",
     unsupported: "This server cannot commit archive files safely.",
     connections: "Connections", newConnection: "New connection", editConnection: "Edit connection",
     loading: "Loading connections…", dismiss: "Dismiss", settings: "Settings", language: "Language",
@@ -131,11 +138,18 @@ const words = {
     archiveSaving: "正在保存归档目录…", archiveCandidates: (count, size) => `有 ${count} 项可备份 · 合计 ${size}`,
     archiveBackedUp: (added, unchanged, skipped) => `新归档 ${added} 项 · 未变化 ${unchanged} 项 · 跳过 ${skipped} 项`,
     archiveRecovered: (added, skipped) => `已从服务器清单补回 ${added} 条图库记录 · 跳过 ${skipped} 条`,
+    archiveWeChatSwitch: "将微信备份切换到此处…", archiveWeChatSwitchTitle: "将微信备份切换到此处？",
+    archiveWeChatSwitchBody: folder => `这台电脑今后的微信备份将保存到当前连接的服务器目录「${folder}」。已经归档的文件会保留在原处。`,
+    archiveWeChatSwitchConfirm: "切换备份位置", archiveWeChatSwitching: "正在切换微信备份位置…",
+    archiveWeChatSwitched: "这台电脑今后的微信备份将保存到此目录。",
     archive_invalid: "请检查归档目录和连接设置。", archive_failed: "归档操作未完成。",
     archive_checksum: "服务器副本或归档清单未通过核验。", archive_missing: "找不到归档文件或清单。",
     archive_preview_type: "此归档格式暂无桌面预览。", archive_preview_changed: "本机预览副本已修改并保留。",
     archive_conflict: "归档写入与服务器上的文件冲突。", archive_cancelled: "归档操作已取消。",
     archive_busy: "请等待当前归档操作结束。", archive_no_viewer: "没有可打开该文件的桌面应用。",
+    archive_wechat_bound: "同一台电脑的微信附件每次只能备份到一个位置。请返回原备份位置，或将微信备份切换到此处。",
+    archive_wechat_busy: "正在备份微信附件或切换备份位置。请等待当前操作结束后重试。",
+    archive_wechat_binding: "Harborleaf 无法读取或保存这台电脑的微信备份位置。",
     unsupported: "此服务器无法安全提交归档文件。",
     connections: "连接", newConnection: "新建连接", editConnection: "编辑连接", loading: "正在读取连接…",
     dismiss: "关闭提示", settings: "设置", language: "语言", systemLanguage: "跟随系统", save: "保存", cancel: "取消", remove: "移除",
@@ -570,6 +584,7 @@ function archivePanel(connection) {
     model.write = action;
     model.error = "";
     model.notice = null;
+    model.retryWeChatSwitch = false;
     model.paint();
     try {
       const result = await api("archive", {id, archive: {action, ...fields}});
@@ -584,9 +599,12 @@ function archivePanel(connection) {
         model.notice = ["archiveRecovered", result.added, result.skipped];
       } else if (action === "inspect") {
         model.notice = ["archiveCandidates", result.count, bytes(result.bytes)];
+      } else if (action === "wechatSwitch") {
+        model.notice = ["archiveWeChatSwitched"];
       }
     } catch (error) {
       model.error = error.message;
+      model.retryWeChatSwitch = action === "wechatSwitch" && error.message === "archive_wechat_busy";
     } finally {
       model.write = "";
       model.paint();
@@ -647,6 +665,8 @@ function archivePanel(connection) {
   source.addEventListener("change", () => {
     model.source = source.value;
     model.folder = "";
+    if (model.error === "archive_wechat_bound" || model.error === "archive_wechat_busy") model.error = "";
+    model.retryWeChatSwitch = false;
     model.paint();
   });
   const browse = button("archiveChoose", "secondary", choose, "folder");
@@ -655,7 +675,15 @@ function archivePanel(connection) {
   const sourceRow = element("div", "button-group");
   sourceRow.append(source, browse, inspect, backup);
   const folder = element("p", "archive-hint");
-  controls.append(destinationRow, element("p", "archive-hint", t("archiveExplain")), sourceRow, folder, status, previewStatus);
+  const switchWeChat = button("archiveWeChatSwitch", "secondary", async () => {
+    const directory = model.data.directory;
+    if (await confirm("archiveWeChatSwitchTitle", "archiveWeChatSwitchBody", "archiveWeChatSwitchConfirm", {bodyArgs: [directory]})) {
+      await change("wechatSwitch", {directory});
+    }
+  });
+  const switchRow = element("div", "button-group");
+  switchRow.append(switchWeChat);
+  controls.append(destinationRow, element("p", "archive-hint", t("archiveExplain")), sourceRow, folder, status, switchRow, previewStatus);
 
   const heading = element("h2", "section-title");
   const search = element("input");
@@ -692,7 +720,10 @@ function archivePanel(connection) {
     browse.disabled = !idle;
     inspect.disabled = backup.disabled = !idle || !saved || !model.folder;
     folder.textContent = model.folder || t("archiveFolderHint", archiveSources[model.source][1]);
-    const progress = {backup: "archiveBackingUp", rebuild: "archiveRebuilding", inspect: "archiveScanning", configure: "archiveSaving"};
+    switchRow.hidden = model.source !== "wechat" || (model.error !== "archive_wechat_bound" && !model.retryWeChatSwitch);
+    switchWeChat.disabled = !idle || !saved;
+    const progress = {backup: "archiveBackingUp", rebuild: "archiveRebuilding", inspect: "archiveScanning",
+                      configure: "archiveSaving", wechatSwitch: "archiveWeChatSwitching"};
     const message = model.error || model.loadingError || progress[model.write];
     status.textContent = message ? t(message) : model.notice ? t(...model.notice) : "";
     previewStatus.textContent = model.previewError ? t(model.previewError) : model.preview ? t("archiveRetrieving") : "";

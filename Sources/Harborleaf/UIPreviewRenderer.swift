@@ -18,6 +18,13 @@ enum UIPreviewRenderer {
         application.setActivationPolicy(.accessory)
         do {
             try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+            if CommandLine.arguments.contains("--check-archive") {
+                try renderArchiveGallery(output: output)
+                if CommandLine.arguments.contains("--check-gallery-space") {
+                    try ArchiveGallerySmoke.run(output: output)
+                }
+                exit(0)
+            }
             if CommandLine.arguments.contains("--check-repairs") {
                 try renderRepairs(output: output)
                 exit(0)
@@ -197,6 +204,7 @@ enum UIPreviewRenderer {
         let profile = ConnectionProfile(name: sample("资料归档", "Document Archive"), kind: .webdav, endpoint: "https://dav.example/")
         var policy = ArchivePolicy()
         policy.connectionID = profile.id
+        policy.sources = [.wechat, .whatsapp]
         let fixture: [(String, String, Int64)] = [
             ("whatsapp", sample("项目计划.pdf", "Project plan.pdf"), 238_214),
             ("whatsapp", sample("会议照片.jpg", "Meeting photo.jpg"), 2_411_384),
@@ -240,9 +248,11 @@ enum UIPreviewRenderer {
         let controller = ArchiveController(preview: profile, snapshot: snapshot, root: output)
         for (name, width) in [("narrow", 520.0), ("wide", 720.0)] {
             try render(AttachmentArchivePanel(controller: controller, profile: profile).padding(14),
-                       size: CGSize(width: width, height: 285),
+                       size: CGSize(width: width, height: 335),
                        to: output.appendingPathComponent("attachment-archive-\(name).png"))
         }
+        try render(ArchiveGallery(controller: controller, profile: profile, policy: policy, findWeChat: true),
+                   size: CGSize(width: 650, height: 500), to: output.appendingPathComponent("archive-find-wechat.png"))
         for (name, size) in [("narrow", CGSize(width: 570, height: 470)), ("wide", CGSize(width: 920, height: 650))] {
             let screenshot = output.appendingPathComponent("archive-gallery-\(name).png")
             try render(ArchiveGallery(controller: controller, profile: profile, policy: policy), size: size,

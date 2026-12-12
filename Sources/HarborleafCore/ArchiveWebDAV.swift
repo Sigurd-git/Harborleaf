@@ -6,10 +6,26 @@ protocol ArchiveRemote: Sendable {
     func put(_ source: URL, at path: String, sha: String, size: Int64) async throws
     func fetch(_ path: String, into directory: URL) async throws -> URL
     func manifests() async throws -> [ArchiveManifestFile]
+    func inventory() async throws -> ArchiveInventory
+}
+
+struct ArchiveInventory {
+    let manifests: Set<ArchiveManifestFile>
+    // Some transports use nested, append-only slots instead of a flat object directory.
+    let objects: Set<String>?
+    var objectSizes = [String: Int64]()
+
+    func contains(_ row: ArchiveRecord) -> Bool {
+        manifests.contains(row.manifest) && (objects?.contains(row.sha256) ?? true)
+            && (objectSizes[row.sha256] ?? row.bytes) == row.bytes
+    }
 }
 
 extension ArchiveRemote {
     func tracking(_ sink: @escaping ArchiveByteSink) -> any ArchiveRemote { self }
+    func inventory() async throws -> ArchiveInventory {
+        try await ArchiveInventory(manifests: Set(manifests()), objects: nil)
+    }
 }
 
 public struct ArchiveRemoteLocation: Sendable {
@@ -204,7 +220,7 @@ struct ArchiveWebDAV: ArchiveRemote {
         var r = request("PROPFIND", url)
         r.setValue(depth, forHTTPHeaderField: "Depth")
         r.setValue("application/xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        r.httpBody = Data(#"<?xml version="1.0"?><propfind xmlns="DAV:"><prop><resourcetype/></prop></propfind>"#.utf8)
+        r.httpBody = Data(#"<?xml version="1.0"?><propfind xmlns="DAV:"><prop><resourcetype/><getcontentlength/></prop></propfind>"#.utf8)
         let (data, response) = try await session.data(for: r)
         guard code(response) == 207 else { throw ArchiveError.response("PROPFIND", code(response)) }
         return data
@@ -348,31 +364,63 @@ struct ArchiveWebDAV: ArchiveRemote {
         return destination
     }
     func manifests() async throws -> [ArchiveManifestFile] {
-        let data = try await propfind(address("records", directory: true), depth: "1")
+        try await index("records").manifests.sorted { $0.filename < $1.filename }
+    }
+    func inventory() async throws -> ArchiveInventory {
+        // Two directory requests per incremental pass, independent of the number of files.
+        let records = try await index("records").manifests
+        let objects = try await index("objects")
+        return ArchiveInventory(manifests: records, objects: objects.objects, objectSizes: objects.sizes)
+    }
+    private func index(_ folder: String) async throws -> ArchiveDAVIndex {
+        let data = try await propfind(address(folder, directory: true), depth: "1")
         let parser = XMLParser(data: data)
         let collector = ArchiveDAVIndex()
         parser.shouldProcessNamespaces = true
         parser.shouldResolveExternalEntities = false
         parser.delegate = collector
         guard parser.parse() else { throw ArchiveError.invalid }
-        return collector.manifests.sorted { $0.filename < $1.filename }
+        return collector
     }
 }
 
-private final class ArchiveDAVIndex: NSObject, XMLParserDelegate {
-    var manifests = Set<ArchiveManifestFile>(), current: String?
+final class ArchiveDAVIndex: NSObject, XMLParserDelegate {
+    var manifests = Set<ArchiveManifestFile>()
+    var objects = Set<String>()
+    var sizes = [String: Int64]()
+    private var href: String?, length: Int64?, current: String?
+    private var collection = false
     func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
                 qualifiedName qName: String?, attributes attributeDict: [String: String]) {
-        if namespaceURI == "DAV:", elementName == "href" { current = "" }
+        guard namespaceURI == "DAV:" else { return }
+        switch elementName {
+        case "response": href = nil; length = nil; collection = false
+        case "collection": collection = true
+        case "href", "getcontentlength": current = ""
+        default: break
+        }
     }
     func parser(_ parser: XMLParser, foundCharacters string: String) { current?.append(string) }
     func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
-        guard namespaceURI == "DAV:", elementName == "href", let text = current else { return }
-        current = nil
-        let path = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines))?.path ?? ""
-        let file = URL(fileURLWithPath: path)
-        guard file.deletingLastPathComponent().lastPathComponent == "records",
-              let manifest = ArchiveManifestFile(filename: file.lastPathComponent) else { return }
-        manifests.insert(manifest)
+        guard namespaceURI == "DAV:" else { return }
+        if elementName == "href" {
+            href = current?.trimmingCharacters(in: .whitespacesAndNewlines)
+            current = nil
+        } else if elementName == "getcontentlength" {
+            length = current.flatMap { Int64($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            current = nil
+        }
+        guard elementName == "response", !collection, let href else { return }
+        let path = URL(string: href)?.path ?? ""
+        let parts = path.split(separator: "/").suffix(2)
+        guard parts.count == 2, let filename = parts.last else { return }
+        if parts.first == "records", let manifest = ArchiveManifestFile(filename: String(filename)) {
+            manifests.insert(manifest)
+        } else if parts.first == "objects", filename.hasSuffix(".bin"), filename.utf8.count == 68 {
+            let hash = String(filename.dropLast(4))
+            objects.insert(hash)
+            // A reported truncation needs a full readback even when the name is unchanged.
+            if let length, length >= 0 { sizes[hash] = length }
+        }
     }
 }

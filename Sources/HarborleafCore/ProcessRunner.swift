@@ -44,6 +44,7 @@ public enum ProcessRunner {
                            input: Data? = nil, seekableInput: Bool = false, timeout: TimeInterval = 30,
                            isolatedEnvironment: Bool = false, currentDirectory: URL? = nil, killTree: Bool = false,
                            errorProgress: (@Sendable (String) -> Void)? = nil) async throws -> ProcessOutput {
+        try Task.checkCancellation()
         let worker = Task.detached(priority: .utility) {
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
@@ -69,6 +70,7 @@ public enum ProcessRunner {
             if let currentDirectory { process.currentDirectoryURL = currentDirectory }
             process.standardOutput = stdout; process.standardError = stderr
             process.standardInput = configInput ?? stdin
+            try Task.checkCancellation()
             try process.run()
             // The input remains in memory and is sent only through stdin.
             DispatchQueue.global(qos: .utility).async {
@@ -79,13 +81,16 @@ public enum ProcessRunner {
             var expired = false
             let errorReader = errorProgress == nil ? nil : try? FileHandle(forReadingFrom: directory.appendingPathComponent("stderr"))
             defer { try? errorReader?.close() }
+            func reportErrorProgress() {
+                if let errorReader, let errorProgress, let data = try? errorReader.readToEnd(), !data.isEmpty {
+                    errorProgress(String(decoding: data, as: UTF8.self))
+                }
+            }
             var nextProgress = ProcessInfo.processInfo.systemUptime
             while process.isRunning {
-                if let errorReader, let errorProgress, ProcessInfo.processInfo.systemUptime >= nextProgress {
+                if errorReader != nil, ProcessInfo.processInfo.systemUptime >= nextProgress {
                     nextProgress = ProcessInfo.processInfo.systemUptime + 0.5
-                    if let data = try? errorReader.readToEnd(), !data.isEmpty {
-                        errorProgress(String(decoding: data, as: UTF8.self))
-                    }
+                    reportErrorProgress()
                 }
                 if Task.isCancelled || ProcessInfo.processInfo.systemUptime >= deadline {
                     expired = true
@@ -119,6 +124,8 @@ public enum ProcessRunner {
                 while process.isRunning && ProcessInfo.processInfo.systemUptime < reapDeadline { await pause() }
             }
             try? stdin.fileHandleForReading.close()
+            reportErrorProgress()
+            try Task.checkCancellation()
             if expired { throw HarborleafError.engine(L("进程执行超时或已取消，已停止该子进程。")) }
             let output = try Data(contentsOf: directory.appendingPathComponent("stdout"))
             let error = try Data(contentsOf: directory.appendingPathComponent("stderr"))

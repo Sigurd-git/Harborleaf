@@ -403,14 +403,14 @@ struct LogViewer: View {
         guard !reading else { return }
         reading = true
         let url = paths.log(profile.id)
-        let log = await Task.detached(priority: .utility) {
+        let log = await Task.detached(priority: .utility) { [L] in
             guard FileManager.default.fileExists(atPath: url.path) else { return L("还没有日志。连接之后这里会有记录。") }
             do {
                 let handle = try FileHandle(forReadingFrom: url)
                 defer { try? handle.close() }
                 let size = try handle.seekToEnd()
                 try handle.seek(toOffset: size > 65_536 ? size - 65_536 : 0)
-                return String(decoding: try handle.readToEnd() ?? Data(), as: UTF8.self)
+                return String(decoding: try handle.read(upToCount: 65_536) ?? Data(), as: UTF8.self)
             } catch { return L("读取日志失败：\(error.localizedDescription)") }
         }.value
         rawContents = log

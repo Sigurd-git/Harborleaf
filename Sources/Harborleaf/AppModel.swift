@@ -551,6 +551,11 @@ final class AppModel: ObservableObject {
 
     func save(_ profile: ConnectionProfile, secret: ConnectionSecret, original: ConnectionProfile?) async -> Bool {
         guard storageReady, !blocked, !busyIDs.contains(profile.id) else { return false }
+        guard archives.beginProfileChange(profile.id) else {
+            showError(L("保存失败"), HarborleafError.pending(L("附件归档正在运行。请稍后再修改连接。")))
+            return false
+        }
+        defer { archives.endProfileChange(profile.id) }
         persisting = true
         defer { persisting = false }
         do {
@@ -728,6 +733,11 @@ final class AppModel: ObservableObject {
     func deleteProfile(_ profile: ConnectionProfile, keepCache: Bool) async {
         let id = profile.id
         guard storageReady, editor == nil, !isBusy(id), profiles.contains(profile) else { return }
+        guard archives.beginProfileChange(id) else {
+            showError(L("无法删除连接"), HarborleafError.pending(L("附件归档正在运行。请稍后再修改连接。")))
+            return
+        }
+        defer { archives.endProfileChange(id, removed: !profiles.contains { $0.id == id }) }
         persisting = true
         busyIDs.insert(id)
         busyLabels[id] = L("正在删除连接…")

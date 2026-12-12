@@ -427,7 +427,7 @@ final class AttachmentArchiveTests: XCTestCase {
             }
         }
         var gate = ready.makeAsyncIterator()
-        let atSecond = await gate.next()
+        let atSecond: Void? = await gate.next()
         XCTAssertNotNil(atSecond)
         task.cancel()
         unblock.finish()
@@ -595,6 +595,225 @@ final class AttachmentArchiveTests: XCTestCase {
         XCTAssertEqual(after.count, 2)
     }
 
+    func testOnlyOneWeChatTargetPerMacIncludingOldPoliciesAndParallelSaves() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        let paths = AppPaths(root: f.rootStore, mounts: f.root.appendingPathComponent("mounts"))
+        let a = ConnectionProfile(name: "A", endpoint: "https://a.example/")
+        let b = ConnectionProfile(name: "B", endpoint: "https://b.example/")
+        try ProfileStore(paths: paths).save([a, b])
+        let first = ArchiveLibrary(paths: paths, connectionID: a.id, home: f.home)
+        let second = ArchiveLibrary(paths: paths, connectionID: b.id, home: f.home)
+        var ruleA = f.rule()
+        ruleA.connectionID = a.id
+        ruleA.sources = [.wechat]
+        var ruleB = ruleA
+        ruleB.connectionID = b.id
+        try await first.save(ruleA)
+        do { try await second.save(ruleB); XCTFail("Conflicting WeChat destination") }
+        catch ArchiveError.weChatTarget(let other) { XCTAssertEqual(other, "A") }
+        let notSaved = try await second.policy()
+        XCTAssertNil(notSaved)
+        var allowed = ruleB
+        allowed.sources = [.whatsapp]
+        try await second.save(allowed)
+        let file = paths.root.appendingPathComponent("AttachmentArchive/\(b.id.uuidString)/policy.json")
+        // Simulate two policies written by a previous version, without calling a server.
+        try protectedAtomicWrite(JSONEncoder().encode(ruleB), to: file)
+        let remote = FixtureArchiveRemote(root: f.root.appendingPathComponent("remote"))
+        let path = "a/msg/file/2026-01/receipts.pdf"
+        try f.make(.wechat, path, "do not upload")
+        do { _ = try await first.backup(ruleA, identity: "A", remote: remote); XCTFail("Legacy split") }
+        catch ArchiveError.weChatTarget(let other) { XCTAssertEqual(other, "B") }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.root.appendingPathComponent("remote").path))
+        var off = ruleA
+        off.sources = []
+        try await first.save(off)
+        let result = try await second.backup(ruleB, identity: "B", remote: remote)
+        XCTAssertEqual(result.uploaded, 1)
+        let stored = try await second.records()
+        let row = try XCTUnwrap(stored.first)
+        do {
+            _ = try await second.release(row, policy: ruleB, profile: b, secret: .init(), external: f.root, canRelease: { true })
+            XCTFail("Blocked second disk")
+        } catch ArchiveError.weChatExternal {}
+        try await second.save(allowed)
+        let stillThere = try await second.records()
+        XCTAssertEqual(stillThere, stored)
+        XCTAssertEqual(try Data(contentsOf: f.file(.wechat, path)), Data("do not upload".utf8))
+        let policies = [ruleA, ruleB]
+        let wins = await withTaskGroup(of: Bool.self) { group in
+            for (index, store) in [first, second].enumerated() {
+                group.addTask { (try? await store.save(policies[index])) != nil }
+            }
+            var count = 0
+            for await success in group where success { count += 1 }
+            return count
+        }
+        XCTAssertEqual(wins, 1)
+    }
+
+    func testWeChatBindingIgnoresDisabledConnectionsAndProtectsUnreadableRules() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        let paths = AppPaths(root: f.rootStore, mounts: f.root.appendingPathComponent("mounts"))
+        let profiles = ProfileStore(paths: paths)
+        var a = ConnectionProfile(name: "A", endpoint: "https://a.example/")
+        let b = ConnectionProfile(name: "B", endpoint: "https://b.example/")
+        let first = ArchiveLibrary(paths: paths, connectionID: a.id, home: f.home)
+        let second = ArchiveLibrary(paths: paths, connectionID: b.id, home: f.home)
+        var rule = f.rule()
+        rule.sources = [.wechat]
+        rule.connectionID = a.id
+        try await first.save(rule)
+        let standalone = try await second.otherWeChatTarget()
+        XCTAssertEqual(standalone, a.id.uuidString)
+        a.readOnly = true
+        try profiles.save([a, b])
+        rule.connectionID = b.id
+        try await second.save(rule)
+        a.readOnly = false
+        try profiles.save([a, b])
+        let conflict = try await second.otherWeChatTarget()
+        XCTAssertEqual(conflict, "A")
+        let folder = paths.root.appendingPathComponent("AttachmentArchive/" + a.id.uuidString)
+        try protectedAtomicWrite(Data("broken".utf8), to: folder.appendingPathComponent("policy.json"))
+        do { try await second.save(rule); XCTFail("Unknown binding must block WeChat") }
+        catch ArchiveError.unreadablePolicy(let name) { XCTAssertEqual(name, "A") }
+        var other = rule
+        other.sources = [.whatsapp]
+        try await second.save(other)
+        other.connectionID = a.id
+        try await first.save(other)
+        let saved = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        let preserved = try XCTUnwrap(saved.first { $0.hasPrefix(".damaged-policy-") })
+        XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent(preserved)), Data("broken".utf8))
+        try await second.save(rule)
+        try profiles.save([a])
+        do { try await second.save(rule); XCTFail("Removed connections must stay inactive") }
+        catch ArchiveError.weChatInactive {}
+    }
+
+    func testTwoMacsSharingArchiveKeepDistinctPathsAndVersionsAndFindMissingWeChatFiles() async throws {
+        let a = try Fixture(), b = try Fixture()
+        defer { a.cleanup(); b.cleanup() }
+        let shared = "account/msg/file/2026-01/季度 Report.pdf"
+        let different = "account/msg/file/2026-01/budget.pdf"
+        let alias = "account/msg/file/2026-02/another.pdf"
+        let remote = FixtureArchiveRemote(root: a.root.appendingPathComponent("remote"))
+        let mac1 = ArchiveLibrary(root: a.rootStore, home: a.home)
+        let mac2 = ArchiveLibrary(root: b.rootStore, home: b.home)
+        for f in [a, b] { try f.make(.wechat, shared, "same") }
+        try a.make(.wechat, different, "one")
+        try b.make(.wechat, different, "two")
+        try b.make(.wechat, alias, "same")
+        var rule = a.rule()
+        rule.sources = [.wechat]
+        _ = try await mac1.backup(rule, identity: "shared", remote: remote)
+        _ = try await mac2.backup(rule, identity: "shared", remote: remote)
+        let count = await remote.objectCount()
+        let manifests = try await remote.manifests()
+        XCTAssertEqual(count, 3)
+        XCTAssertEqual(manifests.count, 5)
+        let extra = try await mac1.rebuild(identity: "shared", remote: remote)
+        XCTAssertEqual(extra, 2)
+        _ = try await mac2.rebuild(identity: "shared", remote: remote)
+        let rows = try await mac1.records(), other = try await mac2.records()
+        XCTAssertEqual(rows, other)
+        XCTAssertEqual(rows.count, 4)
+        let same = try XCTUnwrap(rows.first { $0.paths == [shared] })
+        XCTAssertTrue(same.matches("微信 文档 ｒｅｐｏｒｔ"))
+        XCTAssertTrue(same.matches("微信附件 Report"))
+        XCTAssertTrue(same.matches(a.file(.wechat, shared).absoluteString))
+        let copy = ArchiveRecord(id: UUID(), source: .wechat, paths: ["other/msg/file/2026-01/季度 Report.pdf"],
+                                 bytes: same.bytes, sha256: same.sha256, archived: same.archived, stamp: same.stamp, target: same.target)
+        let search = ArchiveSearch(a.file(.wechat, shared).absoluteString)
+        XCTAssertEqual(try search.results([copy, same]).map(\.id), [same.id, copy.id])
+        XCTAssertTrue(same.matches(String(same.sha256.prefix(12))))
+        XCTAssertEqual(try ArchiveSearch("微信", media: .document).results(rows).count, 4)
+        XCTAssertTrue(try ArchiveSearch("微信", source: .whatsapp).results(rows).isEmpty)
+        let missing = try await mac1.missingOriginals(rows)
+        XCTAssertEqual(missing.map(\.paths), [[alias]])
+        let differentVersions = rows.filter { $0.paths == [different] }
+        XCTAssertEqual(differentVersions.count, 2)
+        let theirs = try XCTUnwrap(differentVersions.first { $0.sha256 == ArchiveFiles.key(Data("two".utf8)) })
+        do { try await mac1.restore(theirs, remote: remote); XCTFail("Must not overwrite a different version") }
+        catch ArchiveError.conflict {}
+        XCTAssertEqual(try Data(contentsOf: a.file(.wechat, different)), Data("one".utf8))
+        let repeated = try await mac1.backup(rule, identity: "shared", remote: remote)
+        XCTAssertEqual(repeated.unchanged, 2)
+        XCTAssertEqual(repeated.uploaded, 0)
+    }
+
+    func testIncrementalRepairsReplacedTargetAndRecoversAroundBrokenManifests() async throws {
+        let f = try Fixture()
+        defer { f.cleanup() }
+        try f.make(.whatsapp, f.video, "movie")
+        let server = f.root.appendingPathComponent("remote")
+        let remote = FixtureArchiveRemote(root: server)
+        let lib = ArchiveLibrary(root: f.rootStore, home: f.home)
+        let profile = ConnectionProfile(name: "local", endpoint: "https://example.test/")
+        var policy = f.rule()
+        policy.sources = [.whatsapp]
+        policy.connectionID = profile.id
+        let identity = try ArchiveRemoteLocation(profile: profile, directory: policy.directory).identity
+        _ = try await lib.backup(policy, identity: identity, remote: remote, now: f.now)
+        let previous = try await lib.records()
+        let row = try XCTUnwrap(previous.first)
+        let index = ArchiveDAVIndex()
+        let xml = """
+        <multistatus xmlns="DAV:">
+        <response><href>/root/objects/\(row.sha256).bin</href><propstat><prop><getcontentlength>1</getcontentlength></prop></propstat></response>
+        <response><href>/root/objects/\(String(repeating: "a", count: 64)).bin</href><propstat><prop><resourcetype><collection/></resourcetype></prop></propstat></response>
+        <response><href>/root/records/\(row.manifest.filename)</href></response>
+        </multistatus>
+        """
+        let parser = XMLParser(data: Data(xml.utf8))
+        parser.shouldProcessNamespaces = true
+        parser.delegate = index
+        XCTAssertTrue(parser.parse())
+        XCTAssertEqual(index.objects, [row.sha256])
+        XCTAssertEqual(index.manifests, [row.manifest])
+        XCTAssertFalse(ArchiveInventory(manifests: index.manifests, objects: index.objects, objectSizes: index.sizes).contains(row))
+        let attempt = try await lib.lastAttempt(policy: policy, profile: profile)
+        XCTAssertEqual(attempt, f.now)
+        var other = policy
+        other.directory = "another"
+        let newAttempt = try await lib.lastAttempt(policy: other, profile: profile)
+        XCTAssertNil(newAttempt)
+        let object = server.appendingPathComponent("objects/" + row.sha256 + ".bin")
+        let manifest = server.appendingPathComponent(row.manifest.remotePath)
+        let originalManifest = try Data(contentsOf: manifest)
+        try FileManager.default.removeItem(at: object)
+        let repaired = try await lib.backup(policy, identity: identity, remote: remote, now: f.now.addingTimeInterval(60))
+        XCTAssertTrue(repaired.issues.isEmpty)
+        XCTAssertEqual(try Data(contentsOf: object), Data("movie".utf8))
+        try FileManager.default.moveItem(at: server, to: f.root.appendingPathComponent("retired"))
+        let newDrive = try await lib.backup(policy, identity: identity, remote: remote, now: f.now.addingTimeInterval(120))
+        XCTAssertEqual(newDrive.uploaded, 1)
+        XCTAssertTrue(newDrive.issues.isEmpty)
+        XCTAssertEqual(try Data(contentsOf: manifest), originalManifest)
+        let bad = server.appendingPathComponent("records/" + UUID().uuidString + ".json")
+        try Data("broken".utf8).write(to: bad)
+        let fresh = ArchiveLibrary(root: f.root.appendingPathComponent("fresh"), home: f.home)
+        let report = try await fresh.recoverGallery(identity: identity, remote: remote)
+        XCTAssertEqual(report.added, 1)
+        XCTAssertEqual(report.skipped, 1)
+        let recovered = try await fresh.records()
+        XCTAssertEqual(recovered, previous)
+        let local = f.root.appendingPathComponent("fresh/" + row.manifest.remotePath)
+        try Data("unreadable".utf8).write(to: local)
+        let readable = try await fresh.records()
+        XCTAssertTrue(readable.isEmpty)
+        let fixed = try await fresh.recoverGallery(identity: identity, remote: remote)
+        XCTAssertEqual(fixed.added, 1)
+        let reloaded = try await fresh.records()
+        XCTAssertEqual(reloaded, previous)
+        let preserved = try FileManager.default.contentsOfDirectory(at: local.deletingLastPathComponent(), includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix(".damaged-") }
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(preserved.first)), Data("unreadable".utf8))
+    }
+
     func testScheduleIsOptInAndCatchUpChecksLastAttempt() throws {
         let f = try Fixture()
         defer { f.cleanup() }
@@ -703,6 +922,11 @@ actor FixtureArchiveRemote: ArchiveRemote {
     func manifests() throws -> [ArchiveManifestFile] {
         try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("records").path)
             .compactMap(ArchiveManifestFile.init(filename:))
+    }
+    func inventory() throws -> ArchiveInventory {
+        guard FileManager.default.fileExists(atPath: root.appendingPathComponent("records").path) else { throw ArchiveError.missing }
+        let files = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("objects").path)
+        return try ArchiveInventory(manifests: Set(manifests()), objects: Set(files.map { String($0.dropLast(4)) }))
     }
     func objectCount() -> Int { (try? FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("objects").path).count) ?? 0 }
     func loseNextManifestResponse() { dropManifestResponse = true }

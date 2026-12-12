@@ -64,6 +64,11 @@ class ArchivePage(Gtk.Box):
         self.message = self.label("")
         self.message.set_no_show_all(True)
         self.pack_start(self.message, False, False, 0)
+        self.wechat_conflict = False
+        self.switch_wechat = self.make_button("Switch WeChat Backup Here…", self.confirm_wechat_switch)
+        self.switch_wechat.set_halign(Gtk.Align.START)
+        self.switch_wechat.set_no_show_all(True)
+        self.pack_start(self.switch_wechat, False, False, 0)
 
         toolbar = Gtk.Box(spacing=6)
         self.search = Gtk.SearchEntry(placeholder_text=self.t("Search archives"))
@@ -105,6 +110,9 @@ class ArchivePage(Gtk.Box):
 
     def set_source(self):
         self.folder = None
+        if self.wechat_conflict:
+            self.wechat_conflict = False
+            self.show_message("")
         self.source_path.set_text(self.t("Choose the {folder} folder on this computer.", folder=SOURCE_FOLDERS[self.source.get_active_id()]))
         self.source_path.set_tooltip_text(None)
         self.update_actions()
@@ -208,6 +216,8 @@ class ArchivePage(Gtk.Box):
         self.source.set_sensitive(idle)
         self.inspect.set_sensitive(idle and ready and self.folder is not None)
         self.backup.set_sensitive(idle and ready and self.folder is not None)
+        self.switch_wechat.set_visible(self.wechat_conflict and self.source.get_active_id() == "wechat")
+        self.switch_wechat.set_sensitive(idle and ready)
         self.prev.set_sensitive(self.offset > 0)
         self.next.set_sensitive(self.offset + PAGE_SIZE < self.matches)
         self.prev.set_visible(self.matches > PAGE_SIZE)
@@ -222,7 +232,11 @@ class ArchivePage(Gtk.Box):
     def run(self, key, action, done, failure=None, **fields):
         def failed(error):
             if self.active:
-                self.show_message(self.t(ERRORS.get(getattr(error, "code", ""), "Archive operation failed.")))
+                code = getattr(error, "code", "")
+                if action in ("backup", "wechatSwitch"):
+                    self.wechat_conflict = (code == "archive_wechat_bound" or
+                                            action == "wechatSwitch" and code == "archive_wechat_busy")
+                self.show_message(self.t(ERRORS.get(code, "Archive operation failed.")))
                 self.update_actions()
             if failure:
                 failure()
@@ -231,13 +245,21 @@ class ArchivePage(Gtk.Box):
     def configure(self):
         self.mutate("configure", directory=self.directory.get_text())
 
+    def confirm_wechat_switch(self):
+        directory = self.destination
+        details = self.t("Future WeChat backups from this computer will use the server folder “{folder}” on this connection. Existing archived files stay where they are.",
+                         folder=directory)
+        if self.window._message("Switch WeChat backup here?", details, confirm=True):
+            self.mutate("wechatSwitch", directory=directory)
+
     def mutate(self, action, **fields):
         if self.write_key in self.window.busy:
             return
         self.writing = action
+        self.wechat_conflict = False
         progress = {"backup": "Backing up files… You can preview completed backups.",
                     "inspect": "Finding backup candidates…", "rebuild": "Reading archive manifests on the server…",
-                    "configure": "Saving archive folder…"}
+                    "configure": "Saving archive folder…", "wechatSwitch": "Switching WeChat backup destination…"}
         self.show_message(self.t(progress[action]))
         if action in ("backup", "inspect"):
             fields.update(source=self.source.get_active_id(), folder=self.folder)
@@ -249,6 +271,8 @@ class ArchivePage(Gtk.Box):
             if action == "configure":
                 self.render(result)
                 self.show_message("")
+            elif action == "wechatSwitch":
+                self.show_message(self.t("Future WeChat backups from this computer will use this folder."))
             elif action == "inspect":
                 self.show_message(self.t("{count} backup candidates · {size}", count=result["count"], size=GLib.format_size(result["bytes"])))
             else:

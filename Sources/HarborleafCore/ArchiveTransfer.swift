@@ -72,6 +72,17 @@ struct ArchiveTransfer: ArchiveRemote {
             return manifest
         } ?? []
     }
+    func inventory() async throws -> ArchiveInventory {
+        var records = Set<ArchiveManifestFile>(), objects = Set<String>()
+        for name in try await run("inventory").ids ?? [] {
+            if let manifest = ArchiveManifestFile(filename: name) {
+                records.insert(manifest)
+            } else if name.hasSuffix(".bin"), name.utf8.count == 68 {
+                objects.insert(String(name.dropLast(4)))
+            } else { throw ArchiveError.invalid }
+        }
+        return ArchiveInventory(manifests: records, objects: objects)
+    }
 
     private func run(_ operation: String, path: String? = nil, localPath: String? = nil,
                      sha: String? = nil, size: Int64? = nil) async throws -> Reply {

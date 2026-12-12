@@ -44,6 +44,178 @@ func backgroundTestUpload(t *testing.T, s *Store, name, contents string) *Operat
 	return o
 }
 
+func TestUploadRetryCoalescingRebuildsSnapshotForNewEdit(t *testing.T) {
+	const name, before, after = "edited-during-retry", "initial", "updated"
+	s := newMetadataTestStore(t)
+	o := backgroundTestUpload(t, s, name, before)
+	if err := s.prepareSnapshot(o); err != nil {
+		t.Fatal(err)
+	}
+	s.retry(o, errors.New("preflight interrupted"), false)
+	file, err := s.OpenFile(name, os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = file.Write([]byte(after))
+	if closeError := file.Close(); err != nil || closeError != nil {
+		t.Fatalf("edit during retry: write=%v close=%v", err, closeError)
+	}
+	s.mu.Lock()
+	retry, err := scanOp(s.db.QueryRow(`SELECT `+opCols+` FROM ops WHERE id=?`, o.ID))
+	s.mu.Unlock()
+	if err != nil || retry.State != "queued" || retry.Generation <= o.Generation {
+		t.Fatalf("edit did not coalesce retry: operation=%+v err=%v", retry, err)
+	}
+	if err = s.prepareSnapshot(retry); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(s.snapshotFile(retry.ID))
+	if err != nil || string(data) != after {
+		t.Fatalf("snapshot must contain latest acknowledged edit: data=%q err=%v", data, err)
+	}
+	if err = s.finishUpload(retry, remote.Version{Exists: true, Size: retry.Size, Hash: retry.Hash}); err != nil {
+		t.Fatal(err)
+	}
+	file, err = s.Open(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if data, err = io.ReadAll(file); err != nil || string(data) != after {
+		t.Fatalf("upload completion lost acknowledged edit: data=%q err=%v", data, err)
+	}
+}
+
+func TestStoreReopenDiscardsStaleUncommittedUploadSnapshot(t *testing.T) {
+	s := newMetadataTestStore(t)
+	for _, state := range []string{"queued", "retry", "verify", "uploading"} {
+		o := backgroundTestUpload(t, s, state, "initial")
+		if err := s.prepareSnapshot(o); err != nil {
+			t.Fatal(err)
+		}
+		if state == "queued" || state == "retry" {
+			s.retry(o, errors.New("preflight interrupted"), false)
+			if _, err := s.writeAt(o.Node, []byte("updated"), 0); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s.mu.Lock()
+		// Reproduce the old coalescer retaining a hash for the previous bytes.
+		_, err := s.db.Exec(`UPDATE ops SET state=?,hash=? WHERE id=?`, state, o.Hash, o.ID)
+		s.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(s.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, initial := range []string{"queued", "retry", "verify", "uploading"} {
+		s.mu.Lock()
+		o, err := scanOp(s.db.QueryRow(`SELECT `+opCols+` FROM ops WHERE path=?`, initial))
+		s.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		verify := initial == "verify" || initial == "uploading"
+		if (o.Hash != "") != verify || (o.State == "verify") != verify {
+			t.Fatalf("reopen mishandled %s snapshot: hash=%q state=%s", initial, o.Hash, o.State)
+		}
+		if !verify {
+			if err := s.prepareSnapshot(o); err != nil {
+				t.Fatal(err)
+			}
+			if data, err := os.ReadFile(s.snapshotFile(o.ID)); err != nil || string(data) != "updated" {
+				t.Fatalf("%s reused stale bytes after restart: data=%q err=%v", initial, data, err)
+			}
+		}
+	}
+}
+
+func TestStoreReopenKeepsRetrySnapshotBeforeDependentOperation(t *testing.T) {
+	for _, action := range []string{"edit", "replace", "remove"} {
+		t.Run(action, func(t *testing.T) {
+			s := newMetadataTestStore(t)
+			first := backgroundTestUpload(t, s, "file", "first")
+			if err := s.prepareSnapshot(first); err != nil {
+				t.Fatal(err)
+			}
+			// While the first upload is in preflight, a second operation
+			// must wait for its original bytes and remote comparison baseline.
+			switch action {
+			case "edit":
+				if _, err := s.writeAt(first.Node, []byte("F"), 0); err != nil {
+					t.Fatal(err)
+				}
+			case "replace":
+				f, err := s.Create("tmp")
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = f.Write([]byte("replacement"))
+				if err = errors.Join(err, f.Close()); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.Rename("tmp", "file"); err != nil {
+					t.Fatal(err)
+				}
+			case "remove":
+				if err := s.Remove("file"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s.retry(first, errors.New("preflight interrupted"), false)
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			s, err := Open(s.opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			retry, err := scanOp(s.db.QueryRow(`SELECT `+opCols+` FROM ops WHERE id=?`, first.ID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.prepareSnapshot(retry); err != nil {
+				t.Fatal(err)
+			}
+			if retry.Hash != first.Hash || retry.Generation != first.Generation {
+				t.Fatalf("retry absorbed a later edit: first=%+v retry=%+v", first, retry)
+			}
+			v := remote.Version{Exists: true, Size: retry.Size, Hash: retry.Hash}
+			if err := s.finishUpload(retry, v); err != nil {
+				t.Fatal(err)
+			}
+			next, err := scanOp(s.db.QueryRow(`SELECT `+opCols+` FROM ops WHERE state='queued' AND instr(depends,?)>0`, first.ID))
+			if err != nil || next.Base != v {
+				t.Fatalf("dependent operation did not inherit the first upload: next=%+v err=%v", next, err)
+			}
+			if action == "remove" {
+				if next.Kind != "delete" {
+					t.Fatalf("missing dependent deletion: %+v", next)
+				}
+				return
+			}
+			if err := s.prepareSnapshot(next); err != nil {
+				t.Fatal(err)
+			}
+			want := "First"
+			if action == "replace" {
+				want = "replacement"
+			}
+			if data, err := os.ReadFile(s.snapshotFile(next.ID)); err != nil || string(data) != want {
+				t.Fatalf("dependent upload: data=%q want=%q err=%v", data, want, err)
+			}
+		})
+	}
+}
+
 func backgroundTestCommitHook(t *testing.T, s *Store, hook func() int) {
 	t.Helper()
 	s.mu.Lock()

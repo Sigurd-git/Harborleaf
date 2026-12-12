@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -114,6 +116,10 @@ func TestGalleryUsesOneEntryForAnArchivedWeChatMigrationGroup(t *testing.T) {
 	if err != nil || result.Count != 1 || result.Bytes != original.Bytes || len(result.Entries) != 1 || result.Entries[0].ID != complete.ID {
 		t.Fatalf("gallery migration result: %+v, %v", result, err)
 	}
+	result, err = Run(t.Context(), config, state, Request{Action: "gallery", Query: `微信 文件 old-account\Message\MessageTemp original.pdf`})
+	if err != nil || result.Matching != 1 || result.Entries[0].ID != complete.ID {
+		t.Fatalf("search for the old WeChat path: %+v, %v", result, err)
+	}
 	bad := complete
 	bad.WeChatMigration = &wechatMigration{OriginalID: original.ID, Paths: []string{"account/Message/MessageTemp/chat/Rec/file.pdf"}}
 	data, err := json.Marshal(bad)
@@ -126,6 +132,217 @@ func TestGalleryUsesOneEntryForAnArchivedWeChatMigrationGroup(t *testing.T) {
 	complete.SHA256 = strings.Repeat("b", 64)
 	if got := galleryRecords([]record{original, complete}); len(got) != 2 {
 		t.Fatalf("a companion with different content hid the original: %+v", got)
+	}
+}
+
+func TestGalleryFoldsOnlyEqualChatPathGroups(t *testing.T) {
+	config := remote.Config{Kind: "webdav", Options: map[string]string{"url": "http://127.0.0.1:9/"}}
+	dest, err := locate(t.Context(), config, defaultFolder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := t.TempDir()
+	root, err := os.OpenRoot(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	lib := library{root: root, dest: dest}
+	older := record{Source: "wechat", Target: dest.identity, Bytes: 10, SHA256: strings.Repeat("a", 64),
+		Paths: []string{"account/msg/file/2026-01/report.pdf", "account/msg/file/2026-01/alias.pdf"},
+		Stamp: stamp{Size: 10, Links: 2, Mtime: time.Date(2026, 1, 8, 12, 0, 0, 0, time.Local).Unix()}}
+	newest := older
+	newest.Paths = []string{older.Paths[1], older.Paths[0]}
+	newest.Archived++
+	newest.Stamp.Mtime += int64(24 * time.Hour / time.Second)
+	otherPath := older
+	otherPath.Paths = []string{older.Paths[0]}
+	otherHash := older
+	otherHash.SHA256 = strings.Repeat("b", 64)
+	withMigration := older
+	withMigration.WeChatMigration = &wechatMigration{OriginalID: "20000000-0000-4000-8000-000000000009",
+		Paths: []string{"account/Message/MessageTemp/chat/File/old.pdf"}}
+	transcript := record{Source: "codex", Target: dest.identity, Bytes: 10, SHA256: older.SHA256,
+		Paths: []string{"archived_sessions/rollout-2025-01-02T03-04-05-4d3ccc1e-a2d0-409a-a556-bd7faa2569ae.jsonl"},
+		Stamp: stamp{Size: 10, Links: 1}, Session: &session{Title: "Title", SessionID: "4d3ccc1e-a2d0-409a-a556-bd7faa2569ae"}}
+	for index, row := range []record{older, newest, otherPath, otherHash, withMigration, transcript, transcript} {
+		row.ID = fmt.Sprintf("20000000-0000-4000-8000-%012d", index+1)
+		if added, err := lib.insert(row); err != nil || !added {
+			t.Fatalf("store %s: %v", row.ID, err)
+		}
+	}
+	result, err := Run(t.Context(), config, state, Request{Action: "gallery", Query: "微信 文档 2026-01-08 aaaaaaaa"})
+	if err != nil || result.Count != 6 || result.Matching != 3 || result.Entries[0].ID != "20000000-0000-4000-8000-000000000002" {
+		t.Fatalf("folding and searching records: %+v, %v", result, err)
+	}
+}
+
+func TestBackupRecoversMissingRemoteFilesAndRebuildRepairsLocalManifest(t *testing.T) {
+	serverRoot := t.TempDir()
+	server := httptest.NewServer(&webdav.Handler{FileSystem: webdav.Dir(serverRoot), LockSystem: webdav.NewMemLS()})
+	defer server.Close()
+	config := remote.Config{Kind: "webdav", Name: "test", Options: map[string]string{"url": server.URL + "/"}}
+	state, source := t.TempDir(), t.TempDir()
+	folder := filepath.Join(source, "chat", "2", "8")
+	if err := os.MkdirAll(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	body := []byte("attachment to restore")
+	if err := os.WriteFile(filepath.Join(folder, "first.txt"), body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	run := func(request Request) Result {
+		t.Helper()
+		result, err := Run(t.Context(), config, state, request)
+		if err != nil {
+			t.Fatalf("%s: %+v, %v", request.Action, result, err)
+		}
+		return result
+	}
+	backup := Request{Action: "backup", Source: "whatsapp", Folder: source}
+	if result := run(backup); result.Added != 1 {
+		t.Fatalf("initial backup: %+v", result)
+	}
+	first := run(Request{Action: "gallery"})
+	manifest := first.Entries[0].ID + ".json"
+	base := filepath.Join(serverRoot, defaultFolder, "harborleaf-v1")
+	object := filepath.Join(base, "objects", sum(body)+".bin")
+	if err := os.Remove(object); err != nil {
+		t.Fatal(err)
+	}
+	if result := run(backup); result.Unchanged != 1 || result.Skipped != 0 {
+		t.Fatalf("restoring missing object: %+v", result)
+	}
+	if restored, err := os.ReadFile(object); err != nil || !bytes.Equal(restored, body) {
+		t.Fatalf("restored object: %q, %v", restored, err)
+	}
+	remoteManifest := filepath.Join(base, "records", manifest)
+	original, err := os.ReadFile(remoteManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(remoteManifest); err != nil {
+		t.Fatal(err)
+	}
+	if result := run(backup); result.Unchanged != 1 || result.Skipped != 0 {
+		t.Fatalf("restoring missing manifest: %+v", result)
+	}
+	if restored, err := os.ReadFile(remoteManifest); err != nil || !bytes.Equal(restored, original) {
+		t.Fatalf("original manifest changed during restoration: %s, %v", restored, err)
+	}
+	dest, err := locate(t.Context(), config, defaultFolder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	localManifest := filepath.Join(state, dest.identity, "records", manifest)
+	if err := os.WriteFile(localManifest, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	damaged := run(Request{Action: "gallery"})
+	if damaged.Count != 0 {
+		t.Fatalf("damaged local manifest visible: %+v", damaged)
+	}
+	if result := run(Request{Action: "rebuild"}); result.Added != 1 || result.Skipped != 0 {
+		t.Fatalf("repair from remote: %+v", result)
+	}
+	if gallery := run(Request{Action: "gallery", Revision: damaged.Revision}); gallery.NotModified || gallery.Count != 1 || gallery.Entries[0].ID != first.Entries[0].ID {
+		t.Fatalf("repaired record missing: %+v", gallery)
+	}
+	if err := os.WriteFile(remoteManifest, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "second.txt"), []byte("independent attachment"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if result := run(backup); result.Skipped != 1 || result.Added != 1 {
+		t.Fatalf("damaged remote manifest blocked an independent file: %+v", result)
+	}
+}
+
+func TestWebDAVDuplicateBackupUsesTwoDirectoryListings(t *testing.T) {
+	var collecting atomic.Bool
+	var lists, fileReads atomic.Int64
+	dav := &webdav.Handler{FileSystem: webdav.Dir(t.TempDir()), LockSystem: webdav.NewMemLS()}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		if collecting.Load() {
+			name := strings.TrimRight(request.URL.Path, "/")
+			if request.Method == "PROPFIND" && request.Header.Get("Depth") == "1" && (strings.HasSuffix(name, "/records") || strings.HasSuffix(name, "/objects")) {
+				lists.Add(1)
+			}
+			if request.Method == "GET" || request.Method == "PROPFIND" && request.Header.Get("Depth") == "0" {
+				fileReads.Add(1)
+			}
+		}
+		dav.ServeHTTP(w, request)
+	}))
+	defer server.Close()
+	config := remote.Config{Kind: "webdav", Name: "test", Options: map[string]string{"url": server.URL + "/"}}
+	state, source := t.TempDir(), t.TempDir()
+	folder := filepath.Join(source, "chat", "2", "8")
+	if err := os.MkdirAll(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const files = 12
+	for index := range files {
+		name := fmt.Sprintf("file-%d.txt", index)
+		if err := os.WriteFile(filepath.Join(folder, name), []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	backup := Request{Action: "backup", Source: "whatsapp", Folder: source}
+	if result, err := Run(t.Context(), config, state, backup); err != nil || result.Added != files {
+		t.Fatalf("first backup: %+v (%v)", result, err)
+	}
+	collecting.Store(true)
+	if result, err := Run(t.Context(), config, state, backup); err != nil || result.Unchanged != files {
+		t.Fatalf("duplicate backup: %+v (%v)", result, err)
+	}
+	if lists.Load() != 2 || fileReads.Load() != 0 {
+		t.Fatalf("duplicate backup requested %d directory listings and %d individual file reads", lists.Load(), fileReads.Load())
+	}
+}
+
+func TestWeChatBackupRequiresExplicitSwitchBetweenTargets(t *testing.T) {
+	serverRoot := t.TempDir()
+	server := httptest.NewServer(&webdav.Handler{FileSystem: webdav.Dir(serverRoot), LockSystem: webdav.NewMemLS()})
+	defer server.Close()
+	config := remote.Config{Kind: "webdav", Name: "test", Options: map[string]string{"url": server.URL + "/"}}
+	parent := filepath.Join(t.TempDir(), "attachment-archive")
+	first, second := filepath.Join(parent, "first"), filepath.Join(parent, "second")
+	source := t.TempDir()
+	folder := filepath.Join(source, "account", "msg", "file", "2026-01")
+	if err := os.MkdirAll(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "record.txt"), []byte("WeChat attachment"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	run := func(state string, request Request, expectedCode string) Result {
+		t.Helper()
+		result, err := Run(t.Context(), config, state, request)
+		if code := ErrorCode(err); code != expectedCode {
+			t.Fatalf("%s on %s: got %s (%v), want %s", request.Action, filepath.Base(state), code, err, expectedCode)
+		}
+		return result
+	}
+	backup := Request{Action: "backup", Source: "wechat", Folder: source}
+	if result := run(first, backup, "ok"); result.Added != 1 {
+		t.Fatalf("first archive: %+v", result)
+	}
+	run(second, Request{Action: "configure", Directory: "Other"}, "ok")
+	run(second, Request{Action: "inspect", Source: "wechat", Folder: source}, "ok")
+	run(second, backup, "archive_wechat_bound")
+	run(second, Request{Action: "wechatSwitch", Directory: "Stale"}, "archive_invalid")
+	if _, err := os.Stat(filepath.Join(serverRoot, "Other")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the blocked backup wrote to the second target: %v", err)
+	}
+	run(second, Request{Action: "wechatSwitch", Directory: "Other"}, "ok")
+	if result := run(second, backup, "ok"); result.Added != 1 {
+		t.Fatalf("archive after switching: %+v", result)
+	}
+	run(first, backup, "archive_wechat_bound")
+	if result := run(first, Request{Action: "gallery"}, "ok"); result.Count != 1 {
+		t.Fatalf("historical gallery: %+v", result)
 	}
 }
 
