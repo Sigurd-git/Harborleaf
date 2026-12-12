@@ -336,58 +336,43 @@ z
    <g id="matplotlib.axis_2">
     <g id="ytick_1">
      <g id="line2d_5">
-      <path d="M 57.024 165.748089
-L 487.296 165.748089
+      <path d="M 57.024 165.764847
+L 487.296 165.764847
 " clip-path="url(#p4cabd4b2ec)" style="fill: none; stroke: #cbd5e1; stroke-width: 0.8; stroke-linecap: square"/>
      </g>
      <g id="line2d_6"/>
      <g id="text_6">
       <!-- 0 -->
-      <g style="fill: #334155" transform="translate(39.48025 171.446917) scale(0.15 -0.15)">
+      <g style="fill: #334155" transform="translate(39.48025 171.463675) scale(0.15 -0.15)">
        <use xlink:href="#DejaVuSans-30"/>
       </g>
      </g>
     </g>
     <g id="ytick_2">
      <g id="line2d_7">
-      <path d="M 57.024 127.620691
-L 487.296 127.620691
+      <path d="M 57.024 110.249575
+L 487.296 110.249575
 " clip-path="url(#p4cabd4b2ec)" style="fill: none; stroke: #cbd5e1; stroke-width: 0.8; stroke-linecap: square"/>
      </g>
      <g id="line2d_8"/>
      <g id="text_7">
-      <!-- 10 -->
-      <g style="fill: #334155" transform="translate(29.9365 133.319519) scale(0.15 -0.15)">
+      <!-- 15 -->
+      <g style="fill: #334155" transform="translate(29.9365 115.948403) scale(0.15 -0.15)">
        <use xlink:href="#DejaVuSans-31"/>
-       <use xlink:href="#DejaVuSans-30" transform="translate(63.623047 0)"/>
+       <use xlink:href="#DejaVuSans-35" transform="translate(63.623047 0)"/>
       </g>
      </g>
     </g>
     <g id="ytick_3">
      <g id="line2d_9">
-      <path d="M 57.024 89.493292
-L 487.296 89.493292
+      <path d="M 57.024 54.734303
+L 487.296 54.734303
 " clip-path="url(#p4cabd4b2ec)" style="fill: none; stroke: #cbd5e1; stroke-width: 0.8; stroke-linecap: square"/>
      </g>
      <g id="line2d_10"/>
      <g id="text_8">
-      <!-- 20 -->
-      <g style="fill: #334155" transform="translate(29.9365 95.192121) scale(0.15 -0.15)">
-       <use xlink:href="#DejaVuSans-32"/>
-       <use xlink:href="#DejaVuSans-30" transform="translate(63.623047 0)"/>
-      </g>
-     </g>
-    </g>
-    <g id="ytick_4">
-     <g id="line2d_11">
-      <path d="M 57.024 51.365894
-L 487.296 51.365894
-" clip-path="url(#p4cabd4b2ec)" style="fill: none; stroke: #cbd5e1; stroke-width: 0.8; stroke-linecap: square"/>
-     </g>
-     <g id="line2d_12"/>
-     <g id="text_9">
       <!-- 30 -->
-      <g style="fill: #334155" transform="translate(29.9365 57.064722) scale(0.15 -0.15)">
+      <g style="fill: #334155" transform="translate(29.9365 60.433132) scale(0.15 -0.15)">
        <defs>
         <path id="DejaVuSans-33" d="M 2597 2516
 Q 3050 2419 3304 2112
@@ -427,7 +412,7 @@ z
       </g>
      </g>
     </g>
-    <g id="text_10">
+    <g id="text_9">
      <!-- Stars -->
      <g style="fill: #334155" transform="translate(22.816969 111.087891) rotate(-90) scale(0.15 -0.15)">
       <defs>
@@ -588,27 +573,27 @@ z
 " style="stroke: #175c9e"/>
     </defs>
     <g clip-path="url(#p4cabd4b2ec)">
-     <use xlink:href="#m13e6681828" x="473.221682" y="39.927675" style="fill: #175c9e; stroke: #175c9e"/>
+     <use xlink:href="#m13e6681828" x="473.221682" y="39.930231" style="fill: #175c9e; stroke: #175c9e"/>
     </g>
    </g>
-   <g id="line2d_13">
-    <path d="M 71.098318 165.748089
-L 425.512131 165.748089
-L 425.512131 161.935349
-L 432.327781 161.935349
-L 432.327781 139.05891
-L 439.143431 139.05891
-L 439.143431 112.369731
-L 445.959081 112.369731
-L 445.959081 93.306032
-L 452.774732 93.306032
-L 452.774732 70.429593
-L 459.590382 70.429593
-L 459.590382 66.616853
-L 466.406032 66.616853
-L 466.406032 51.365894
-L 473.221682 51.365894
-L 473.221682 39.927675
+   <g id="line2d_11">
+    <path d="M 71.098318 165.764847
+L 425.512131 165.764847
+L 425.512131 162.063829
+L 432.327781 162.063829
+L 432.327781 139.85772
+L 439.143431 139.85772
+L 439.143431 113.950593
+L 445.959081 113.950593
+L 445.959081 95.445503
+L 452.774732 95.445503
+L 452.774732 73.239394
+L 459.590382 73.239394
+L 459.590382 69.538376
+L 466.406032 69.538376
+L 466.406032 54.734303
+L 473.221682 54.734303
+L 473.221682 39.930231
 " clip-path="url(#p4cabd4b2ec)" style="fill: none; stroke: #175c9e; stroke-width: 3; stroke-linecap: square"/>
    </g>
   </g>
