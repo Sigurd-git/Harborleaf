@@ -402,3 +402,66 @@ func TestPermanentDeleteSQLiteAtomicCrashRecovery(t *testing.T) {
 		})
 	}
 }
+
+func TestPermanentDeleteUnopenedSFTPFile(t *testing.T) {
+	for _, scenario := range []string{"unchanged", "changed", "already absent", "offline without baseline"} {
+		t.Run(scenario, func(t *testing.T) {
+			b := newMemoryBackend(true)
+			b.noETag = true
+			b.seed("target.png", "original", false)
+			h := newStoreHarness(t, b)
+			if scenario == "offline without baseline" {
+				h.offline()
+			}
+			if _, err := h.store.DeleteWithID("target.png", deleteTestID); err != nil {
+				t.Fatal(err)
+			}
+			switch scenario {
+			case "changed":
+				b.seed("target.png", "replaced", false) // same size and mtime
+			case "already absent":
+				b.mu.Lock()
+				delete(b.entries, "target.png")
+				b.mu.Unlock()
+			}
+			h.replay()
+			if scenario == "changed" || scenario == "offline without baseline" {
+				waitConflictSettled(t, h.store, 1)
+				want := "original"
+				if scenario == "changed" {
+					want = "replaced"
+				}
+				requireRemote(t, b, "target.png", want)
+				if scenario == "offline without baseline" {
+					// An old conflict outlives the server file. Explicit retry must settle it.
+					b.mu.Lock()
+					delete(b.entries, "target.png")
+					b.mu.Unlock()
+					for _, op := range requireStatus(t, h.store).Transfers {
+						if op.State == "conflict" {
+							if err := h.store.Resolve(op.ID, "keepLocal"); err != nil {
+								t.Fatal(err)
+							}
+						}
+					}
+					waitStatus(t, h.store, "old deletion settled", func(s store.Status) bool { return s.Conflicts+s.Uploading+s.Queued == 0 })
+				}
+				return
+			}
+			requireSettled(t, h.store)
+			if status := requireStatus(t, h.store); status.Conflicts != 0 {
+				t.Fatalf("false conflict: %+v", status.Transfers)
+			}
+			if _, exists := b.contents("target.png"); exists {
+				t.Fatal("file survived deletion")
+			}
+			if scenario == "already absent" {
+				for _, call := range b.mutations() {
+					if call.kind == "delete" {
+						t.Fatal("sent an unnecessary delete")
+					}
+				}
+			}
+		})
+	}
+}

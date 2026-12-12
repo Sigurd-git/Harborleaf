@@ -75,6 +75,9 @@ func (s *Store) flushAccessBatch() (err error) {
 			s.accessLRU.retryAfter = time.Time{}
 		}
 	}()
+	// Resolve older namespace updates separately. Their invalidations must
+	// survive discarding the access-only changes from this commit.
+	s.metadata.reconcileDirectories(s.db)
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -123,6 +126,7 @@ func (s *Store) flushAccessBatch() (err error) {
 				s.metadata.directories[parent] = snapshot
 			}
 		}
+		s.metadata.pending = nil
 	}
 	return nil
 }

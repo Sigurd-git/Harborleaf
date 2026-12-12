@@ -24,6 +24,8 @@ Omit `--install` to build the app without installing it. Find the app and build 
 
 ## Enable the Finder extension
 
+Development builds made with ad hoc signing leave Harborleaf badges and context menus off. Mounting, opening mounted folders in Finder, and syncing still work.
+
 In **Settings → General**, check **Finder Badges and Context Menu**. Choose **Manage Extensions** or open macOS **System Settings → General → Login Items & Extensions → Finder Extensions** and enable Harborleaf. Finder badges and context menu commands use the language you select in Harborleaf.
 
 ## Add and connect to a server

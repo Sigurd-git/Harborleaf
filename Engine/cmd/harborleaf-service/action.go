@@ -89,6 +89,20 @@ func actionHandler(s *store.Store, cancel context.CancelFunc, write func(http.Re
 			e = s.Import(a.Source, a.Path)
 		case "resolve":
 			e = s.Resolve(a.OperationID, a.Resolution)
+		case "reviewDeleteRemainder":
+			remainder, err := s.ReviewDeleteRemainder(r.Context(), a.OperationID)
+			if err == nil {
+				write(w, http.StatusOK, map[string]any{"ok": true, "remainder": remainder})
+				return
+			}
+			e = err
+		case "confirmDeleteRemainder":
+			result, err := s.ConfirmDeleteRemainder(r.Context(), a.OperationID, a.Token, a.Excluded)
+			if err == nil {
+				write(w, http.StatusOK, map[string]any{"ok": true, "result": result})
+				return
+			}
+			e = err
 		case "reviewImages":
 			review, err := s.ReviewImages(r.Context(), a.OperationID)
 			if err == nil {
@@ -126,6 +140,12 @@ func actionHandler(s *store.Store, cancel context.CancelFunc, write func(http.Re
 				code = "image_unavailable"
 			case errors.Is(e, store.ErrConflictChanged):
 				code = "conflict_changed"
+			case errors.Is(e, store.ErrFolderNotEmpty):
+				code = "folder_not_empty"
+			case errors.Is(e, store.ErrRemainderChanged):
+				code = "remainder_changed"
+			case errors.Is(e, store.ErrRemainderTooLarge):
+				code = "remainder_too_large"
 			case errors.Is(e, store.ErrNeedsNetwork):
 				code = "needs_network"
 			case errors.Is(e, os.ErrExist), errors.Is(e, syscall.EEXIST):

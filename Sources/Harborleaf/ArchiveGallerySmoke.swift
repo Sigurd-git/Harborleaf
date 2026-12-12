@@ -9,6 +9,12 @@ import SwiftUI
 /// Runs against the SwiftUI grid and the system panel with only an isolated, verified cache fixture.
 @MainActor
 enum ArchiveGallerySmoke {
+    // SwiftUI's native NSButton has no title when its label is drawn in a separate view.
+    struct ShortcutMarker: NSViewRepresentable {
+        final class Marker: NSView {}
+        func makeNSView(context: Context) -> Marker { Marker() }
+        func updateNSView(_ nsView: Marker, context: Context) {}
+    }
     static func run(output: URL) throws {
         let result: [String: String]
         do {
@@ -75,7 +81,48 @@ enum ArchiveGallerySmoke {
         guard sendSpace(panel), wait(timeout: 3, until: { !panel.isVisible }) else {
             return ["status": "failed", "stage": "close-from-space", "detail": "The Quick Look panel stayed visible after the second space"]
         }
-        return ["status": "passed", "stage": "closed", "detail": "During backup, Space opened the verified PNG and a second Space closed it"]
+        // Exercise the real WeChat shortcut, including focus and typed filename filtering.
+        func wechatRow(_ name: String) throws -> ArchiveRecord {
+            guard var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(row)) as? [String: Any]
+                else { throw HarborleafError.engine("Invalid gallery fixture") }
+            json["id"] = UUID().uuidString
+            json["source"] = "wechat"
+            json["paths"] = ["fixture/msg/file/2026-12/" + name]
+            return try JSONDecoder().decode(ArchiveRecord.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        let first = try wechatRow("notes.txt"), wanted = try wechatRow("Budget Q4.txt")
+        snapshot.replaceRows([row, first, wanted])
+        let finder = ArchiveController(preview: profile, snapshot: snapshot, root: root)
+        let panelHost = NSHostingView(rootView: AttachmentArchivePanel(controller: finder, profile: profile)
+            .padding().harborleafLanguage(.selected))
+        window.contentView = panelHost
+        window.makeKeyAndOrderFront(nil)
+        func descendants(_ view: NSView) -> [NSView] {
+            [view] + view.subviews.flatMap { descendants($0) }
+        }
+        guard wait(timeout: 3, until: {
+            let views = descendants(panelHost)
+            guard let marker = views.compactMap({ $0 as? ShortcutMarker.Marker }).first,
+                  !marker.bounds.isEmpty else { return false }
+            let point = marker.convert(NSPoint(x: marker.bounds.midX, y: marker.bounds.midY), to: panelHost)
+            guard let button = views.compactMap({ $0 as? NSButton }).first(where: {
+                $0.isEnabled && $0.convert($0.bounds, to: panelHost).contains(point)
+            }) else { return false }
+            button.performClick(nil)
+            return true
+        }) else {
+            return ["status": "failed", "stage": "wechat-shortcut"]
+        }
+        guard wait(timeout: 4, until: {
+            window.attachedSheet?.firstResponder is NSTextView && finder.snapshots[profile.id]?.presence[first.id] != nil
+        }), let editor = window.attachedSheet?.firstResponder as? NSTextView else {
+            return ["status": "failed", "stage": "wechat-focus"]
+        }
+        editor.insertText("微信 budget", replacementRange: editor.selectedRange())
+        guard wait(timeout: 4, until: { finder.snapshots[profile.id]?.presence[wanted.id] != nil }) else {
+            return ["status": "failed", "stage": "wechat-search"]
+        }
+        return ["status": "passed", "stage": "closed", "detail": "Space toggled Quick Look during backup. Find WeChat Files focused search and selected the matching document."]
     }
 
     static func markerPNG() throws -> Data {

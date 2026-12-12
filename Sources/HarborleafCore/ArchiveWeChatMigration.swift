@@ -58,17 +58,42 @@ enum WeChatMessageTemp {
 }
 
 extension ArchiveRecord {
+    // Machines can have different inode numbers and timestamps for the same attachment.
+    // This key is for presentation only. All original manifests remain available for verification.
+    private struct AttachmentVersion: Hashable {
+        let target: String
+        let source: ArchiveSource
+        let paths: [String]
+        let legacy: [String]
+        let sha: String
+        let size: Int64
+
+        init(_ row: ArchiveRecord) {
+            target = row.target
+            source = row.source
+            paths = row.paths.sorted()
+            legacy = row.wechatMigration?.paths.sorted() ?? []
+            sha = row.sha256
+            size = row.bytes
+        }
+    }
+
     /// A companion replaces the original row in the gallery only when both
     /// records describe the same attachment. Both manifests remain readable.
     static func galleryEntries(_ rows: [ArchiveRecord]) -> [ArchiveRecord] {
-        guard rows.contains(where: { $0.wechatMigration != nil }) else { return rows }
-        let originals = Dictionary(uniqueKeysWithValues: rows.filter { $0.wechatMigration == nil }.map { ($0.id, $0) })
+        let originals = rows.contains(where: { $0.wechatMigration != nil })
+            ? Dictionary(uniqueKeysWithValues: rows.filter { $0.wechatMigration == nil }.map { ($0.id, $0) }) : [:]
         let superseded = Set(rows.compactMap { row -> UUID? in
             guard let id = row.wechatMigration?.originalID, let original = originals[id],
                   original.source == row.source, original.target == row.target, original.paths == row.paths,
                   original.stamp == row.stamp, original.bytes == row.bytes, original.sha256 == row.sha256 else { return nil }
             return id
         })
-        return rows.filter { !superseded.contains($0.id) }
+        // readRecords is newest first with UUID as a deterministic tiebreaker.
+        var seen = Set<AttachmentVersion>()
+        return rows.filter { row in
+            guard !superseded.contains(row.id) else { return false }
+            return row.source.isSessionSource || seen.insert(AttachmentVersion(row)).inserted
+        }
     }
 }

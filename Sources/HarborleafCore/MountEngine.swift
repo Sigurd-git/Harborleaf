@@ -292,7 +292,12 @@ public actor MountEngine {
         if let runtime = offline[id] {
             if !busy.contains(id), disconnects[id] == nil, observing.insert(id).inserted {
                 defer { observing.remove(id) }
-                do { _ = try await observe(runtime) } catch { fail(runtime, error) }
+                do {
+                    try Task.checkCancellation()
+                    _ = try await observe(runtime)
+                } catch {
+                    if !Task.isCancelled { fail(runtime, error) }
+                }
             }
             var value = runtime.value
             value.phase = runtime.record.phase; value.mountPath = runtime.record.mountPath
@@ -304,6 +309,14 @@ public actor MountEngine {
         var value = await legacy.snapshot(id)
         value.engineVersion = 1; value.migrationMessage = legacyMigration[id] ?? ""
         return value
+    }
+
+    public func finderBadges(_ id: UUID, paths: [String]) async throws -> [String: String] {
+        guard let runtime = offline[id], runtime.record.phase == .mounted,
+              runtime.record.owned, disconnects[id] == nil else { return [:] }
+        let badges = try await runtime.record.control.finderBadges(paths: paths)
+        guard offline[id] === runtime, runtime.record.phase == .mounted, disconnects[id] == nil else { return [:] }
+        return badges
     }
 
     public func disconnect(_ id: UUID, timeout: TimeInterval = 120) async throws {
@@ -345,7 +358,7 @@ public actor MountEngine {
             defer { busy.remove(id) }
             try await waitForObservation(id)
             let record = runtime.record
-            _ = try await record.control.status()
+            _ = try await record.control.summaryStatus()
             if !LegacyMountEngine.mounted(record.mountPath, exportName: record.exportName) {
                 try await attach(record)
             }
@@ -392,7 +405,7 @@ public actor MountEngine {
             try save(runtime)
             if runtime.record.owned {
                 try await runtime.record.control.action(OfflineAction(action: "flush"))
-                let status = try await runtime.record.control.status()
+                let status = try await runtime.record.control.summaryStatus(includeTransfers: true)
                 runtime.value = status.snapshot(mountPath: runtime.record.mountPath, phase: .disconnected, migrationMessage: migrationMessage(runtime.record))
                 try await runtime.record.control.action(OfflineAction(action: "shutdown"))
                 runtime.record.message = L("本地队列已持久保存，正在等待离线服务关闭")
@@ -465,7 +478,7 @@ public actor MountEngine {
               let runtime = offline[profile.id], runtime.record.owned else {
             throw HarborleafError.unavailable(L("请先点“连接”连上它，再核对并恢复同步。"))
         }
-        let status = try await runtime.record.control.status()
+        let status = try await runtime.record.control.summaryStatus()
         guard status.initialized, status.identityBlocked else {
             throw HarborleafError.invalid(L("这个连接的同步没有暂停，不需要核对。"))
         }
@@ -562,6 +575,24 @@ public actor MountEngine {
         return try await runtime.record.control.reviewImages(operationID)
     }
 
+    public func reviewDeleteRemainder(_ id: UUID, operationID: String) async throws -> DeleteRemainder {
+        guard let runtime = offline[id] else { throw HarborleafError.unavailable(L("该操作需要已恢复的离线引擎会话。")) }
+        guard disconnects[id] == nil, busy.insert(id).inserted else { throw HarborleafError.pending(L("该连接正在执行操作。")) }
+        defer { busy.remove(id) }
+        try await waitForObservation(id)
+        guard runtime.record.owned else { throw HarborleafError.engine(L("离线服务已退出或 PID 身份改变，拒绝操作。")) }
+        return try await runtime.record.control.reviewDeleteRemainder(operationID)
+    }
+
+    public func confirmDeleteRemainder(_ id: UUID, operationID: String, token: String, excluded: [String]) async throws -> DeleteRemainderResult {
+        guard let runtime = offline[id] else { throw HarborleafError.unavailable(L("该操作需要已恢复的离线引擎会话。")) }
+        guard disconnects[id] == nil, busy.insert(id).inserted else { throw HarborleafError.pending(L("该连接正在执行操作。")) }
+        defer { busy.remove(id) }
+        try await waitForObservation(id)
+        guard runtime.record.owned else { throw HarborleafError.engine(L("离线服务已退出或 PID 身份改变，拒绝操作。")) }
+        return try await runtime.record.control.confirmDeleteRemainder(operationID, token: token, excluded: excluded)
+    }
+
     public func resolveImages(_ id: UUID, operationID: String, resolution: String, review: ImageReview) async throws {
         try await action(id, OfflineAction(action: "resolveImages", operationID: operationID, resolution: resolution,
                                            serverSHA256: review.server.sha256, localSHA256: review.local.sha256))
@@ -645,8 +676,9 @@ public actor MountEngine {
         defer { busy.remove(id) }
         try await waitForObservation(id)
         guard runtime.record.owned else { throw HarborleafError.engine(L("离线服务已退出或 PID 身份改变，拒绝操作。")) }
-        do { try await runtime.record.control.action(action) }
-        catch { fail(runtime, error); throw error }
+        // The caller reports action failures. Only a lifecycle observation can
+        // determine whether the connection itself failed.
+        try await runtime.record.control.action(action)
     }
 
     private func connectOffline(_ profile: ConnectionProfile, secret: ConnectionSecret, legacyMountPath: String? = nil) async throws {
@@ -734,7 +766,7 @@ public actor MountEngine {
                     }
                     throw HarborleafError.engine(diagnosis.message)
                 }
-                if let observed = try? await record.control.status() {
+                if let observed = try? await record.control.summaryStatus() {
                     runtime.record.initialized = runtime.record.initialized || observed.initialized
                     runtime.value = observed.snapshot(mountPath: mountPath, phase: .connecting)
                     try save(runtime)
@@ -768,7 +800,8 @@ public actor MountEngine {
             throw HarborleafError.engine(runtime.record.startupDiagnosis?.message
                 ?? L("离线服务已退出或 PID 身份改变；存储和原端口已保留。"))
         }
-        let status = try await runtime.record.control.status()
+        let control = runtime.record.control
+        let status = try await control.presentationStatus()
         runtime.record.initialized = runtime.record.initialized || status.initialized
         if status.initialized && status.online && !status.identityBlocked { runtime.record.migrationPending = false }
         if LegacyMountEngine.mounted(runtime.record.mountPath, exportName: runtime.record.exportName) {
@@ -788,7 +821,7 @@ public actor MountEngine {
             // baseline. Preserve v2 ownership until its store can be reopened.
             guard runtime.record.pid == 0 || runtime.record.owned else { return }
             if runtime.record.owned {
-                let status = try await runtime.record.control.status()
+                let status = try await runtime.record.control.summaryStatus()
                 guard !status.initialized else { runtime.record.initialized = true; try save(runtime); return }
                 try await runtime.record.control.action(OfflineAction(action: "flush"))
                 try await runtime.record.control.action(OfflineAction(action: "shutdown"))

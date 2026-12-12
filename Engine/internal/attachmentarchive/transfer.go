@@ -16,7 +16,9 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Sigurd-git/harborleaf/engine/internal/remote"
@@ -152,9 +154,12 @@ func runArchiveTransfer(ctx context.Context, request archiveTransferRequest) ([]
 		return nil, nil
 	case "list", "list-records":
 		includeCompressed := request.Operation == "list-records"
-		manifests, err := listArchiveManifests(ctx, backend, base, includeCompressed)
+		manifests, damaged, err := listArchiveManifests(ctx, backend, base, includeCompressed)
 		if err != nil {
 			return nil, err
+		}
+		if includeCompressed {
+			manifests = append(manifests, damaged...)
 		}
 		var names []string
 		for _, manifest := range manifests {
@@ -164,7 +169,10 @@ func runArchiveTransfer(ctx context.Context, request archiveTransferRequest) ([]
 				names = append(names, manifest.id)
 			}
 		}
+		slices.Sort(names)
 		return names, nil
+	case "inventory":
+		return archiveInventory(ctx, backend, base)
 	case "put", "fetch":
 		slot, objectHash, err := archiveSlot(base, request.Path)
 		if err != nil || !filepath.IsAbs(request.LocalPath) || strings.ContainsRune(request.LocalPath, 0) {
@@ -290,8 +298,7 @@ func readArchiveSlot(ctx context.Context, backend remote.Backend, slot, objectHa
 		if !validArchiveHex(hash, 64) || !validArchiveHex(nonce, 32) {
 			continue
 		}
-		if entry.IsDir || entry.Size <= 0 || entry.Size == math.MaxInt64 ||
-			(objectHash != "" && hash != objectHash) || (objectHash == "" && entry.Size >= archiveManifestLimit) {
+		if !validArchiveCommit(entry, hash, objectHash) {
 			return nil, errArchiveChecksum
 		}
 		if result == nil {
@@ -324,6 +331,11 @@ func readArchiveSlot(ctx context.Context, backend remote.Backend, slot, objectHa
 	return result, nil
 }
 
+func validArchiveCommit(entry remote.Entry, hash, objectHash string) bool {
+	return !entry.IsDir && entry.Size > 0 && entry.Size < math.MaxInt64 &&
+		(objectHash == "" && entry.Size < archiveManifestLimit || objectHash != "" && hash == objectHash)
+}
+
 func archiveManifestVersion(ctx context.Context, backend remote.Backend, commit archiveCommit) ([]byte, error) {
 	var body bytes.Buffer
 	if err := readArchiveFile(ctx, backend, commit.entry.Path, commit.sha, commit.entry.Size, &body); err != nil {
@@ -341,33 +353,139 @@ func archiveManifestVersion(ctx context.Context, backend remote.Backend, commit 
 	return json.Marshal(fields)
 }
 
-func listArchiveManifests(ctx context.Context, backend remote.Backend, base string, includeCompressed bool) ([]manifestFile, error) {
+func transferManifest(name string, includeCompressed bool) (manifestFile, bool) {
+	if archiveUUID.MatchString(name) {
+		return manifestFile{id: name}, true
+	}
+	manifest, ok := parseManifestFile(name)
+	return manifest, ok && includeCompressed && manifest.compressedCodex
+}
+
+func listArchiveManifests(ctx context.Context, backend remote.Backend, base string, includeCompressed bool) ([]manifestFile, []manifestFile, error) {
 	entries, err := listArchiveFolder(ctx, backend, path.Join(base, "records"))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var result []manifestFile
+	var result, damaged []manifestFile
 	for _, entry := range entries {
-		name := path.Base(entry.Path)
-		if !entry.IsDir {
+		manifest, ok := transferManifest(path.Base(entry.Path), includeCompressed)
+		if !ok {
 			continue
 		}
-		manifest := manifestFile{id: name}
-		if !archiveUUID.MatchString(name) {
-			parsed, ok := parseManifestFile(name)
-			if !includeCompressed || !ok || !parsed.compressedCodex {
-				continue
-			}
-			manifest = parsed
+		if !entry.IsDir {
+			damaged = append(damaged, manifest)
+			continue
 		}
 		if _, err := readArchiveSlot(ctx, backend, entry.Path, ""); errors.Is(err, remote.ErrNotFound) {
 			continue
+		} else if errors.Is(err, errArchiveChecksum) || errors.Is(err, remote.ErrConflict) {
+			damaged = append(damaged, manifest)
+			continue
 		} else if err != nil {
-			return nil, err
+			return nil, damaged, err
 		}
 		result = append(result, manifest)
 	}
-	return result, nil
+	return result, damaged, nil
+}
+
+type inventorySlot struct {
+	path, name, objectHash string
+}
+
+func archiveInventory(ctx context.Context, backend remote.Backend, base string) ([]string, error) {
+	records, err := listArchiveFolder(ctx, backend, path.Join(base, "records"))
+	if err != nil && !errors.Is(err, remote.ErrNotFound) {
+		return nil, err
+	}
+	slots := make([]inventorySlot, 0, len(records))
+	for _, entry := range records {
+		if manifest, ok := transferManifest(path.Base(entry.Path), true); ok && entry.IsDir {
+			slots = append(slots, inventorySlot{path: entry.Path, name: manifest.filename()})
+		}
+	}
+	shards, err := listArchiveFolder(ctx, backend, path.Join(base, "objects"))
+	if err != nil && !errors.Is(err, remote.ErrNotFound) {
+		return nil, err
+	}
+	for _, shard := range shards {
+		prefix := path.Base(shard.Path)
+		if !shard.IsDir || !validArchiveHex(prefix, 2) {
+			continue
+		}
+		entries, err := listArchiveFolder(ctx, backend, shard.Path)
+		if errors.Is(err, remote.ErrNotFound) || errors.Is(err, remote.ErrConflict) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, entry := range entries {
+			hash := path.Base(entry.Path)
+			if entry.IsDir && validArchiveHex(hash, 64) && strings.HasPrefix(hash, prefix) {
+				slots = append(slots, inventorySlot{path: entry.Path, name: hash + ".bin", objectHash: hash})
+			}
+		}
+	}
+	// A shard's listing only proves that a slot directory exists. The
+	// committed file can disappear while the directory and pending files remain.
+	// Bound concurrent metadata requests and never fetch object or manifest bodies.
+	workers := min(len(slots), 8)
+	var scans sync.WaitGroup
+	present := make([]bool, len(slots))
+	failures := make([]error, workers)
+	for worker := range workers {
+		scans.Go(func() {
+			for index := worker; index < len(slots); index += workers {
+				slot := slots[index]
+				found, err := inventoryHasCommit(ctx, backend, slot)
+				if err != nil {
+					failures[worker] = err
+					return
+				}
+				present[index] = found
+			}
+		})
+	}
+	scans.Wait()
+	for _, err := range failures {
+		if err != nil {
+			return nil, err
+		}
+	}
+	var names []string
+	for index, slot := range slots {
+		if present[index] {
+			names = append(names, slot.name)
+		}
+	}
+	slices.Sort(names)
+	return names, nil
+}
+
+func inventoryHasCommit(ctx context.Context, backend remote.Backend, slot inventorySlot) (bool, error) {
+	entries, err := listArchiveFolder(ctx, backend, slot.path)
+	if errors.Is(err, remote.ErrNotFound) || errors.Is(err, remote.ErrConflict) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var priorHash string
+	var priorSize int64
+	for _, entry := range entries {
+		hash, nonce, _ := strings.Cut(path.Base(entry.Path), "-")
+		if !validArchiveHex(hash, 64) || !validArchiveHex(nonce, 32) {
+			continue
+		}
+		if !validArchiveCommit(entry, hash, slot.objectHash) || priorHash != "" && (priorHash != hash || priorSize != entry.Size) {
+			// Resolving different manifest versions requires reading their
+			// bodies. Leave them out of this presence-only inventory.
+			return false, nil
+		}
+		priorHash, priorSize = hash, entry.Size
+	}
+	return priorHash != "", nil
 }
 
 func putArchiveFile(ctx context.Context, backend remote.Backend, slot, objectHash string, request archiveTransferRequest) error {
@@ -443,6 +561,9 @@ func putArchiveFile(ctx context.Context, backend remote.Backend, slot, objectHas
 func fetchArchiveFile(ctx context.Context, backend remote.Backend, slot, objectHash, destination string) error {
 	commit, err := readArchiveSlot(ctx, backend, slot, objectHash)
 	if err != nil {
+		if errors.Is(err, remote.ErrConflict) {
+			return errArchiveChecksum
+		}
 		return err
 	}
 	output, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)

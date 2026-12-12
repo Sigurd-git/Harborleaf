@@ -1,12 +1,15 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"sort"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/Sigurd-git/harborleaf/engine/internal/remote"
 )
 
 // DeleteReceipt acknowledges a durable local transaction, not remote completion.
@@ -27,8 +30,9 @@ func (s *Store) deleteReceiptLocked(id, p string) (DeleteReceipt, error) {
 	return receipt, err
 }
 
-// DeleteWithID stages a complete known subtree atomically. No content download
-// is needed: each remote mutation retains Remove's baseline and dependencies.
+// DeleteWithID stages a subtree atomically. Online, capture a comparison
+// hash for unopened small files without strong ETags. Offline, never invent
+// a baseline at replay time.
 func (s *Store) DeleteWithID(p, id string) (DeleteReceipt, error) {
 	id = strings.ToLower(id)
 	if !validTrashID(id) || strings.HasPrefix(p, "/") {
@@ -61,6 +65,14 @@ func (s *Store) DeleteWithID(p, id string) (DeleteReceipt, error) {
 	// Unknown directories may be enumerated online, but no namespace deletion
 	// occurs until every directory is known and the same root identity remains.
 	var rootID int64
+	type identity struct {
+		parent, generation int64
+		name               string
+		base               remote.Version
+	}
+	var before map[int64]identity
+	var epoch uint64
+	hashes := map[int64]string{}
 	for {
 		s.mu.Lock()
 		prior, err = s.deleteReceiptLocked(id, p)
@@ -94,6 +106,63 @@ func (s *Store) DeleteWithID(p, id string) (DeleteReceipt, error) {
 		if err != nil {
 			s.mu.Unlock()
 			return DeleteReceipt{}, err
+		}
+		if before != nil {
+			if len(members) != len(before) || epoch != s.identityEpoch {
+				s.mu.Unlock()
+				return DeleteReceipt{}, syscall.EBUSY
+			}
+			for _, n := range members {
+				old, ok := before[n.ID]
+				if !ok || old != (identity{n.Parent, n.Generation, n.Name, n.Base}) {
+					s.mu.Unlock()
+					return DeleteReceipt{}, syscall.EBUSY
+				}
+				if hash := hashes[n.ID]; hash != "" {
+					n.Base.Hash = hash
+				}
+			}
+		} else if unknown == "" && s.online.Load() && s.backend != nil && !s.blocked.Load() {
+			type candidate struct {
+				id   int64
+				path string
+				base remote.Version
+			}
+			var candidates []candidate
+			for _, n := range members {
+				v := n.Base
+				if !v.Exists || n.Dir || strong(v) || v.Hash != "" || v.Size < 0 || v.Size > 1<<20 {
+					continue
+				}
+				path, err := s.pathOf(n.ID)
+				if err != nil {
+					s.mu.Unlock()
+					return DeleteReceipt{}, err
+				}
+				candidates = append(candidates, candidate{n.ID, path, v})
+			}
+			if len(candidates) > 0 {
+				before = make(map[int64]identity, len(members))
+				for _, n := range members {
+					before[n.ID] = identity{n.Parent, n.Generation, n.Name, n.Base}
+				}
+				b := s.backend
+				epoch = s.identityEpoch
+				s.mu.Unlock()
+				ctx, cancel := context.WithTimeout(s.ctx, 25*time.Minute) // Allow the caller time to receive the durable receipt.
+				defer cancel()
+				for _, c := range candidates {
+					v, err := observedVersion(ctx, b, c.path)
+					if err == nil && sameVersion(c.base, v) {
+						hashes[c.id] = v.Hash
+						continue
+					}
+					if err != nil && !missingRemoteEntry(err) && !errors.Is(err, remote.ErrConflict) {
+						return DeleteReceipt{}, err
+					}
+				}
+				continue
+			}
 		}
 		if unknown == "" {
 			receipt, commitErr := s.deleteSubtreeLocked(p, id, root, members)

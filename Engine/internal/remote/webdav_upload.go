@@ -120,7 +120,11 @@ func (b *webDAV) putStagedAfterPreflight(ctx context.Context, name string, input
 			return Version{}, err
 		}
 	}
-	if expected != nil && expected.Exists && strongETag(normalizeETag(expected.ETag)) {
+	replacing := expected != nil && expected.Exists
+	if replacing && b.moveCannotReplace.Load() {
+		return b.putContent(ctx, name, input, size, expected, false)
+	}
+	if replacing && strongETag(normalizeETag(expected.ETag)) {
 		if err := b.destinationConditions(ctx, name, normalizeETag(expected.ETag)); err != nil {
 			return Version{}, err
 		}
@@ -161,6 +165,10 @@ func (b *webDAV) putStagedAfterPreflight(ctx context.Context, name string, input
 		return Version{}, err
 	}
 	response, err := b.mutation(request)
+	if replacing && errors.Is(err, ErrUnsupported) {
+		b.moveCannotReplace.Store(true)
+		return b.replaceFromTemporary(ctx, name, temporary, staged, expected)
+	}
 	if err != nil {
 		return Version{}, err
 	}
@@ -172,5 +180,28 @@ func (b *webDAV) putStagedAfterPreflight(ctx context.Context, name string, input
 		(normalizeETag(response.Header.Get("ETag")) != "" && normalizeETag(response.Header.Get("ETag")) != version.ETag) {
 		return Version{}, ErrConflict
 	}
+	return version, nil
+}
+
+// replaceFromTemporary finishes a replacement after the server refused to MOVE
+// the staged bytes onto the existing destination. The refused MOVE left the
+// destination untouched, so recheck it and PUT the staged bytes directly. The
+// check-to-PUT window is the same one allow_unconditional_writes accepts.
+func (b *webDAV) replaceFromTemporary(ctx context.Context, name, temporary string, staged Version, expected *Version) (Version, error) {
+	if err := b.checkUploadExpected(ctx, name, expected); err != nil {
+		return Version{}, err
+	}
+	reader, err := b.Open(ctx, temporary, 0, -1)
+	if err != nil {
+		return Version{}, err
+	}
+	version, err := b.putContent(ctx, name, reader, staged.Size, expected, false)
+	_ = reader.Close()
+	if err != nil {
+		return Version{}, err
+	}
+	// The temporary belongs to this operation. A failed cleanup leaves only a
+	// hidden sibling, which a retry of the same operation would overwrite.
+	_ = b.Delete(ctx, temporary, &staged)
 	return version, nil
 }

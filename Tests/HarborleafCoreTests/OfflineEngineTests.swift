@@ -327,8 +327,54 @@ final class OfflineEngineTests: XCTestCase {
         try await control.action(OfflineAction(action: "pin", path: "folder/file"))
         let requests = recorder.requests
         XCTAssertEqual(requests.map { $0.url?.path }, ["/v1/status", "/v1/action"])
+        XCTAssertEqual(requests.first?.url?.query, "desktop=1&transfers=0")
         XCTAssertTrue(requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer " + token })
         XCTAssertEqual(requests.last?.httpMethod, "POST")
+    }
+
+    func testActionsWaitForDirectoryChecksAndLargeConflictCopies() async throws {
+        let id = UUID(), recorder = RequestRecorder()
+        let status = try JSONSerialization.data(withJSONObject: statusObject(id: id))
+        OfflineURLProtocol.install { request in
+            recorder.append(request)
+            return (200, request.url?.path == "/v1/status" ? status : Data(#"{"ok":true}"#.utf8))
+        }
+        let session = mockSession(); defer { session.invalidateAndCancel(); OfflineURLProtocol.clear() }
+        let control = OfflineControl(port: 15577, token: String(repeating: "a", count: 44), volumeID: id, pid: 42, session: session)
+        let operationID = UUID().uuidString
+        try await control.action(OfflineAction(action: "sync", path: "folder"))
+        try await control.action(OfflineAction(action: "resolve", operationID: operationID, resolution: "keepLocal"))
+        try await control.action(OfflineAction(action: "resolve", operationID: operationID, resolution: "keepRemote"))
+        let timeouts = recorder.requests.map(\.timeoutInterval)
+        XCTAssertEqual(timeouts, [5, 30, 5, 1800, 5, 5])
+    }
+
+    func testFullStatusAcceptsLargeResponseAndPresentationStaysScopedOnAnOlderHelper() async throws {
+        let id = UUID(), recorder = RequestRecorder()
+        var object = statusObject(id: id)
+        object["online"] = true
+        object["queued"] = 1
+        object["verifying"] = 1
+        object["transfers"] = [["id": UUID().uuidString, "path": "upload", "kind": "upload", "state": "verify",
+                                "bytes": 17, "total": 17, "tries": 1]]
+        let compact = try JSONSerialization.data(withJSONObject: object)
+        var large = compact
+        large.append(Data(repeating: 0x20, count: 16_777_217))
+        let fullResponse = large
+        OfflineURLProtocol.install { request in
+            recorder.append(request)
+            return (200, request.url?.query == nil ? fullResponse : compact)
+        }
+        let session = mockSession(); defer { session.invalidateAndCancel(); OfflineURLProtocol.clear() }
+        let control = OfflineControl(port: 15577, token: String(repeating: "a", count: 44), volumeID: id, pid: 42, session: session)
+        let full = try await control.status()
+        XCTAssertEqual(full.volumeID, id)
+        let presentation = try await control.presentationStatus()
+        XCTAssertEqual(recorder.requests.map { $0.url?.query }, [nil, "mac=1&desktop=1&transfers=1"])
+        let snapshot = presentation.snapshot(mountPath: "/fixture", phase: .mounted)
+        XCTAssertTrue(snapshot.online)
+        XCTAssertEqual(snapshot.verifying, 1)
+        XCTAssertEqual(snapshot.transferItems.map(\.path), ["upload"])
     }
 
     func testMismatchedServiceIdentityNeverReceivesAction() async throws {

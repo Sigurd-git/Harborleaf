@@ -76,7 +76,7 @@ package enum ConnectionPresentation {
                               detail: name + reason, button: Button(label: L("查看帮助"), action: .help))
         case .conflicts:
             return Card(symbol: "arrow.triangle.branch", tone: .orange, title: L("\(snapshot?.conflicts ?? 0) 个文件等你选择"),
-                              detail: L("它们在服务器上和这台 Mac 上都被改过。两个版本都还在，选一下留哪个就行。"), button: Button(label: L("去选择"), action: .recover))
+                              detail: L("请逐项查看同步冲突，选择要保留的版本或确认删除。"), button: Button(label: L("去选择"), action: .recover))
         case .space:
             let shortfall = snapshot?.spaceShortfallBytes.flatMap { $0 > 0 ? L("请再腾出至少 \(bytes($0))。") : nil } ?? ""
             return Card(symbol: "internaldrive.fill", tone: .orange, title: L("这台 Mac 的空间不够了"),
@@ -228,7 +228,7 @@ package enum ConnectionPresentation {
         return [
             current.lastSaveFailedAt != nil ? L("最近一次保存没有完成。请打开 Harborleaf 查看。") : nil,
             current.identityBlocked ? L("服务器目标已改变，暂时无法保存到原位置。打开 Harborleaf 查看怎么恢复。") : nil,
-            current.conflicts > 0 ? L("\(current.conflicts) 个文件两边都改过，等你选择留哪个。") : nil,
+            current.conflicts > 0 ? L("\(current.conflicts) 个文件的同步冲突需要处理。") : nil,
             current.actionableTransfers > 0 ? L("\(current.actionableTransfers) 个文件没有传完，需要你看一下。") : nil,
             current.outOfSpace ? L("这台 Mac 的空间不够了，新的下载已暂停。") : nil
         ].compactMap { $0 }

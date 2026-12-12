@@ -27,7 +27,7 @@ func (c *controller) runArchive(ctx context.Context, id string, query attachment
 	}
 	var work archiveWork
 	switch query.Action {
-	case "configure", "inspect", "backup", "rebuild":
+	case "configure", "inspect", "backup", "rebuild", "wechatSwitch":
 		work = archiveWrite
 	case "preview":
 		work = archivePreview

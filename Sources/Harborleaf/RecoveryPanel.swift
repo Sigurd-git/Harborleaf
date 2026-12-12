@@ -7,10 +7,10 @@ struct RecoveryPanel: View {
     @Environment(\.harborleafLocalizer) private var L
     @ObservedObject var model: AppModel
     let profile: ConnectionProfile
+    /// Off when the panel is opened from the assistant itself.
+    var offersAssistant = true
     @Environment(\.dismiss) private var dismiss
     @State private var confirmingDirectory = false
-    @State private var confirmingAll = false
-    @State private var batch = ConflictApproval.Batch()
 
     private var snapshot: MountSnapshot? { model.snapshots[profile.id] }
     private var busy: Bool { model.isBusy(profile.id) }
@@ -52,6 +52,15 @@ struct RecoveryPanel: View {
                     Text(message).font(.callout).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
+                if offersAssistant {
+                    Button {
+                        // One sheet at a time: this panel leaves before the assistant opens.
+                        dismiss()
+                        let id = profile.id
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { model.openTroubleshooter(id) }
+                    } label: { Label(L("还是解决不了？问问排障助手"), systemImage: "stethoscope") }
+                        .buttonStyle(.link)
+                }
                 Button { model.showTroubleshooting() } label: { Label(L("查看帮助"), systemImage: "questionmark.circle") }
                     .buttonStyle(.link)
             }.padding(.horizontal, 24).padding(.vertical, 13).background(Theme.surface)
@@ -62,16 +71,6 @@ struct RecoveryPanel: View {
             Button(L("取消"), role: .cancel) {}
         } message: {
             Text(L("请确认账号和文件夹都和以前一样，只是换了连接的节点。\n\nHarborleaf 会先暂时断开这个连接，逐个核对已下载的文件，通过后自动重新连上。这几分钟里，Finder 中的这个文件夹会暂时消失。服务器上的文件不会被改动。"))
-        }
-        // `batch` was fixed when the dialog opened: what is carried out is exactly what the dialog lists.
-        .confirmationDialog(L("按建议处理这 \(batch.entries.count) 个文件？"), isPresented: $confirmingAll, titleVisibility: .visible) {
-            Button(L("同意并处理")) {
-                let approved = batch.entries
-                Task { await model.applyAdvice(approved, connectionID: profile.id) }
-            }
-            Button(L("取消"), role: .cancel) {}
-        } message: {
-            Text(ConflictApproval.summary(batch))
         }
         .alert(item: $model.notice) { notice in
             Alert(title: Text(notice.title), message: Text(notice.message), dismissButton: .default(Text(L("知道了"))))
@@ -96,7 +95,7 @@ struct RecoveryPanel: View {
     }
 
     private func checklist(_ snapshot: MountSnapshot) -> some View {
-        let downloaded = snapshot.cached?.values.filter { $0 }.count
+        let downloaded = snapshot.downloadedFileCount
         let waiting = snapshot.queued + snapshot.uploading
         let notReady = max(0, snapshot.pinTotal - snapshot.pinReady)
         return VStack(alignment: .leading, spacing: 6) {
@@ -175,16 +174,7 @@ struct RecoveryPanel: View {
             Text(L("需要你选择的项目")).font(.headline)
             Text(L("请查看每项冲突的原因，再选择保留哪个版本，或是否继续删除。"))
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            ConflictGuidanceButton(model: model, profile: profile, snapshot: snapshot, items: items)
-            let ready = model.adviceBatch(profile.id)
-            if ready.entries.count > 1 {
-                HStack {
-                    Label(L("有 \(ready.entries.count) 个文件的建议可以一起处理"), systemImage: "sparkles").font(.callout)
-                    Spacer()
-                    Button(L("全部按建议处理…")) { batch = ready; confirmingAll = true }.buttonStyle(.borderedProminent)
-                        .disabled(busy || snapshot.phase != .mounted)
-                }.padding(12).background(Theme.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            }
+            ConflictBatchBar(model: model, profile: profile, snapshot: snapshot, items: items)
             ForEach(items) { item in
                 ConflictDetails(model: model, profile: profile, snapshot: snapshot, item: item).card(padding: 14)
             }
@@ -249,6 +239,7 @@ struct ConflictDetails: View {
     @State private var showingMerge = false
     @State private var showingImages = false
     @State private var showingGuidance = false
+    @State private var showingRemainder = false
 
     init(model: AppModel, profile: ConnectionProfile, snapshot: MountSnapshot, item: OfflineTransfer) {
         self.model = model; self.profile = profile; self.snapshot = snapshot; self.item = item
@@ -256,6 +247,8 @@ struct ConflictDetails: View {
     }
 
     private var isDelete: Bool { item.kind == "delete" }
+    /// A deleted folder is settled by reviewing what the server still holds in it.
+    private var isFolderDeletion: Bool { ConflictApproval.isFolderDeletion(item) }
     private var advice: ConflictAdviceState? { model.currentAdvice(item) }
     private var unavailable: String? {
         if snapshot.phase != .mounted { return L("这个连接还没有连上，请先在主窗口点“连接”。") }
@@ -263,7 +256,18 @@ struct ConflictDetails: View {
         return nil
     }
     private var keepLocalBlocked: String? {
-        AppModel.keepLocalBlockedReason(item, profile: profile, snapshot: snapshot)
+        isFolderDeletion ? nil : AppModel.keepLocalBlockedReason(item, profile: profile, snapshot: snapshot)
+    }
+    /// Why the deletion did not go through, from the reason the service recorded.
+    private var deletionReason: String {
+        switch item.reasonCode {
+        case "folder_not_empty": return L("服务器上的这个文件夹里还有这台 Mac 没见过的内容，所以没有删除。看一下里面剩下什么，再决定删除还是保留。")
+        case "delete_unconfirmed": return L("上一次删除的结果没能确认，所以服务器上的内容留了下来。看一下现在还剩什么，再决定删除还是保留。")
+        case "missing_baseline": return L("Harborleaf 没有这个文件可靠的原始记录，无法确认服务器上的它没被改过，所以没有删除。请选择保留，或确认仍要删除。")
+        default:
+            return item.isDirectory ? L("服务器上的这个文件夹还没有删除。看一下里面剩下什么，再决定删除还是保留。")
+                : L("Harborleaf 无法确认可以安全删除这个文件。请选择保留服务器文件，或确认仍要删除。")
+        }
     }
 
     var body: some View {
@@ -275,16 +279,57 @@ struct ConflictDetails: View {
                     Text(folder.isEmpty ? L("在这个连接的最外层") : L("在“\(folder)”文件夹里")).font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     if isDelete {
-                        Text(item.isDirectory ? L("服务器上的文件夹还没删除，请选择保留或重试删除。")
-                             : L("你在这台 Mac 上删除了它，但服务器上的它之后又被改过。")).font(.caption).foregroundStyle(.orange)
+                        Text(deletionReason).font(.caption).foregroundStyle(.orange)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
+            if isFolderDeletion {
+                HStack(spacing: 8) {
+                    Button { showingRemainder = true } label: { Label(L("查看剩余内容并删除…"), systemImage: "list.bullet.rectangle") }
+                        .buttonStyle(.borderedProminent).disabled(snapshot.identityBlocked)
+                    Button(L("保留服务器上的文件夹")) { resolve("keepRemote") }
+                    Spacer(minLength: 0)
+                    Button { model.revealFiles([item.path], connectionID: profile.id) } label: { Label(L("在 Finder 里看看"), systemImage: "folder") }
+                        .disabled(snapshot.phase != .mounted)
+                }.controlSize(.small).disabled(unavailable != nil || model.isBusy(profile.id))
+                Text(unavailable ?? L("查看只会读取服务器上的清单，不会改动任何内容。你确认之前什么都不会删除。"))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+            fileChoices
+            }
+        }
+        .sheet(isPresented: $showingRemainder) {
+            DeleteRemainderReview(model: model, profile: profile, item: item) { showingRemainder = false }
+        }
+        .sheet(isPresented: $showingGuidance) {
+            ConflictGuidanceSheet(scope: fileName) { model.reconsiderConflicts([item], connectionID: profile.id, guidance: $0) }
+        }
+        .sheet(isPresented: $showingImages) {
+            ImageConflictReview(model: model, profile: profile, snapshot: snapshot, item: item) { showingImages = false }
+        }
+        .sheet(isPresented: $showingMerge) {
+            MergePreview(model: model, profile: profile, item: item) { showingMerge = false }
+        }
+        // Asked again whenever either version changes, so advice never describes older files.
+        .task(id: AppModel.adviceBasis(item) + item.id) { model.requestAdvice(item, connectionID: profile.id, automatic: true) }
+        .confirmationDialog(isDelete ? L("仍然删除服务器上的这个文件？") : L("用这台 Mac 上的版本替换服务器上的版本？"),
+                            isPresented: $confirmingOverwrite, titleVisibility: .visible) {
+            // Carried out only if both versions are still the ones this dialog was opened for.
+            Button(isDelete ? L("删除") : L("替换"), role: .destructive) { resolve("keepLocal", basis: overwriteBasis) }
+            Button(L("取消"), role: .cancel) {}
+        } message: {
+            Text(isDelete ? L("服务器上的这个文件会被删除，之后无法通过 Harborleaf 找回。")
+                 : L("服务器上现在的版本会被这台 Mac 上的版本替换。如果服务器上的文件在上传前又变了，Harborleaf 会再来问你。"))
+        }
+    }
+
+    /// The two versions and the choices between them, for everything except a deleted folder.
+    @ViewBuilder private var fileChoices: some View {
             // The two versions side by side, so they can be compared at a glance.
             HStack(alignment: .top, spacing: 8) {
                 version("server.rack", L("服务器上的版本"), item.conflictOriginal,
-                        note: L("就在原来的位置"), newer: newer(item.conflictOriginal, than: item.conflictCopy))
+                        note: isDelete && item.conflictOriginal == nil ? L("尚未确认服务器版本") : L("就在原来的位置"), newer: newer(item.conflictOriginal, than: item.conflictCopy))
                 if let copy = item.conflictCopy {
                     version("laptopcomputer", L("这台 Mac 上的版本"), copy,
                             note: L("已另存为旁边的副本：") + (copy.path as NSString).lastPathComponent, newer: newer(copy, than: item.conflictOriginal))
@@ -330,35 +375,13 @@ struct ConflictDetails: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-        }
-        .sheet(isPresented: $showingGuidance) {
-            ConflictGuidanceSheet(scope: fileName) { model.reconsiderConflicts([item], connectionID: profile.id, guidance: $0) }
-        }
-        .sheet(isPresented: $showingImages) {
-            ImageConflictReview(model: model, profile: profile, snapshot: snapshot, item: item) { showingImages = false }
-        }
-        .sheet(isPresented: $showingMerge) {
-            MergePreview(model: model, profile: profile, item: item) { showingMerge = false }
-        }
-        // Asked again whenever either version changes, so advice never describes older files.
-        .task(id: AppModel.adviceBasis(item) + item.id) { model.requestAdvice(item, connectionID: profile.id, automatic: true) }
-        .confirmationDialog(isDelete ? (item.isDirectory ? L("仍然删除服务器上的这个文件夹？") : L("仍然删除服务器上的这个文件？")) : L("用这台 Mac 上的版本替换服务器上的版本？"),
-                            isPresented: $confirmingOverwrite, titleVisibility: .visible) {
-            // Carried out only if both versions are still the ones this dialog was opened for.
-            Button(isDelete ? L("删除") : L("替换"), role: .destructive) { resolve("keepLocal", basis: overwriteBasis) }
-            Button(L("取消"), role: .cancel) {}
-        } message: {
-            Text(isDelete ? (item.isDirectory ? L("Harborleaf 会重新检查这个文件夹；只有服务器上确认是空的才会删除。如果还有内容，会保留并再次提示。")
-                  : L("服务器上的这个文件会被删除，之后无法通过 Harborleaf 找回。"))
-                 : L("服务器上现在的版本会被这台 Mac 上的版本替换。如果服务器上的文件在上传前又变了，Harborleaf 会再来问你。"))
-        }
     }
 
     /// One click carries out the advice. Replacing or deleting the server's
     /// file still states its consequence first.
     private func approve(_ advice: ConflictAdvice) {
         if advice.recommendation == .keepLocal { confirmOverwrite() }
-        else { Task { await model.applyAdvice([(item, advice)], connectionID: profile.id) } }
+        else { Task { await model.applySteps([ConflictApproval.Step(item: item, resolution: advice.recommendation)], connectionID: profile.id) } }
     }
 
     private func newer(_ version: OfflineTransfer.Version?, than other: OfflineTransfer.Version?) -> Bool {
@@ -495,29 +518,6 @@ struct ConflictDetails: View {
 
     private func resolve(_ resolution: String, basis: String? = nil) {
         Task { await model.resolveConflict(profile.id, operationID: item.id, resolution: resolution, basis: basis) }
-    }
-}
-
-struct ConflictGuidanceButton: View {
-    @Environment(\.harborleafLocalizer) private var L
-    @ObservedObject var model: AppModel
-    let profile: ConnectionProfile
-    let snapshot: MountSnapshot
-    let items: [OfflineTransfer]
-    @State private var showing = false
-
-    var body: some View {
-        if model.settings.aiAdvice, !items.isEmpty {
-            Button { showing = true } label: {
-                Label(items.count == snapshot.conflicts ? L("用提示词重新判断全部…") : L("用提示词重新判断已列出的项目…"), systemImage: "sparkles")
-            }
-            .disabled(snapshot.phase != .mounted || profile.readOnly)
-            .sheet(isPresented: $showing) {
-                ConflictGuidanceSheet(scope: L("此连接的 \(items.count) 项冲突")) {
-                    model.reconsiderConflicts(items, connectionID: profile.id, guidance: $0)
-                }
-            }
-        }
     }
 }
 

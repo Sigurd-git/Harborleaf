@@ -4,8 +4,6 @@ import Foundation
 
 @main
 enum FinderProbeHost {
-    static let defaults = UserDefaults(suiteName: FinderEnvironment.appGroup)!
-
     static func main() {
         do { try run() }
         catch {
@@ -15,12 +13,21 @@ enum FinderProbeHost {
     }
 
     static func run() throws {
-        let arguments = Array(CommandLine.arguments.dropFirst())
+        var arguments = Array(CommandLine.arguments.dropFirst())
+        var testContainer: URL?
+        if arguments.first == "--test-container" {
+            guard arguments.count >= 3, let path = FinderSnapshot.normalizedPath(arguments[1]), path != "/" else {
+                throw failure("--test-container requires an absolute fixture directory and a CLI operation")
+            }
+            testContainer = URL(fileURLWithPath: path, isDirectory: true)
+            arguments.removeFirst(2)
+        }
         switch arguments.first {
         case "--prepare":
             guard arguments.count == 2, let path = FinderSnapshot.normalizedPath(arguments[1]) else {
                 throw failure("--prepare requires an absolute test directory")
             }
+            let container = try testContainer ?? resolveContainer()
             let root = URL(fileURLWithPath: path, isDirectory: true)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             var badges: [String: String] = [:]
@@ -31,60 +38,75 @@ enum FinderProbeHost {
                 }
                 badges[file.path] = badge.rawValue
             }
-            try publish(FinderSnapshot(roots: [path], badges: badges))
-            print("Prepared six local fixtures and published finderSnapshot Data: \(path)")
+            try publish(FinderSnapshot(roots: [path], badges: badges), in: container)
+            print("Prepared six local fixtures and published finderSnapshot.json: \(path)")
         case "--snapshot":
             guard arguments.count == 2 else { throw failure("--snapshot requires a JSON file") }
             let snapshot = try JSONDecoder().decode(FinderSnapshot.self,
                                                     from: Data(contentsOf: URL(fileURLWithPath: arguments[1])))
-            try publish(snapshot)
-            print("Published finderSnapshot Data")
+            try publish(snapshot, in: testContainer ?? resolveContainer())
+            print("Published finderSnapshot.json")
         case "--state":
             guard arguments.count == 3, let path = FinderSnapshot.normalizedPath(arguments[1]),
                   let badge = FinderBadge(rawValue: arguments[2]) else {
                 throw failure("--state ABSOLUTE_FILE ready|downloading|online|pending|conflict|error")
             }
-            var snapshot = try readSnapshot()
+            let container = try testContainer ?? resolveContainer()
+            var snapshot = try readSnapshot(in: container)
             guard snapshot.contains(path) else { throw failure("Path is outside snapshot roots") }
             snapshot.badges[path] = badge.rawValue
-            try publish(snapshot)
+            try publish(snapshot, in: container)
             print("Published state \(badge.rawValue): \(path)")
         case "--clear":
-            try publish(.empty)
+            try publish(.empty, in: testContainer ?? resolveContainer())
             print("Published empty roots and badges; no commands or events deleted")
         case "--report":
-            try report()
+            try report(testContainer: testContainer)
         case "--watch":
             guard arguments.count == 2, let ticks = Int(arguments[1]), (1...10).contains(ticks) else {
                 throw failure("--watch requires 1...10 samples, two seconds apart")
             }
+            let container = try testContainer ?? resolveContainer()
             for tick in 1...ticks {
-                let data = try JSONEncoder().encode(readSnapshot())
+                let data = try JSONEncoder().encode(readSnapshot(in: container))
                 print(String(decoding: data, as: UTF8.self))
                 fflush(stdout)
                 if tick < ticks { RunLoop.current.run(until: Date().addingTimeInterval(2)) }
             }
         case "--window", nil:
+            guard testContainer == nil else { throw failure("--test-container is only supported for CLI operations") }
             showWindow()
         default:
             throw failure("Use --prepare DIR, --snapshot JSON, --state FILE BADGE, --clear, --report, --watch 1...10, or --window")
         }
     }
 
-    static func publish(_ snapshot: FinderSnapshot) throws {
-        defaults.set(try JSONEncoder().encode(snapshot.normalized()), forKey: FinderEnvironment.snapshotKey)
+    static func publish(_ snapshot: FinderSnapshot, in container: URL) throws {
+        let url = container.appendingPathComponent(FinderEnvironment.snapshotFileName)
+        try JSONEncoder().encode(snapshot.normalized()).write(to: url, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
-    static func readSnapshot() throws -> FinderSnapshot {
-        guard let data = defaults.data(forKey: FinderEnvironment.snapshotKey) else { return .empty }
-        return try JSONDecoder().decode(FinderSnapshot.self, from: data).normalized()
+    static func readSnapshot(in container: URL? = nil) throws -> FinderSnapshot {
+        let directory = try container ?? resolveContainer()
+        let url = directory.appendingPathComponent(FinderEnvironment.snapshotFileName)
+        do {
+            return try JSONDecoder().decode(FinderSnapshot.self, from: Data(contentsOf: url)).normalized()
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return .empty
+        }
     }
 
-    static func report() throws {
+    static func resolveContainer() throws -> URL {
         guard let container = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: FinderEnvironment.appGroup) else {
             throw failure("App group container unavailable")
         }
+        return container
+    }
+
+    static func report(testContainer: URL?) throws {
+        let container = try testContainer ?? resolveContainer()
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let events = try files(in: container.appendingPathComponent("FinderProbeEvents"))
@@ -95,6 +117,7 @@ enum FinderProbeHost {
         struct Report: Encodable {
             let appGroup: String
             let container: String
+            let usesTestContainer: Bool
             let snapshot: FinderSnapshot
             let eventCounts: [String: Int]
             let events: [FinderProbeEvents.Event]
@@ -102,7 +125,8 @@ enum FinderProbeHost {
             let visualValidation: String
         }
         let report = Report(appGroup: FinderEnvironment.appGroup, container: container.path,
-                            snapshot: try readSnapshot(),
+                            usesTestContainer: testContainer != nil,
+                            snapshot: try readSnapshot(in: container),
                             eventCounts: Dictionary(grouping: events, by: \.event).mapValues(\.count),
                             events: events, commands: commands,
                             visualValidation: "pending: requires actual Finder UI evidence")
@@ -134,7 +158,7 @@ enum FinderProbeHost {
         window.contentView?.addSubview(button)
         func update() {
             let roots = (try? readSnapshot().roots.joined(separator: "\n")) ?? "snapshot error"
-            label.stringValue = "\(FinderEnvironment.appGroup)\n\(roots)\n请在真实 Finder 中验证徽标和四项菜单；--report 只汇总真实事件。"
+            label.stringValue = "\(FinderEnvironment.appGroup)\n\(roots)\n请在真实 Finder 中验证徽标和文件操作菜单；--report 只汇总真实事件。"
         }
         update()
         Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in update() }

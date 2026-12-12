@@ -119,6 +119,7 @@ type Status struct {
 	TransferPresentation *transferPresentation  `json:"transferPresentation,omitempty"`
 	Badges               map[string]string      `json:"badges"`
 	Cached               map[string]bool        `json:"cached,omitempty"`
+	CachedFileCount      *int                   `json:"cachedFileCount,omitempty"`
 	SyncConcurrency      int                    `json:"syncConcurrency"`
 	SyncStages           map[string]stageSample `json:"syncStages,omitempty"`
 	MissingPins          []string               `json:"missingPins"`
@@ -348,6 +349,17 @@ func Open(opts Options) (*Store, error) {
 	}
 	_, err = db.Exec(`UPDATE ops SET state='verify',error='服务重启，先核验远端结果' WHERE state='uploading'`)
 	if err != nil {
+		s.Close()
+		return nil, err
+	}
+	// Older services could coalesce a new journal edit into a retry without
+	// clearing its snapshot hash. Only rebuild from the same complete, live
+	// generation. A later edit, replacement or unlink can depend on the old
+	// immutable snapshot. Verification also needs its original hash.
+	if _, err = db.Exec(`UPDATE ops SET hash='' WHERE kind='upload' AND state IN ('queued','retry') AND hash<>''
+		AND EXISTS (SELECT 1 FROM nodes n WHERE n.id=ops.node AND n.dir=0 AND n.deleted=0 AND n.complete=1
+			AND n.generation=ops.generation AND n.size=ops.size)
+		AND EXISTS (SELECT 1 FROM chunks c WHERE c.node=ops.node AND c.generation=ops.generation)`); err != nil {
 		s.Close()
 		return nil, err
 	}

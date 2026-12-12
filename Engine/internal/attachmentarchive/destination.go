@@ -150,13 +150,14 @@ func (d destination) prepare(ctx context.Context, backend remote.Backend) error 
 	return nil
 }
 
-func (d destination) manifests(ctx context.Context, backend remote.Backend) ([]manifestFile, error) {
+func (d destination) manifests(ctx context.Context, backend remote.Backend) ([]manifestFile, int, error) {
 	if !d.dav() {
-		return listArchiveManifests(ctx, backend, d.base, true)
+		manifests, damaged, err := listArchiveManifests(ctx, backend, d.base, true)
+		return manifests, len(damaged), err
 	}
 	entries, err := backend.List(ctx, path.Join(d.base, "records"))
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	var manifests []manifestFile
 	for _, entry := range entries {
@@ -164,7 +165,7 @@ func (d destination) manifests(ctx context.Context, backend remote.Backend) ([]m
 			manifests = append(manifests, manifest)
 		}
 	}
-	return manifests, nil
+	return manifests, 0, nil
 }
 
 func (d destination) readManifest(ctx context.Context, backend remote.Backend, manifest manifestFile) (record, error) {
@@ -193,6 +194,72 @@ func (d destination) readManifest(ctx context.Context, backend remote.Backend, m
 	return readManifestRecord(data, d.identity, manifest)
 }
 
+type davArchiveInventory struct {
+	records map[string]remote.Version
+	objects map[string]remote.Version
+}
+
+func (d destination) davInventory(ctx context.Context, backend remote.Backend) (*davArchiveInventory, error) {
+	records, err := d.inventoryDirectory(ctx, backend, "records")
+	if err != nil {
+		return nil, err
+	}
+	objects, err := d.inventoryDirectory(ctx, backend, "objects")
+	if err != nil {
+		return nil, err
+	}
+	return &davArchiveInventory{records: records, objects: objects}, nil
+}
+
+func (d destination) inventoryDirectory(ctx context.Context, backend remote.Backend, directory string) (map[string]remote.Version, error) {
+	entries, err := backend.List(ctx, path.Join(d.base, directory))
+	if errors.Is(err, remote.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[string]remote.Version, len(entries))
+	for _, entry := range entries {
+		result[path.Base(entry.Path)] = entry.Version
+	}
+	return result, nil
+}
+
+func (d destination) checkManifest(ctx context.Context, backend remote.Backend, row record, inventory *davArchiveInventory) error {
+	if inventory != nil {
+		info, exists := inventory.records[row.manifest().filename()]
+		if !exists {
+			return remote.ErrNotFound
+		}
+		// Each valid manifest already has 164 bytes across its ID, target and SHA fields.
+		if info.IsDir || info.Size >= archiveManifestLimit || info.Size > 0 && info.Size < 36+64+64 {
+			return errArchiveChecksum
+		}
+		if info.Size > 0 {
+			if row.Stamp.Device != -1 {
+				// Mac versions can encode the same fields with different escaping.
+				return nil
+			}
+			data, err := json.Marshal(row)
+			if err != nil {
+				return err
+			}
+			if int64(len(data)) == info.Size {
+				return nil
+			}
+		}
+	}
+	previous, err := d.readManifest(ctx, backend, row.manifest())
+	if err != nil {
+		return err
+	}
+	if !sameVersion(row, previous) {
+		return errArchiveChecksum
+	}
+	return nil
+}
+
 func (d destination) readObject(ctx context.Context, backend remote.Backend, row record, output io.Writer) error {
 	if d.dav() {
 		return readArchiveFile(ctx, backend, path.Join(d.base, "objects", row.SHA256+".bin"), row.SHA256, row.Bytes, output)
@@ -205,6 +272,36 @@ func (d destination) readObject(ctx context.Context, backend remote.Backend, row
 		return errArchiveChecksum
 	}
 	return readArchiveFile(ctx, backend, entry.entry.Path, row.SHA256, row.Bytes, output)
+}
+
+// A repeated backup can confirm an existing object's presence without
+// downloading its full contents again. New writes and previews verify SHA-256.
+func (d destination) checkObject(ctx context.Context, backend remote.Backend, row record, inventory *davArchiveInventory) error {
+	if inventory != nil {
+		info, exists := inventory.objects[row.SHA256+".bin"]
+		if !exists {
+			return remote.ErrNotFound
+		}
+		if info.IsDir {
+			return errArchiveChecksum
+		}
+		if info.Size == 0 {
+			// Some WebDAV servers omit getcontentlength from PROPFIND.
+			return d.readObject(ctx, backend, row, io.Discard)
+		}
+		if info.Size != row.Bytes {
+			return errArchiveChecksum
+		}
+		return nil
+	}
+	entry, err := readArchiveSlot(ctx, backend, path.Join(d.base, "objects", row.SHA256[:2], row.SHA256), row.SHA256)
+	if err != nil {
+		return err
+	}
+	if entry.entry.Size != row.Bytes {
+		return errArchiveChecksum
+	}
+	return nil
 }
 
 func (d destination) put(ctx context.Context, backend remote.Backend, name, local, hash string, size int64) error {

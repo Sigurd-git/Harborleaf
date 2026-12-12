@@ -6,10 +6,20 @@ import SwiftUI
 final class ArchiveController: ObservableObject {
     struct Snapshot {
         var policy: ArchivePolicy?
+        var otherWeChatTarget: String?
+        var unreadableRecords = 0
+        var bindingError: String?
+        var weChatBlocked: Bool { otherWeChatTarget != nil || bindingError != nil }
+        var activeSources: Set<ArchiveSource> {
+            var sources = policy?.sources ?? []
+            if weChatBlocked { sources.remove(.wechat) }
+            return sources
+        }
         private(set) var rows: [ArchiveRecord] = []
         private(set) var rowsRevision = 0
         private(set) var archivedBytes: Int64 = 0
-        private(set) var hasAttachmentRecords = false
+        private var attachmentSources: Set<ArchiveSource> = []
+        var hasAttachmentRecords: Bool { !attachmentSources.isDisjoint(with: activeSources) }
         private var rowIDs: Set<UUID> = []
         var listing: ArchiveListing?
         var lastAttempt: Date?
@@ -35,8 +45,10 @@ final class ArchiveController: ObservableObject {
             guard self.rows != rows else { return }
             self.rows = rows
             rowIDs = Set(rows.map(\.id))
+            presence = presence.filter { rowIDs.contains($0.key) }
+            previewVersion = previewVersion.filter { rowIDs.contains($0.key) }
             archivedBytes = rows.reduce(0) { total, row in total + min(row.bytes, Int64.max - total) }
-            hasAttachmentRecords = rows.contains { !$0.source.isSessionSource }
+            attachmentSources = Set(rows.lazy.map(\.source).filter { !$0.isSessionSource })
             rowsRevision += 1
         }
 
@@ -44,7 +56,7 @@ final class ArchiveController: ObservableObject {
             guard rowIDs.insert(row.id).inserted else { return }
             rows.insert(row, at: 0)
             archivedBytes += min(row.bytes, Int64.max - archivedBytes)
-            hasAttachmentRecords = hasAttachmentRecords || !row.source.isSessionSource
+            if !row.source.isSessionSource { attachmentSources.insert(row.source) }
             rowsRevision += 1
         }
     }
@@ -57,6 +69,26 @@ final class ArchiveController: ObservableObject {
     private var backupTasks: [UUID: Task<Void, Never>] = [:]
     private var releaseTasks: [UUID: Task<Void, Never>] = [:]
     private var queuedBackups: [UUID: ConnectionProfile] = [:]
+    private var lastTrim: [UUID: Date] = [:]
+    private var loadedProfiles: [UUID: ConnectionProfile] = [:]
+    private var loadID: [UUID: UUID] = [:]
+    private var changingProfiles = Set<UUID>()
+
+    func beginProfileChange(_ id: UUID) -> Bool {
+        guard snapshots[id]?.canChangeArchive != false, queuedBackups[id] == nil else { return false }
+        return changingProfiles.insert(id).inserted
+    }
+    func endProfileChange(_ id: UUID, removed: Bool = false) {
+        changingProfiles.remove(id)
+        loadedProfiles[id] = nil
+        loadID[id] = nil
+        if removed {
+            lastTrim[id] = nil
+            snapshots[id] = nil
+            workers[id] = nil
+            previewWorkers[id] = nil
+        }
+    }
 
     init(paths: AppPaths) { self.paths = paths }
     #if DEBUG
@@ -70,20 +102,47 @@ final class ArchiveController: ObservableObject {
         (try? ArchiveRemoteLocation(profile: profile, directory: "Harborleaf-Archive")) != nil
     }
 
+    private func refreshBinding(_ id: UUID, store: ArchiveLibrary) async {
+        var target: String?
+        var problem: String?
+        do { target = try await store.otherWeChatTarget() }
+        catch { problem = error.localizedDescription }
+        guard !Task.isCancelled, !changingProfiles.contains(id),
+              snapshots[id]?.otherWeChatTarget != target || snapshots[id]?.bindingError != problem else { return }
+        edit(id) { $0.otherWeChatTarget = target; $0.bindingError = problem }
+    }
+
     func load(_ profile: ConnectionProfile) async {
         let id = profile.id
-        guard Self.supports(profile), snapshots[id]?.busy != true else { return }
+        guard Self.supports(profile), snapshots[id]?.busy != true, !changingProfiles.contains(id) else { return }
+        let request = UUID()
+        loadID[id] = request
         do {
             let store = worker(id)
+            await refreshBinding(id, store: store)
             if let policy = try await store.policy() {
                 let rows = try await store.records(policy: policy, profile: profile)
+                let unreadable = await store.unreadableRecords
                 let interrupted = try await store.interruptedReleases(policy: policy, profile: profile)
-                guard snapshots[id]?.busy != true else { return }
-                edit(id) { $0.policy = policy; $0.replaceRows(rows); $0.interrupted = interrupted }
+                let attempt = try await store.lastAttempt(policy: policy, profile: profile)
+                guard loadID[id] == request, snapshots[id]?.busy != true, !Task.isCancelled else { return }
+                loadedProfiles[id] = profile
+                edit(id) {
+                    if $0.policy != policy { $0.listing = nil }
+                    $0.policy = policy; $0.replaceRows(rows); $0.interrupted = interrupted
+                    $0.lastAttempt = attempt
+                    $0.unreadableRecords = unreadable
+                }
             }
-            let attempt = try await store.lastAttempt()
-            edit(id) { $0.lastAttempt = attempt }
+        } catch is DecodingError {
+            guard loadID[id] == request, !Task.isCancelled else { return }
+            edit(id) {
+                $0.message = label("本机归档设置或记录无法读取。请检查归档设置，重新保存时会保留损坏的设置文件。",
+                                   "Cannot read the local archive settings or records. Check Archive Settings. Saving again keeps a copy of damaged settings.")
+                $0.problem = true
+            }
         } catch {
+            guard loadID[id] == request, !Task.isCancelled else { return }
             edit(id) { $0.message = error.localizedDescription; $0.problem = true }
         }
     }
@@ -91,9 +150,19 @@ final class ArchiveController: ObservableObject {
     func save(_ proposed: ArchivePolicy, profile: ConnectionProfile) async {
         var policy = proposed
         policy.connectionID = profile.id
+        if policy.sources.isEmpty { policy.scheduled = false }
         await run(profile.id) { store in
             _ = try ArchiveRemoteLocation(profile: profile, directory: policy.directory)
             try await store.save(policy)
+            self.edit(profile.id) { snapshot in
+                if snapshot.policy?.directory != policy.directory {
+                    snapshot.replaceRows([])
+                    snapshot.interrupted = []
+                    snapshot.lastAttempt = nil
+                }
+                snapshot.policy = policy
+                snapshot.listing = nil
+            }
             return nil
         }
         let ok = snapshots[profile.id]?.problem == false
@@ -102,7 +171,9 @@ final class ArchiveController: ObservableObject {
     }
 
     func inspect(_ profile: ConnectionProfile) async {
-        guard let policy = snapshots[profile.id]?.policy else { return }
+        guard let snapshot = snapshots[profile.id], var policy = snapshot.policy else { return }
+        policy.sources = snapshot.activeSources
+        guard !policy.sources.isEmpty else { return }
         await run(profile.id, activity: label("正在预览候选…", "Finding backup candidates…")) { store in
             let listing = try await self.withProgress(profile.id) { progress in
                 try await store.scan(policy, progress: progress)
@@ -134,7 +205,10 @@ final class ArchiveController: ObservableObject {
 
     private func startBackup(_ profile: ConnectionProfile, policy: ArchivePolicy, manual: Bool) {
         let id = profile.id
-        guard backupTasks[id] == nil, snapshots[id]?.busy != true else { return }
+        guard backupTasks[id] == nil, let current = snapshots[id], !current.busy, !changingProfiles.contains(id),
+              !current.activeSources.isEmpty, current.policy == policy else { return }
+        var effective = policy
+        effective.sources = current.activeSources
         edit(id) {
             $0.policy = policy; $0.manualBackup = manual; $0.backupQueued = false; $0.busy = true; $0.backingUp = true
             $0.activity = label("正在准备备份…", "Getting ready to back up…")
@@ -144,7 +218,7 @@ final class ArchiveController: ObservableObject {
                 try Task.checkCancellation()
                 let secret = try self.credential(profile)
                 let report = try await self.withProgress(id) { progress in
-                    try await store.backup(policy, profile: profile, secret: secret, progress: progress)
+                    try await store.backup(effective, profile: profile, secret: secret, progress: progress)
                 }
                 let summary = report.uploaded == 0 && report.unchanged == 0 && report.issues.isEmpty
                     ? self.label("没有文件符合归档规则。可以在归档设置中调整来源、日期或最小大小。",
@@ -156,7 +230,8 @@ final class ArchiveController: ObservableObject {
             }
             backupTasks[id] = nil
             edit(id) { $0.manualBackup = false }
-            await load(profile)
+            // A cancelled upload must still refresh the last attempt and committed files.
+            await Task { await self.load(profile) }.value
         }
     }
 
@@ -186,22 +261,41 @@ final class ArchiveController: ObservableObject {
     func tick(_ profiles: [ConnectionProfile]) async {
         for profile in profiles where Self.supports(profile) {
             if Task.isCancelled { return }
-            guard snapshots[profile.id]?.busy != true else { continue }
+            guard snapshots[profile.id]?.busy != true, !changingProfiles.contains(profile.id) else { continue }
             let store = worker(profile.id)
             do {
                 guard let policy = try await store.policy() else { continue }
-                try await store.trimCache(hours: policy.cacheHours)
-                if snapshots[profile.id]?.policy == nil { await load(profile) }
-                if policy.due(after: try await store.lastAttempt()), snapshots[profile.id]?.busy != true {
-                    startBackup(profile, policy: policy, manual: false)
+                if Date().timeIntervalSince(lastTrim[profile.id] ?? .distantPast) >= 900 {
+                    do {
+                        try await store.trimCache(hours: policy.cacheHours)
+                        lastTrim[profile.id] = Date()
+                    } catch {
+                        edit(profile.id) { $0.message = error.localizedDescription; $0.problem = true }
+                    }
                 }
+                guard policy.scheduled, !policy.sources.isEmpty else { continue }
+                // Avoid resolving OpenSSH configuration and walking all records every minute.
+                if loadedProfiles[profile.id] != profile || snapshots[profile.id]?.policy != policy {
+                    await load(profile)
+                } else if policy.sources.contains(.wechat), policy.due(after: snapshots[profile.id]?.lastAttempt) {
+                    await refreshBinding(profile.id, store: store)
+                }
+                guard loadedProfiles[profile.id] == profile, policy.due(after: snapshots[profile.id]?.lastAttempt),
+                      !Task.isCancelled else { continue }
+                startBackup(profile, policy: policy, manual: false)
             } catch { edit(profile.id) { $0.message = error.localizedDescription; $0.problem = true } }
         }
     }
 
     func rebuild(_ profile: ConnectionProfile, policy: ArchivePolicy) async {
         await run(profile.id, activity: label("正在读取服务器归档清单…", "Reading archive manifests on the server…")) { store in
-            let added = try await store.rebuild(policy, profile: profile, secret: self.credential(profile))
+            let report = try await store.recoverGallery(policy, profile: profile, secret: self.credential(profile))
+            let added = report.added
+            if report.skipped > 0 {
+                throw ArchiveUINotice(message: self.label(
+                    "补回 \(added) 项，跳过 \(report.skipped) 条无法核验的清单。请核对连接地址、账号和归档目录。",
+                    "Recovered \(added) items. Skipped \(report.skipped) unverifiable manifests. Check the endpoint, account and archive folder."))
+            }
             return added == 0
                 ? self.label("没有需要补回的记录。如果在找以前的备份，请核对服务器归档目录。",
                              "There are no entries to recover. If you’re looking for earlier backups, check the server archive folder.")
@@ -252,7 +346,17 @@ final class ArchiveController: ObservableObject {
     }
     func refreshPresence(_ row: ArchiveRecord, profile: ConnectionProfile) async {
         let state = await worker(profile.id).presence(row)
+        guard !Task.isCancelled else { return }
         edit(profile.id) { $0.presence[row.id] = state }
+    }
+    func missingOriginals(_ rows: [ArchiveRecord], profile: ConnectionProfile) async throws -> [ArchiveRecord] {
+        let store = previewWorkers[profile.id] ?? makeWorker(profile.id)
+        previewWorkers[profile.id] = store
+        return try await store.missingOriginals(rows)
+    }
+    func reveal(_ row: ArchiveRecord, profile: ConnectionProfile, policy: ArchivePolicy) async {
+        guard let url = await preview(row, profile: profile, policy: policy) else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
     }
     func open(_ row: ArchiveRecord, profile: ConnectionProfile, policy: ArchivePolicy) async {
         guard let url = await preview(row, profile: profile, policy: policy) else { return }
@@ -276,7 +380,7 @@ final class ArchiveController: ObservableObject {
             }
             return row.source.isSessionSource
                 ? self.label("会话原件已放回。", "The original session file has been restored.")
-                : self.label("原件已放回。现在可以回到原聊天打开。", "Restored. You can open it from the original chat.")
+                : self.label("已放回原路径。请回到原聊天检查附件。", "Restored to its original path. Check the attachment in the original chat.")
         }
         await refreshPresence(row, profile: profile)
         await load(profile)
@@ -412,7 +516,8 @@ final class ArchiveController: ObservableObject {
     }
     private func run(_ id: UUID, retrieving: UUID? = nil, activity: String? = nil, reserved: Bool = false,
                      _ operation: (ArchiveLibrary) async throws -> String?) async {
-        guard reserved || snapshots[id]?.canChangeArchive != false else { return }
+        guard reserved || (snapshots[id]?.canChangeArchive != false && !changingProfiles.contains(id)) else { return }
+        loadID[id] = nil
         edit(id) {
             $0.busy = true; $0.retrieving = retrieving; $0.message = nil; $0.problem = false
             $0.activity = activity ?? label("正在处理归档文件…", "Working on archive files…")
@@ -442,7 +547,11 @@ struct AttachmentArchivePanel: View {
     let profile: ConnectionProfile
     @State private var draft = ArchivePolicy()
     @State private var settings = false
-    @State private var gallery = false
+    private enum GalleryMode: Identifiable {
+        case all, wechat
+        var id: Self { self }
+    }
+    @State private var gallery: GalleryMode?
     @State private var releaseRequest: ReleaseRequest?
 
     private struct ReleaseRequest {
@@ -464,9 +573,25 @@ struct AttachmentArchivePanel: View {
                 }.disabled(!view.canChangeArchive)
             }
             if let policy = view.policy {
-                Text(policy.scheduled ? text("定时备份已开启 · 仅在 Harborleaf 运行时执行。", "Scheduled backups on · Harborleaf must be running.") :
-                        text("定时备份已关闭。你仍可运行手动备份和恢复。", "Scheduled backups off. Manual backup and recovery are available."))
-                    .font(.callout).foregroundStyle(.secondary)
+                if let problem = view.bindingError {
+                    Label(problem, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange)
+                } else if policy.sources.contains(.wechat), let other = view.otherWeChatTarget {
+                    Label(text("微信也在「\(other)」启用。已暂停微信备份和移出微信原件，请只在一个连接保留微信。其他来源不受影响。",
+                               "WeChat is also enabled in “\(other)”. WeChat backup and removal are paused. Keep it enabled on one connection only. Other sources are unaffected."),
+                          systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange)
+                } else if policy.sources.isEmpty {
+                    Text(text("未选择备份来源。历史归档仍可查看和放回。", "No backup sources selected. Earlier archives can still be viewed and restored."))
+                        .font(.callout).foregroundStyle(.secondary)
+                } else {
+                    Text(policy.scheduled ? text("定时备份已开启 · 仅在 Harborleaf 运行时执行。", "Scheduled backups on · Harborleaf must be running.") :
+                         text("定时备份已关闭。你仍可运行手动备份和恢复。", "Scheduled backups off. Manual backup and recovery are available."))
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                if view.unreadableRecords > 0 {
+                    Text(text("有 \(view.unreadableRecords) 条本机清单无法读取。请点「补回图库记录」从服务器修复。",
+                              "\(view.unreadableRecords) unreadable local records. Use Recover Gallery Entries to repair them."))
+                        .font(.caption).foregroundStyle(.orange)
+                }
                 if let date = view.lastAttempt {
                     Text(text("最近尝试：", "Last attempt: ") + date.formatted(date: .abbreviated, time: .shortened))
                         .font(.caption).foregroundStyle(.secondary)
@@ -497,8 +622,8 @@ struct AttachmentArchivePanel: View {
                     HStack { archiveActions(policy) }
                     VStack(alignment: .leading) { archiveActions(policy) }
                 }
-                Text(text("每个备份在服务器上都有一条清单，记下文件名、原路径、体积和校验值。换机或重装后，点「补回图库记录」可从清单恢复本机列表，再按需预览文件。",
-                          "Each backup has a server manifest with its name, original path, size, and checksum. After switching computers or reinstalling, use Recover Gallery Entries to restore the local list and preview files on demand."))
+                Text(text("其他电脑也备份到这里？点「补回图库记录」读取它们的清单。相同路径和内容只显示一次，内容不同的版本分别保留。",
+                          "Use Recover Gallery Entries to find backups from other computers. Identical chat files at the same paths appear once. Different versions stay separate."))
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 ForEach(view.interrupted) { row in
                     HStack {
@@ -535,9 +660,9 @@ struct AttachmentArchivePanel: View {
         .background(Theme.field, in: RoundedRectangle(cornerRadius: Theme.cardRadius))
         .task(id: profile) { await controller.load(profile) }
         .sheet(isPresented: $settings) { configuration }
-        .sheet(isPresented: $gallery) {
+        .sheet(item: $gallery) { mode in
             if let policy = view.policy {
-                ArchiveGallery(controller: controller, profile: profile, policy: policy)
+                ArchiveGallery(controller: controller, profile: profile, policy: policy, findWeChat: mode == .wechat)
             }
         }
         .alert(text("移出所有本机原件？", "Remove all local originals?"), isPresented: Binding(
@@ -553,8 +678,8 @@ struct AttachmentArchivePanel: View {
     }
 
     private func releaseDetails(_ rows: [ArchiveRecord]) -> String {
-        let summary = text("请先退出对应的聊天应用。Harborleaf 会检查「\(profile.name)」的 \(rows.count) 条已归档聊天附件记录，逐项核验服务器备份和清单后移出原件。需要再次从原聊天打开时，可在归档图库放回原位。",
-                           "Quit the relevant chat apps first. Harborleaf will check \(rows.count) archived attachment records in \(profile.name) and verify each server copy and manifest before removing the original. Restore attachments from the gallery to open them in the original chat.")
+        let summary = text("请先退出聊天应用。将检查「\(profile.name)」的 \(rows.count) 条聊天附件记录，逐项核验服务器文件和清单后移出原件。移出后服务器可能是唯一副本，丢失将无法恢复。需要时可从图库放回原位。",
+                           "Quit the chat apps first. Harborleaf checks \(rows.count) chat records in “\(profile.name)” and verifies each server copy and manifest before removal. The server may hold the only remaining copy. If lost, the file cannot be recovered. Restore files from the gallery.")
         guard rows.contains(where: { $0.source == .wechat }) else { return summary }
         return summary + "\n\n" + text("路径齐全的微信迁移硬链接会随原件一起移出。放回原位时会重建旧版 MessageTemp 中的硬链接。找不齐全部链接的附件会留在本机。",
                                       "Complete sets of WeChat migration links will be removed with their originals. Restoring the attachment recreates its legacy MessageTemp links. Attachments with unaccounted links stay on this Mac.")
@@ -592,10 +717,18 @@ struct AttachmentArchivePanel: View {
 
     @ViewBuilder
     private func galleryActions(_ policy: ArchivePolicy) -> some View {
-        Button { gallery = true } label: { Label(text("打开归档图库", "Open Archive Gallery"), systemImage: "square.grid.2x2") }
-        Button(text("移出所有本机原件…", "Remove All Local Originals…")) {
-            releaseRequest = ReleaseRequest(policy: policy, rows: view.rows.filter { !$0.source.isSessionSource })
-        }.disabled(!view.canChangeArchive || !view.hasAttachmentRecords)
+        Button { gallery = .all } label: { Label(text("打开归档图库", "Open Archive Gallery"), systemImage: "square.grid.2x2") }
+        Button(text("找微信附件", "Find WeChat Files")) { gallery = .wechat }
+            .accessibilityIdentifier("archive.findWeChat")
+            #if DEBUG
+            .background(ArchiveGallerySmoke.ShortcutMarker())
+            #endif
+        if !view.activeSources.isDisjoint(with: [.wechat, .whatsapp]) {
+            Button(text("移出所有本机原件…", "Remove All Local Originals…")) {
+                let sources = view.activeSources
+                releaseRequest = ReleaseRequest(policy: policy, rows: view.rows.filter { !$0.source.isSessionSource && sources.contains($0.source) })
+            }.disabled(!view.canChangeArchive || !view.hasAttachmentRecords)
+        }
         if view.releasingOriginals {
             Button(text("停止移出", "Stop Removing")) { controller.cancelReleaseAll(profile.id) }
         }
@@ -603,12 +736,14 @@ struct AttachmentArchivePanel: View {
 
     @ViewBuilder
     private func archiveActions(_ policy: ArchivePolicy) -> some View {
-        Button(text("预览候选", "Preview Candidates")) { Task { await controller.inspect(profile) } }
-            .disabled(!view.canChangeArchive)
-            .help(text("列出这台 Mac 上符合归档规则的文件。", "List files on this Mac that match your archive rules."))
-        Button(text("立即备份", "Back Up Now")) { controller.backupNow(profile) }.disabled(view.manualBackup || view.backupQueued)
-        if view.manualBackup || view.backupQueued {
-            Button(text("取消备份", "Cancel Backup")) { controller.cancelBackup(profile.id) }
+        if !view.activeSources.isEmpty {
+            Button(text("预览候选", "Preview Candidates")) { Task { await controller.inspect(profile) } }
+                .disabled(!view.canChangeArchive)
+                .help(text("列出这台 Mac 上符合归档规则的文件。", "List files on this Mac that match your archive rules."))
+            Button(text("立即备份", "Back Up Now")) { controller.backupNow(profile) }.disabled(view.manualBackup || view.backupQueued)
+            if view.manualBackup || view.backupQueued {
+                Button(text("取消备份", "Cancel Backup")) { controller.cancelBackup(profile.id) }
+            }
         }
         Button(text("补回图库记录", "Recover Gallery Entries")) { Task { await controller.rebuild(profile, policy: policy) } }
             .disabled(!view.canChangeArchive)
@@ -620,14 +755,24 @@ struct AttachmentArchivePanel: View {
             Form {
                 TextField(text("远端归档目录", "Remote Archive Folder"), text: $draft.directory)
                 ForEach(ArchiveSource.allCases) { source in
-                    Toggle(source.title, isOn: Binding(get: { draft.sources.contains(source) }, set: {
+                    Toggle(source == .wechat ? text("微信", "WeChat") : source.title, isOn: Binding(get: { draft.sources.contains(source) }, set: {
                         if $0 {
                             draft.sources.insert(source)
                             if source.isSessionSource, draft.media.isDisjoint(with: [.session, .resource]) {
                                 draft.media.formUnion([.session, .resource])
                             }
                         } else { draft.sources.remove(source) }
-                    }))
+                    })).disabled(source == .wechat && view.weChatBlocked && !draft.sources.contains(.wechat))
+                    if source == .wechat, let error = view.bindingError {
+                        Label(error, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if source == .wechat, let other = view.otherWeChatTarget {
+                        Label(text("微信已在「\(other)」设置备份。每台 Mac 只能选一个目标。换盘前，请先在原连接取消勾选微信并保存。",
+                                   "WeChat is assigned to “\(other)”. Only one destination is allowed on this Mac. Deselect WeChat there and save before switching."),
+                              systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), alignment: .leading)]) {
                     ForEach(ArchiveMedia.allCases) { kind in
@@ -638,7 +783,12 @@ struct AttachmentArchivePanel: View {
                 }
                 Stepper(text("至少 \(draft.minimumDays) 天前修改", "Modified at least \(draft.minimumDays) days ago"), value: $draft.minimumDays, in: 1...3650)
                 Stepper(text("最小 \(draft.minimumMiB) MiB", "Minimum \(draft.minimumMiB) MiB"), value: $draft.minimumMiB, in: 0...102_400)
+                HStack {
+                    Button(text("含小文件 · 满 1 天", "Include small files · 1 day")) { draft.minimumDays = 1; draft.minimumMiB = 0 }
+                    Button(text("恢复默认范围", "Default range")) { draft.minimumDays = 90; draft.minimumMiB = 1 }
+                }.controlSize(.small)
                 Toggle(text("定时增量备份", "Scheduled Incremental Backup"), isOn: $draft.scheduled)
+                    .disabled(draft.sources.isEmpty)
                 if draft.scheduled {
                     Stepper(text("每 \(draft.intervalHours) 小时", "Every \(draft.intervalHours) hours"), value: $draft.intervalHours, in: 1...720)
                 }
@@ -650,8 +800,10 @@ struct AttachmentArchivePanel: View {
                            "This connection uses \(scheme.uppercased()). Use it only on a private network you trust."),
                       systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
             }
-            Text(text("原件将按原始字节存到服务器。请选择私有目录。",
-                      "The server stores the original bytes. Choose a private folder."))
+            Text(draft.sources.isEmpty && view.policy != nil
+                 ? text("保存后会停止此连接的备份，保留历史归档。", "Saving stops backups on this connection and keeps all earlier archives.")
+                 : text("原件将按原始字节存到服务器。请选择私有目录。微信只能备份到一个连接。",
+                        "Use a private server folder for original files. WeChat can back up to one connection only."))
                 .font(.caption).foregroundStyle(.secondary)
             HStack {
                 Spacer()
@@ -661,7 +813,9 @@ struct AttachmentArchivePanel: View {
                     settings = false
                     Task { await controller.save(update, profile: profile) }
                 }.keyboardShortcut(.defaultAction)
-                    .disabled(draft.sources.isEmpty || draft.media.isEmpty || draft.directory.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled((draft.sources.isEmpty && view.policy == nil) || draft.media.isEmpty ||
+                              (draft.sources.contains(.wechat) && view.weChatBlocked) ||
+                              draft.directory.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .padding(22).frame(width: 495)

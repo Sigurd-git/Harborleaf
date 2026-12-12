@@ -44,6 +44,35 @@ final class RecoveryTests: XCTestCase {
         } catch { XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - start, 3) }
     }
 
+    func testCancelledProcessRunnerDoesNotLaunchChild() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let marker = directory.appendingPathComponent("launched")
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            _ = try await ProcessRunner.run(executable: URL(fileURLWithPath: "/usr/bin/touch"),
+                                            arguments: [marker.path])
+        }
+        do {
+            try await task.value
+            XCTFail("A cancelled caller must not launch a child")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+    }
+
+    func testProcessRunnerDeliversFinalStandardErrorProgress() async throws {
+        let progress = ProgressRecorder()
+        let result = try await ProcessRunner.run(executable: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", "/bin/sleep 0.1; printf 'files=3 bytes=25\\n' >&2"],
+            errorProgress: { progress.chunks.append($0) })
+        XCTAssertEqual(result.status, 0)
+        XCTAssertEqual(result.error, "files=3 bytes=25\n")
+        XCTAssertEqual(progress.chunks.joined(), result.error)
+    }
+
     func testProcessRunnerStopsGrandchildrenWhenAskedToKillTheTree() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -96,4 +125,9 @@ final class RecoveryTests: XCTestCase {
         let inherited = ProcessInfo.processInfo.environment.keys.filter { $0.uppercased().hasPrefix("RCLONE_") }
         for key in inherited where !["RCLONE_CONFIG_TEST_TYPE", "RCLONE_RC_PASS"].contains(key) { XCTAssertNil(values[key]) }
     }
+}
+
+// ProcessRunner calls this from its worker and the test reads it after the worker returns.
+private final class ProgressRecorder: @unchecked Sendable {
+    var chunks: [String] = []
 }

@@ -290,9 +290,13 @@ func TestAccessOnlyCheckpointKeepsValidDirectorySnapshots(t *testing.T) {
 	}
 	s.mu.Lock()
 	_, valid := s.metadata.directory(1)
+	pendingDirectoryMutations := len(s.metadata.pending)
 	currentEpoch := s.metadata.epoch.Load()
 	n, nodeErr := s.nodeByID(o.Node)
 	s.mu.Unlock()
+	if pendingDirectoryMutations != 0 {
+		t.Fatalf("access-only checkpoint left %d mutations for directory lookups to reconcile", pendingDirectoryMutations)
+	}
 	if !valid || currentEpoch <= epoch || nodeErr != nil || n.Accessed != time.Unix(4000, 0).UnixNano() {
 		t.Fatalf("safe checkpoint discarded directory or bypassed node hook: valid=%v epoch=%d->%d node=%+v err=%v", valid, epoch, currentEpoch, n, nodeErr)
 	}

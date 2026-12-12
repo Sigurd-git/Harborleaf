@@ -213,7 +213,7 @@ struct ConnectionDetail: View {
         }
         connectivityMessage(snapshot, step: step)
         if snapshot.conflicts > 0, !snapshot.identityBlocked, step != .conflicts {
-            Notice(L("\(snapshot.conflicts) 个文件在服务器上和这台 Mac 上都被改过，等你选择留哪个。"), symbol: "arrow.triangle.branch", color: .orange) {
+            Notice(L("\(snapshot.conflicts) 个文件有同步冲突，等你选择如何处理。"), symbol: "arrow.triangle.branch", color: .orange) {
                 Button(L("去选择")) { model.recoveryID = profile.id }
             }
         }
@@ -321,14 +321,14 @@ struct ConnectionDetail: View {
                 }
             }
             if let snapshot, snapshot.conflicts > 0 {
-                let items = snapshot.transferItems.filter { $0.state == "conflict" }
-                ConflictGuidanceButton(model: model, profile: profile, snapshot: snapshot, items: items)
-                ForEach(items.prefix(100)) { item in
+                let items = Array(snapshot.transferItems.filter { $0.state == "conflict" }.prefix(100))
+                ConflictBatchBar(model: model, profile: profile, snapshot: snapshot, items: items)
+                ForEach(items) { item in
                     ConflictDetails(model: model, profile: profile, snapshot: snapshot, item: item)
                         .card(padding: 14)
                 }
-                if min(items.count, 100) < snapshot.conflicts {
-                    Text(L("这里先显示 \(min(items.count, 100)) 个，共 \(snapshot.conflicts) 个。处理完这些后，其余的会接着出现。"))
+                if items.count < snapshot.conflicts {
+                    Text(L("这里先显示 \(items.count) 个，共 \(snapshot.conflicts) 个。处理完这些后，其余的会接着出现。"))
                         .font(.caption).foregroundStyle(Theme.mutedInk)
                 }
             } else if let snapshot, measuredSnapshot != nil, snapshot.initialized || snapshot.engineVersion < 2 {
@@ -363,7 +363,20 @@ struct ConnectionDetail: View {
 
     private func transfers(_ snapshot: MountSnapshot) -> some View {
         let shown = Array(prioritizedTransfers(snapshot.transferItems).prefix(100))
+        let conflicts = snapshot.conflicts
         return VStack(alignment: .leading, spacing: 8) {
+            if conflicts > 1 {
+                // The cards below settle one file each; the conflicts tab can settle them together.
+                HStack(spacing: 10) {
+                    Label(L("这里有 \(conflicts) 个冲突，不用一个一个点。"), systemImage: "checklist").font(.callout)
+                        .foregroundStyle(Theme.ink)
+                    Spacer(minLength: 8)
+                    Button(L("一起处理…")) { tab = .conflicts }.controlSize(.small)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 9)
+                .background(Theme.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .padding(.horizontal, 12).padding(.top, 10)
+            }
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(shown) { item in
                     transferRow(item, snapshot)
@@ -618,6 +631,7 @@ struct ConnectionDetail: View {
         HStack(spacing: 16) {
             Button(action: logs) { Label(L("查看日志"), systemImage: "doc.text.magnifyingglass") }
             Button { model.showTroubleshooting() } label: { Label(L("查看帮助"), systemImage: "questionmark.circle") }
+            Button { model.openTroubleshooter(profile.id) } label: { Label(L("排障助手"), systemImage: "stethoscope") }
             Spacer()
             StatusSampleTime(samples: model.statusSampleTimes, connectionID: profile.id)
         }
@@ -645,11 +659,16 @@ private struct TrashPanel: View {
     let profile: ConnectionProfile
     private var items: [TrashItem] { model.trashItems[profile.id] ?? [] }
     private var loading: Bool { model.trashLoadingIDs.contains(profile.id) }
+    @State private var confirmingAll = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionHeader(L("旧版回收记录")) {
                 if loading { ProgressView().controlSize(.small) }
+                if items.count > 1 {
+                    Button(L("全部恢复…")) { confirmingAll = true }
+                        .disabled(profile.readOnly || loading || model.isBusy(profile.id) || !model.trashRestoringIDs.isEmpty)
+                }
                 Button(L("刷新")) { Task { await model.refreshTrash(profile.id) } }
                     .disabled(loading || model.isBusy(profile.id))
             }
@@ -675,6 +694,12 @@ private struct TrashPanel: View {
                 }
             }
             .card()
+        }
+        .confirmationDialog(L("把这 \(items.count) 项都恢复到原来的位置？"), isPresented: $confirmingAll, titleVisibility: .visible) {
+            Button(L("全部恢复")) { Task { await model.restoreAllTrash(profile.id) } }
+            Button(L("取消"), role: .cancel) {}
+        } message: {
+            Text(L("每一项都恢复到它原来的路径，不会覆盖同名文件。恢复不了的会留在列表里，并告诉你原因。"))
         }
     }
 }

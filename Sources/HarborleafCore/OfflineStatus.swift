@@ -11,7 +11,7 @@ struct OfflineStatus: Codable, Sendable {
         var verifying: Int
         var needsAttention: Int
         var nextAttemptAt: Int64?
-        var transfers: [OfflineTransfer]
+        var transfers: [OfflineTransfer]?
         var badgeOverrides: [String: String]? = nil
     }
 
@@ -37,6 +37,7 @@ struct OfflineStatus: Codable, Sendable {
     var transfers: [OfflineTransfer]?
     var badges: [String: String]?
     var cached: [String: Bool]?
+    var cachedFileCount: Int? = nil
     var retrying: Int? = nil
     var verifying: Int? = nil
     var needsAttention: Int? = nil
@@ -59,7 +60,7 @@ struct OfflineStatus: Codable, Sendable {
             outOfSpace: outOfSpace, speed: speed, bytesTransferred: bytesTransferred, lastError: lastError,
             online: online, paused: paused, initialized: initialized, identityBlocked: identityBlocked,
             pinTotal: pinTotal, pinReady: pinReady, conflicts: conflicts, conditionalWrites: conditionalWrites,
-            transferItems: presentation?.transfers ?? transfers ?? [], badges: displayedBadges, engineVersion: 2, migrationMessage: migrationMessage)
+            transferItems: (presentation == nil ? transfers : presentation?.transfers) ?? [], badges: displayedBadges, engineVersion: 2, migrationMessage: migrationMessage)
         if let presentation {
             snapshot.retrying = presentation.retrying
             snapshot.verifying = presentation.verifying
@@ -75,6 +76,7 @@ struct OfflineStatus: Codable, Sendable {
         snapshot.missingPins = missingPins
         snapshot.freeBytes = freeBytes; snapshot.minimumFreeBytes = minimumFreeBytes; snapshot.spaceShortfallBytes = spaceShortfallBytes
         snapshot.cached = cached
+        snapshot.cachedFileCount = cachedFileCount
         snapshot.lastSaveFailedAt = lastSaveFailedAt
         snapshot.lastSaveFailureCode = lastSaveFailureCode
         snapshot.lastSaveFailurePath = lastSaveFailurePath

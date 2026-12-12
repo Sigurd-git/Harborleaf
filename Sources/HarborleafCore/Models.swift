@@ -228,6 +228,7 @@ public struct MountSnapshot: Codable, Equatable, Sendable {
     public var minimumFreeBytes: Int64? = nil
     public var spaceShortfallBytes: Int64? = nil
     public var cached: [String: Bool]? = nil
+    public var cachedFileCount: Int? = nil
     public var lastSaveFailedAt: Int64? = nil
     public var lastSaveFailureCode: String? = nil
     public var lastSaveFailurePath: String? = nil
@@ -247,6 +248,7 @@ public struct MountSnapshot: Codable, Equatable, Sendable {
         self.transferItems = transferItems; self.badges = badges; self.engineVersion = engineVersion; self.migrationMessage = migrationMessage
     }
     public var hasPendingWrites: Bool { hasLocalChanges || outOfSpace }
+    public var downloadedFileCount: Int? { cachedFileCount ?? cached?.values.filter { $0 }.count }
     public var hasLocalChanges: Bool { unfilteredLocalChanges == true || queued > 0 || uploading > 0 || errors > 0 || conflicts > 0 }
     public var actionableTransfers: Int { needsAttention ?? (engineVersion < 2 ? errors : 0) }
 

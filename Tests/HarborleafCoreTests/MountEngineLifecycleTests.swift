@@ -82,6 +82,53 @@ final class MountEngineLifecycleTests: XCTestCase {
         XCTAssertEqual(fixture.server.actions, ["flush", "shutdown"])
     }
 
+    func testCancellingSnapshotDoesNotPersistAConnectionFailure() async throws {
+        let fixture = try await LifecycleFixture.make()
+        defer { fixture.close() }
+        let engine = fixture.engine()
+        await engine.recover([fixture.profile])
+        let journal = try Data(contentsOf: fixture.paths.session(fixture.profile.id))
+        let gate = fixture.server.holdNext("status")
+        let observation = Task { await engine.snapshot(fixture.profile.id) }
+        await fulfillment(of: [gate.received], timeout: 2)
+        observation.cancel()
+        let result = await observation.value
+        gate.release()
+        XCTAssertEqual(result.phase, .mounted)
+        XCTAssertEqual(try Data(contentsOf: fixture.paths.session(fixture.profile.id)), journal)
+    }
+
+    func testConflictRejectionPreservesTheConnectionJournal() async throws {
+        let fixture = try await LifecycleFixture.make()
+        defer { fixture.close() }
+        let engine = fixture.engine()
+        await engine.recover([fixture.profile])
+        let journal = try Data(contentsOf: fixture.paths.session(fixture.profile.id))
+        fixture.server.rejectNextAction("resolve", code: "folder_not_empty")
+        do {
+            try await engine.resolveConflict(fixture.profile.id, operationID: UUID(), resolution: "keepLocal")
+            XCTFail("The service must reject a nonempty folder")
+        } catch DeleteRemainderError.folderNotEmpty {}
+        XCTAssertEqual(try Data(contentsOf: fixture.paths.session(fixture.profile.id)), journal)
+        XCTAssertEqual(fixture.server.actions, ["resolve"])
+    }
+
+    func testKeepLocalCanCompleteAfterFiveSecondsWithoutRepeatingTheRequest() async throws {
+        let fixture = try await LifecycleFixture.make()
+        defer { fixture.close() }
+        let engine = fixture.engine()
+        await engine.recover([fixture.profile])
+        let gate = fixture.server.holdNext("resolve")
+        let resolve = Task {
+            try await engine.resolveConflict(fixture.profile.id, operationID: UUID(), resolution: "keepLocal")
+        }
+        await fulfillment(of: [gate.received], timeout: 2)
+        try await Task.sleep(nanoseconds: 5_500_000_000)
+        gate.release()
+        try await resolve.value
+        XCTAssertEqual(fixture.server.actions, ["resolve"])
+    }
+
     func testCancellingDisconnectCancelsSharedObservationWaitAndAllowsRetry() async throws {
         let fixture = try await LifecycleFixture.make()
         defer { fixture.close() }
@@ -230,7 +277,7 @@ private final class LifecycleFixture {
             try protectedAtomicWrite(fixture.storeBytes, to: fixture.preservedStore)
             return fixture
         } catch {
-            if child.isRunning { child.terminate(); child.waitUntilExit() }
+            if child.isRunning { child.terminate() }
             try? FileManager.default.removeItem(at: root)
             throw error
         }
@@ -242,7 +289,9 @@ private final class LifecycleFixture {
     }
     func close() {
         server.stop()
-        if child.isRunning { child.terminate(); child.waitUntilExit() }
+        // The sleep placeholder owns no fixture files. Foundation reaps it.
+        // waitUntilExit can stall a cooperative worker even after the child exits.
+        if child.isRunning { child.terminate() }
         try? FileManager.default.removeItem(at: cleanupRoot)
     }
 }
@@ -263,6 +312,7 @@ private final class LifecycleHTTPServer: @unchecked Sendable {
     private var pendingKey: String?
     private var received: XCTestExpectation?
     private var heldResponse: (() -> Void)?
+    private var rejectedAction: (action: String, code: String)?
     private var observedActions: [String] = []
     private var observedStatusCount = 0
     var actions: [String] { queue.sync { observedActions } }
@@ -315,6 +365,9 @@ private final class LifecycleHTTPServer: @unchecked Sendable {
             listener.cancel()
         }
     }
+    func rejectNextAction(_ action: String, code: String) {
+        queue.sync { rejectedAction = (action, code) }
+    }
     private func receive(_ connection: NWConnection, data: Data) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 1_048_576) { [weak self] bytes, _, complete, error in
             guard let self else { return }
@@ -342,7 +395,9 @@ private final class LifecycleHTTPServer: @unchecked Sendable {
         }
         let key: String
         let object: [String: Any]
-        if header.hasPrefix("GET /v1/status ") {
+        let requestLine = header.components(separatedBy: "\r\n").first?.split(separator: " ") ?? []
+        if requestLine.count == 3, requestLine[0] == "GET",
+           URLComponents(string: String(requestLine[1]))?.path == "/v1/status" {
             observedStatusCount += 1
             key = "status"
             object = ["version": 2, "pid": child.processIdentifier, "volumeID": id.uuidString,
@@ -354,6 +409,11 @@ private final class LifecycleHTTPServer: @unchecked Sendable {
                   let action = try? JSONDecoder().decode(OfflineAction.self, from: body) {
             key = action.action
             observedActions.append(key)
+            if let rejection = rejectedAction, rejection.action == key {
+                rejectedAction = nil
+                respond(connection, object: ["code": rejection.code], code: 409)
+                return
+            }
             object = ["ok": true]
         } else {
             respond(connection, object: ["error": "unexpected fixture request"], code: 400)

@@ -2,7 +2,7 @@ name: Harborleaf checks and candidate
 on:
   pull_request:
   push:
-    branches: [main, open-source-candidate]
+    branches: [main, dev, open-source-candidate]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
@@ -19,7 +19,36 @@ env:
   RUSTUP_TOOLCHAIN: '1.100.1'
 
 jobs:
+  development-key:
+    if: github.repository == 'Sigurd-git/Harborleaf' && github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: harborleaf-dev-release
+    permissions:
+      contents: read
+    outputs:
+      public_key: ${{ steps.key.outputs.public_key }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Read the development public key
+        id: key
+        env:
+          HARBORLEAF_DEV_SIGNING_KEY: ${{ secrets.HARBORLEAF_DEV_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          : "${HARBORLEAF_DEV_SIGNING_KEY:?Set HARBORLEAF_DEV_SIGNING_KEY in the harborleaf-dev-release environment}"
+          key=$(mktemp "$RUNNER_TEMP/harborleaf-dev-key.XXXXXX")
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s\n' "$HARBORLEAF_DEV_SIGNING_KEY" > "$key"
+          unset HARBORLEAF_DEV_SIGNING_KEY
+          public_key=$(python3 scripts/sign-release-appcast.py --public-key --key "$key")
+          printf 'public_key=%s\n' "$public_key" >> "$GITHUB_OUTPUT"
+
   candidate:
+    needs: development-key
+    if: ${{ !cancelled() && (needs.development-key.result == 'success' || needs.development-key.result == 'skipped') }}
     runs-on: macos-15
     timeout-minutes: 40
     env:
@@ -78,6 +107,9 @@ jobs:
           HARBORLEAF_REAL_FIXTURE=1 ssh-agent go test -p 1 -mod=readonly "${image_kernel_flags[@]}" ./...
       - name: Build and verify install archives
         if: ${{ !inputs.gallery_only }}
+        env:
+          HARBORLEAF_DEV_BUILD: ${{ needs.development-key.result == 'success' && github.run_number || '' }}
+          HARBORLEAF_DEV_UPDATE_PUBLIC_KEY: ${{ needs.development-key.outputs.public_key }}
         run: |
           bash scripts/build-app.sh
           bash scripts/package-release.sh
@@ -134,8 +166,44 @@ jobs:
             ${{ env.HARBORLEAF_OUTPUT_DIR }}/fault-acceptance.json
             ${{ env.HARBORLEAF_OUTPUT_DIR }}/SHA256SUMS.txt
 
+  finder-privacy:
+    if: github.repository == 'Sigurd-git/Harborleaf' && github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Verify Finder signing gates and isolated Finder communication
+        run: |
+          sw_vers
+          bash scripts/finder-probe/check.sh
+
+  publish-development:
+    needs: [development-key, candidate, finder-privacy]
+    if: github.repository == 'Sigurd-git/Harborleaf' && github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: harborleaf-dev-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: harborleaf-candidate-arm64
+          path: candidate
+      - name: Publish the tested development build and its signed update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HARBORLEAF_DEV_SIGNING_KEY: ${{ secrets.HARBORLEAF_DEV_SIGNING_KEY }}
+        run: bash scripts/publish-dev-release.sh candidate
+
   linux:
-    if: ${{ !inputs.gallery_only }}
+    if: ${{ !inputs.gallery_only && (github.event_name != 'push' || github.ref != 'refs/heads/dev') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -182,7 +250,7 @@ jobs:
           path: ${{ runner.temp }}/Harborleaf-*-linux-x86_64.tar.gz
 
   windows-build:
-    if: ${{ !inputs.gallery_only }}
+    if: ${{ !inputs.gallery_only && (github.event_name != 'push' || github.ref != 'refs/heads/dev') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:

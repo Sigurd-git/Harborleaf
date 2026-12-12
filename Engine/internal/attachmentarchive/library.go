@@ -69,6 +69,8 @@ func ErrorCode(err error) string {
 	switch {
 	case err == nil:
 		return "ok"
+	case errors.Is(err, errWeChatBinding):
+		return "archive_wechat_binding"
 	case errors.Is(err, errArchiveRequest):
 		return "archive_invalid"
 	case errors.Is(err, errArchiveChecksum), errors.Is(err, remote.ErrArchiveUploadSize):
@@ -79,6 +81,10 @@ func ErrorCode(err error) string {
 		return "archive_preview_type"
 	case errors.Is(err, errPreviewChanged):
 		return "archive_preview_changed"
+	case errors.Is(err, errWeChatBound):
+		return "archive_wechat_bound"
+	case errors.Is(err, errWeChatBusy):
+		return "archive_wechat_busy"
 	case errors.Is(err, remote.ErrConflict):
 		return "archive_conflict"
 	case errors.Is(err, context.Canceled):
@@ -91,8 +97,9 @@ func ErrorCode(err error) string {
 }
 
 type library struct {
-	root *os.Root
-	dest destination
+	root     *os.Root
+	dest     destination
+	stateDir string
 }
 
 func Run(ctx context.Context, config remote.Config, stateDir string, request Request) (Result, error) {
@@ -119,7 +126,7 @@ func Run(ctx context.Context, config remote.Config, stateDir string, request Req
 	if err != nil {
 		return Result{}, err
 	}
-	lib := library{root: root, dest: dest}
+	lib := library{root: root, dest: dest, stateDir: stateDir}
 	if request.Action == "configure" {
 		if err := saveLocal(root, "directory", []byte(folder), true); err != nil {
 			return Result{}, err
@@ -135,6 +142,15 @@ func Run(ctx context.Context, config remote.Config, stateDir string, request Req
 		err = lib.rebuild(ctx, &result)
 	case "backup", "inspect":
 		err = lib.backup(ctx, request, &result)
+	case "wechatSwitch":
+		if request.Directory != folder {
+			return result, errArchiveRequest
+		}
+		var release func()
+		release, err = bindWeChatArchive(ctx, stateDir, dest.identity, true)
+		if err == nil {
+			release()
+		}
 	default:
 		err = errArchiveRequest
 	}
@@ -147,20 +163,43 @@ func (l library) load(id string) (record, error) {
 	if !archiveUUID.MatchString(id) {
 		return record{}, errArchiveRequest
 	}
-	manifest := manifestFile{id: id}
-	data, err := readLocal(l.root, l.dir("records/"+manifest.filename()), archiveManifestLimit)
-	if errors.Is(err, fs.ErrNotExist) {
-		manifest.compressedCodex = true
-		data, err = readLocal(l.root, l.dir("records/"+manifest.filename()), archiveManifestLimit)
+	row, err := l.loadManifest(manifestFile{id: id})
+	if badLocalManifest(err) {
+		alternate, alternateErr := l.loadManifest(manifestFile{id: id, compressedCodex: true})
+		if !errors.Is(alternateErr, fs.ErrNotExist) {
+			return alternate, alternateErr
+		}
 	}
+	return row, err
+}
+
+func (l library) loadManifest(manifest manifestFile) (record, error) {
+	data, err := readLocal(l.root, l.dir("records/"+manifest.filename()), archiveManifestLimit)
 	if err != nil {
 		return record{}, err
 	}
 	return readManifestRecord(data, l.dest.identity, manifest)
 }
 
-func (l library) recordIDs(ctx context.Context) ([]string, error) {
-	entries, err := fs.ReadDir(l.root.FS(), l.dir("records"))
+func badLocalManifest(err error) bool {
+	return errors.Is(err, errArchiveChecksum) || errors.Is(err, fs.ErrNotExist) || errors.Is(err, errArchiveRequest)
+}
+
+func (l library) recordIDs(ctx context.Context, digest io.Writer) ([]string, error) {
+	directory := l.dir("records")
+	if digest != nil {
+		info, err := l.root.Stat(directory)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		// Catalog writes add or atomically replace directory entries. A
+		// single directory stamp invalidates repairs without statting each file.
+		io.WriteString(digest, info.ModTime().UTC().Format(time.RFC3339Nano)+"\x00")
+	}
+	entries, err := fs.ReadDir(l.root.FS(), directory)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -173,7 +212,12 @@ func (l library) recordIDs(ctx context.Context) ([]string, error) {
 			return nil, err
 		}
 		if manifest, ok := parseManifestFile(item.Name()); ok {
-			ids = append(ids, manifest.id)
+			if digest != nil {
+				io.WriteString(digest, item.Name()+"\x00"+item.Type().String()+"\x00")
+			}
+			if len(ids) == 0 || ids[len(ids)-1] != manifest.id {
+				ids = append(ids, manifest.id)
+			}
 		}
 	}
 	return ids, nil
@@ -186,6 +230,9 @@ func (l library) loadRecords(ctx context.Context, ids []string) ([]record, error
 			return nil, err
 		}
 		row, err := l.load(id)
+		if badLocalManifest(err) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -195,7 +242,7 @@ func (l library) loadRecords(ctx context.Context, ids []string) ([]record, error
 }
 
 func (l library) records(ctx context.Context) ([]record, error) {
-	ids, err := l.recordIDs(ctx)
+	ids, err := l.recordIDs(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -203,16 +250,11 @@ func (l library) records(ctx context.Context) ([]record, error) {
 }
 
 func (l library) gallery(ctx context.Context, request Request, result *Result) error {
-	ids, err := l.recordIDs(ctx)
-	if err != nil {
-		return err
-	}
-	// Committed records are immutable and their UUID filenames are sorted by
-	// ReadDir. Compare the exact page to skip opening every manifest on polls.
 	digest := sha256.New()
 	io.WriteString(digest, l.dest.identity)
-	for _, id := range ids {
-		io.WriteString(digest, id)
+	ids, err := l.recordIDs(ctx, digest)
+	if err != nil {
+		return err
 	}
 	io.WriteString(digest, "\x00"+strconv.Itoa(request.Offset)+"\x00"+request.Query)
 	result.Revision = hex.EncodeToString(digest.Sum(nil))
@@ -224,40 +266,38 @@ func (l library) gallery(ctx context.Context, request Request, result *Result) e
 	if err != nil {
 		return err
 	}
+	var matchIDs map[string]bool
+	var matchCopies map[archiveCopy]bool
+	if terms := strings.Fields(searchText(request.Query)); len(terms) > 0 {
+		matchIDs = make(map[string]bool)
+		matchCopies = make(map[archiveCopy]bool)
+		for _, row := range rows {
+			text := row.searchText()
+			if slices.ContainsFunc(terms, func(term string) bool { return !strings.Contains(text, term) }) {
+				continue
+			}
+			if row.Session != nil {
+				matchIDs[row.ID] = true
+			} else {
+				matchCopies[row.copyKey()] = true
+			}
+		}
+	}
 	rows = galleryRecords(rows)
 	result.Count = len(rows)
 	for _, row := range rows {
 		result.Bytes += min(row.Bytes, math.MaxInt64-result.Bytes)
 	}
-	if terms := strings.Fields(strings.ToLower(request.Query)); len(terms) > 0 {
-		matches := rows[:0]
-		for _, row := range rows {
-			app := row.Source
-			if row.Source == "claudeCode" {
-				app = "Claude Code"
-			}
-			text := app + " " + strings.Join(row.Paths, " ")
+	if matchIDs != nil {
+		rows = slices.DeleteFunc(rows, func(row record) bool {
 			if row.Session != nil {
-				text += " " + row.Session.Title + " " + row.Session.SessionID + " " + row.Session.Project
+				return !matchIDs[row.ID]
 			}
-			text = strings.ToLower(text)
-			if !slices.ContainsFunc(terms, func(term string) bool { return !strings.Contains(text, term) }) {
-				matches = append(matches, row)
-			}
-		}
-		rows = matches
+			return !matchCopies[row.copyKey()]
+		})
 	}
 	result.Matching = len(rows)
 	result.Offset = min(max(0, request.Offset)/pageSize*pageSize, max(0, len(rows)-1)/pageSize*pageSize)
-	slices.SortFunc(rows, func(a, b record) int {
-		if a.Archived > b.Archived {
-			return -1
-		}
-		if a.Archived < b.Archived {
-			return 1
-		}
-		return strings.Compare(b.ID, a.ID)
-	})
 	for _, row := range rows[result.Offset:min(result.Offset+pageSize, len(rows))] {
 		name := row.filename()
 		if row.Session != nil && row.Session.Title != row.Session.SessionID {
@@ -274,9 +314,16 @@ func (l library) insert(row record) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	err = saveLocal(l.root, l.dir("records/"+row.manifest().filename()), data, false)
+	name := l.dir("records/" + row.manifest().filename())
+	err = saveLocal(l.root, name, data, false)
 	if errors.Is(err, fs.ErrExist) {
-		current, err := l.load(row.ID)
+		current, err := l.loadManifest(row.manifest())
+		if errors.Is(err, errArchiveChecksum) {
+			// The caller verified the published manifest and can restore an
+			// invalid local copy with a single replacement.
+			err := saveLocal(l.root, name, data, true)
+			return err == nil, err
+		}
 		if err != nil {
 			return false, err
 		}
@@ -294,7 +341,8 @@ func (l library) rebuild(ctx context.Context, result *Result) error {
 		return err
 	}
 	defer backend.Close()
-	manifests, err := l.dest.manifests(ctx, backend)
+	manifests, skipped, err := l.dest.manifests(ctx, backend)
+	result.Skipped = skipped
 	if errors.Is(err, remote.ErrNotFound) {
 		return nil
 	}
@@ -303,15 +351,18 @@ func (l library) rebuild(ctx context.Context, result *Result) error {
 	}
 	var previous, rows []record
 	for _, manifest := range manifests {
-		if row, err := l.load(manifest.id); err == nil {
+		if row, err := l.loadManifest(manifest); err == nil {
 			previous = append(previous, row)
 			rows = append(rows, row)
 			continue
-		} else if !errors.Is(err, fs.ErrNotExist) {
+		} else if errors.Is(err, errArchiveRequest) {
+			result.Skipped++
+			continue
+		} else if !badLocalManifest(err) {
 			return err
 		}
 		row, err := l.dest.readManifest(ctx, backend, manifest)
-		if errors.Is(err, errArchiveChecksum) || errors.Is(err, remote.ErrNotFound) {
+		if errors.Is(err, errArchiveChecksum) || errors.Is(err, remote.ErrNotFound) || errors.Is(err, remote.ErrConflict) {
 			result.Skipped++
 			continue
 		}
@@ -319,6 +370,10 @@ func (l library) rebuild(ctx context.Context, result *Result) error {
 			return err
 		}
 		added, err := l.insert(row)
+		if errors.Is(err, errArchiveRequest) || errors.Is(err, errArchiveChecksum) {
+			result.Skipped++
+			continue
+		}
 		if err != nil {
 			return err
 		}

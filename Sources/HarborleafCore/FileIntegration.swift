@@ -224,7 +224,7 @@ public actor FileIntegration {
             let reader = FileSessionReader(paths: paths)
             var mounts: [IntegrationMount] = []
             for id in try reader.ids() {
-                guard let record = try? session(id), (try? await record.control.status()) != nil else { continue }
+                guard let record = try? session(id), (try? await record.control.summaryStatus()) != nil else { continue }
                 mounts.append(.init(mountID: id, root: record.mountPath, readOnly: record.readOnly, state: "mounted"))
             }
             return try result(mounts)
@@ -245,7 +245,9 @@ public actor FileIntegration {
         }
         let record = try session(id)
         let status: OfflineStatus
-        do { status = try await record.control.status() } catch { throw FileIntegrationError.unavailable }
+        do {
+            status = try await (request.request == "read" ? record.control.summaryStatus() : record.control.status())
+        } catch { throw FileIntegrationError.unavailable }
         let root = URL(fileURLWithPath: record.mountPath, isDirectory: true)
         if request.request == "status" {
             return try result(IntegrationStatus(mountID: id, root: record.mountPath, online: status.online, paused: status.paused,

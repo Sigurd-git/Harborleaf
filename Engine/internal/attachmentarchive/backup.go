@@ -232,24 +232,45 @@ func (l library) backup(ctx context.Context, request Request, result *Result) er
 	if len(files) == 0 {
 		return nil
 	}
+	if request.Source == "wechat" {
+		release, err := bindWeChatArchive(ctx, l.stateDir, l.dest.identity, false)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
 	rows, err := l.records(ctx)
 	if err != nil {
 		return err
 	}
-	known := make(map[string]bool)
+	state := backupState{
+		known: make(map[archiveCopy]record), sessions: make(map[string]record), checked: make(map[string]bool),
+	}
 	for _, row := range rows {
-		if row.Source == request.Source {
-			for _, name := range row.Paths {
-				known[name+"\x00"+row.SHA256] = true
-			}
+		if row.Source != request.Source {
+			continue
+		}
+		if row.Session != nil {
+			state.sessions[row.ID] = row
+			continue
+		}
+		key := row.copyKey()
+		if previous, exists := state.known[key]; !exists || newestRecordFirst(row, previous) < 0 {
+			state.known[key] = row
 		}
 	}
-	var backend remote.Backend
-	defer func() {
-		if backend != nil {
-			_ = backend.Close()
+	backend, err := remote.New(ctx, l.dest.config)
+	if err != nil {
+		return err
+	}
+	defer backend.Close()
+	state.backend = backend
+	if l.dest.dav() && (len(state.known) > 0 || len(state.sessions) > 0) {
+		state.inventory, err = l.dest.davInventory(ctx, backend)
+		if err != nil {
+			return err
 		}
-	}()
+	}
 	for _, item := range files {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -258,7 +279,11 @@ func (l library) backup(ctx context.Context, request Request, result *Result) er
 			result.Skipped++
 			continue
 		}
-		added, err := l.backupFile(ctx, source, item, request.Source, known, &backend)
+		added, err := l.backupFile(ctx, source, item, request.Source, &state)
+		if errors.Is(err, errArchiveChecksum) {
+			result.Skipped++
+			continue
+		}
 		if err != nil {
 			return err
 		}
@@ -271,7 +296,16 @@ func (l library) backup(ctx context.Context, request Request, result *Result) er
 	return nil
 }
 
-func (l library) backupFile(ctx context.Context, source *os.Root, item candidate, kind string, known map[string]bool, backend *remote.Backend) (bool, error) {
+type backupState struct {
+	backend   remote.Backend
+	known     map[archiveCopy]record
+	sessions  map[string]record
+	checked   map[string]bool // true includes full object verification in this run
+	inventory *davArchiveInventory
+	prepared  bool
+}
+
+func (l library) backupFile(ctx context.Context, source *os.Root, item candidate, kind string, state *backupState) (bool, error) {
 	input, err := regularFile(source, item.name)
 	if err != nil {
 		return false, err
@@ -295,25 +329,6 @@ func (l library) backupFile(ctx context.Context, source *os.Root, item candidate
 		return false, errArchiveChecksum
 	}
 	digest := hex.EncodeToString(hash.Sum(nil))
-	if known[item.name+"\x00"+digest] {
-		return false, nil
-	}
-	if *backend == nil {
-		opened, err := remote.New(ctx, l.dest.config)
-		if err != nil {
-			return false, err
-		}
-		*backend = opened
-		if err := l.dest.prepare(ctx, opened); err != nil {
-			return false, err
-		}
-	}
-	if err := l.dest.put(ctx, *backend, "objects/"+digest+".bin", filepath.Join(l.root.Name(), filepath.FromSlash(temporary)), digest, size); err != nil {
-		return false, err
-	}
-	if err := checkSource(source, item); err != nil {
-		return false, err
-	}
 	modified := item.info.ModTime()
 	metadata, err := json.Marshal(item.chat)
 	if err != nil {
@@ -326,7 +341,52 @@ func (l library) backupFile(ctx context.Context, source *os.Root, item candidate
 		Target: l.dest.identity, Session: item.chat,
 		Stamp: stamp{Device: -1, Inode: inode, Size: size, Links: 1, Mtime: modified.Unix(), Mnanos: modified.Nanosecond(),
 			Ctime: modified.Unix(), Cnanos: modified.Nanosecond()}}
-	return l.publish(ctx, *backend, row)
+	existing, known := state.sessions[row.ID]
+	if row.Session == nil {
+		existing, known = state.known[row.copyKey()]
+	}
+	if known {
+		row = existing
+		if err := l.dest.checkManifest(ctx, state.backend, row, state.inventory); err == nil {
+			return false, l.backupObject(ctx, state, row, temporary, false)
+		} else if !errors.Is(err, remote.ErrNotFound) {
+			return false, err
+		}
+	}
+	if err := l.backupObject(ctx, state, row, temporary, true); err != nil {
+		return false, err
+	}
+	if err := checkSource(source, item); err != nil {
+		return false, err
+	}
+	return l.publish(ctx, state.backend, row)
+}
+
+func (l library) backupObject(ctx context.Context, state *backupState, row record, temporary string, verify bool) error {
+	full, checked := state.checked[row.SHA256]
+	if full || (checked && !verify) {
+		return nil
+	}
+	if !verify {
+		if err := l.dest.checkObject(ctx, state.backend, row, state.inventory); err == nil {
+			state.checked[row.SHA256] = false
+			return nil
+		} else if !errors.Is(err, remote.ErrNotFound) {
+			return err
+		}
+	}
+	if !state.prepared {
+		if err := l.dest.prepare(ctx, state.backend); err != nil {
+			return err
+		}
+		state.prepared = true
+	}
+	if err := l.dest.put(ctx, state.backend, "objects/"+row.SHA256+".bin",
+		filepath.Join(l.root.Name(), filepath.FromSlash(temporary)), row.SHA256, row.Bytes); err != nil {
+		return err
+	}
+	state.checked[row.SHA256] = true
+	return nil
 }
 
 func (l library) publish(ctx context.Context, backend remote.Backend, row record) (bool, error) {

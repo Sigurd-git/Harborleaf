@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 struct OfflineAction: Codable, Sendable {
     var action: String
@@ -8,11 +9,21 @@ struct OfflineAction: Codable, Sendable {
     var resolution: String?
     var serverSHA256: String?
     var localSHA256: String?
+    var token: String?
+    var excluded: [String]?
 
     func validate() throws {
-        guard ["pin", "unpin", "evict", "pause", "resume", "retry", "sync", "import", "resolve", "flush", "shutdown", "delete", "restore", "export", "reviewImages", "resolveImages"].contains(action) else {
+        guard ["pin", "unpin", "evict", "pause", "resume", "retry", "sync", "import", "resolve", "flush", "shutdown", "delete", "restore", "export", "reviewImages", "resolveImages",
+               "reviewDeleteRemainder", "confirmDeleteRemainder"].contains(action) else {
             throw HarborleafError.invalid(L("未知离线服务操作。"))
         }
+        if ["reviewDeleteRemainder", "confirmDeleteRemainder"].contains(action) {
+            guard let operationID, UUID(uuidString: operationID) != nil, path == nil else { throw FileIntegrationError.invalidRequest }
+            if action == "confirmDeleteRemainder" {
+                guard let token, token.count == 64, token.allSatisfy(\.isHexDigit), (excluded ?? []).count <= 2000 else { throw FileIntegrationError.invalidRequest }
+                for path in excluded ?? [] { try OfflineControl.validatePath(path) }
+            }
+        } else if token != nil || excluded != nil { throw FileIntegrationError.invalidRequest }
         if action == "export" {
             guard let path else { throw FileIntegrationError.invalidPath }
             try MountPathSafety.validateSyntax(path)
@@ -59,6 +70,8 @@ struct OfflineControl: Sendable {
     let volumeID: UUID
     let pid: Int32
     private let session: URLSession
+    private static let largeResponseThreshold = 16 * 1024 * 1024
+    private static let logger = Logger(subsystem: "com.sigurd.harborleaf", category: "OfflineControl")
     private static let shared: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.connectionProxyDictionary = [:]
@@ -85,7 +98,7 @@ struct OfflineControl: Sendable {
     func request(_ endpoint: String, body: Data? = nil, timeout: TimeInterval = 5) throws -> URLRequest {
         guard port > 0, pid > 0, token.count >= 32,
               token.unicodeScalars.allSatisfy({ CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/=_-").contains($0) }),
-              ["status", "action", "trash"].contains(endpoint), (body?.count ?? 0) <= 1_048_576,
+              ["status", "action", "trash", "finder-status"].contains(endpoint), (body?.count ?? 0) <= 1_048_576,
               timeout > 0, timeout <= 1800 else {
             throw HarborleafError.invalid(L("离线控制地址、认证或请求大小无效。"))
         }
@@ -98,9 +111,17 @@ struct OfflineControl: Sendable {
         return request
     }
 
-    private func call<T: Decodable>(_ endpoint: String, body: Data? = nil, timeout: TimeInterval = 5, as: T.Type = T.self) async throws -> T {
-        let (data, response) = try await session.data(for: request(endpoint, body: body, timeout: timeout))
-        guard data.count <= 16_777_216 else { throw HarborleafError.engine(L("离线控制响应超过大小限制。")) }
+    private func call<T: Decodable>(_ endpoint: String, body: Data? = nil, timeout: TimeInterval = 5,
+                                    query: [URLQueryItem] = [], as: T.Type = T.self) async throws -> T {
+        var request = try request(endpoint, body: body, timeout: timeout)
+        if !query.isEmpty {
+            var components = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!
+            components.queryItems = query
+            request.url = components.url
+        }
+        let (data, response) = try await session.data(for: request)
+        let large = data.count > Self.largeResponseThreshold
+        if large && endpoint != "status" { throw OversizedResponse() }
         guard let http = response as? HTTPURLResponse, http.url?.host == "127.0.0.1", http.url?.port == Int(port),
               (200..<300).contains(http.statusCode) else {
             // Never echo arbitrary remote diagnostics: they may contain secrets.
@@ -114,6 +135,9 @@ struct OfflineControl: Sendable {
                 case "needs_network": throw FileIntegrationError.needsNetwork
                 case "image_unavailable": throw HarborleafError.engine(L("无法读取图片。请确认图片完整且格式受支持，或在 Finder 中查看。"))
                 case "conflict_changed": throw HarborleafError.engine(L("图片版本已经变化，请重新比较后再选择。"))
+                case "folder_not_empty": throw DeleteRemainderError.folderNotEmpty
+                case "remainder_changed": throw DeleteRemainderError.changed
+                case "remainder_too_large": throw DeleteRemainderError.tooLarge
                 case "busy": throw FileIntegrationError.busy
                 case "forbidden": throw FileIntegrationError.forbidden
                 case "read_only": throw FileIntegrationError.readOnly
@@ -130,22 +154,60 @@ struct OfflineControl: Sendable {
             }
             throw HarborleafError.engine(L("离线控制失败，请检查服务状态后重试。"))
         }
+        if large {
+            Self.logger.warning("Offline status is \(data.count, privacy: .public) bytes; use a scoped status query for repeated requests.")
+        }
         return try JSONDecoder().decode(T.self, from: data)
     }
 
-    func status() async throws -> OfflineStatus {
-        let status: OfflineStatus = try await call("status")
+    func status() async throws -> OfflineStatus { try await status(query: []) }
+
+    func summaryStatus(includeTransfers: Bool = false) async throws -> OfflineStatus {
+        try await status(query: [.init(name: "desktop", value: "1"), .init(name: "transfers", value: includeTransfers ? "1" : "0")])
+    }
+
+    func presentationStatus() async throws -> OfflineStatus {
+        // Older helpers ignore mac=1 and honor the scoped desktop query.
+        try await status(query: [.init(name: "mac", value: "1"), .init(name: "desktop", value: "1"),
+                                 .init(name: "transfers", value: "1")])
+    }
+
+    func finderBadges(paths: [String]) async throws -> [String: String] {
+        guard !paths.isEmpty, paths.count <= 256 else { return [:] }
+        for path in paths { try Self.validatePath(path) }
+        let body = try JSONEncoder().encode(["paths": paths])
+        let status: OfflineStatus = try await call("finder-status", body: body, timeout: 2)
+        try verifyIdentity(status)
+        let requested = Set(paths)
+        return (status.badges ?? [:]).filter { requested.contains($0.key) }
+    }
+
+    private func status(query: [URLQueryItem]) async throws -> OfflineStatus {
+        let status: OfflineStatus = try await call("status", query: query)
+        try verifyIdentity(status)
+        return status
+    }
+
+    private func verifyIdentity(_ status: OfflineStatus) throws {
         guard status.version == 2, status.pid == pid, status.volumeID == volumeID else {
             throw HarborleafError.engine(L("离线服务版本、PID 或卷 ID 与会话不一致，拒绝操作。"))
         }
-        return status
     }
 
     @discardableResult
     func action(_ action: OfflineAction) async throws -> CacheEvictionResult? {
         try action.validate()
-        _ = try await status()
-        let timeout: TimeInterval = ["import", "delete", "evict"].contains(action.action) ? 1800 : (action.action == "resolveImages" ? 180 : (action.action == "resume" ? 30 : 5))
+        _ = try await summaryStatus()
+        let timeout: TimeInterval
+        switch action.action {
+        case "import", "delete", "evict": timeout = 1800
+        // Keeping the local version can snapshot a large file or recheck a remote folder.
+        case "resolve" where action.resolution == "keepLocal": timeout = 1800
+        case "resolveImages": timeout = 180
+        // Explicit refresh can wait on a remote directory listing.
+        case "resume", "sync": timeout = 30
+        default: timeout = 5
+        }
         let result: ActionResult = try await call("action", body: JSONEncoder().encode(action), timeout: timeout)
         guard result.ok else { throw HarborleafError.engine(L("离线服务未确认操作成功。")) }
         return result.eviction
@@ -154,7 +216,7 @@ struct OfflineControl: Sendable {
     func applyTextMerge(_ operationID: String, serverHash: String, localHash: String, text: String) async throws {
         guard UUID(uuidString: operationID) != nil,
               [serverHash, localHash].allSatisfy({ $0.count == 64 && $0.allSatisfy(\.isHexDigit) }) else { throw FileIntegrationError.invalidRequest }
-        _ = try await status()
+        _ = try await summaryStatus()
         var request = try request("action", body: Data(), timeout: 1800)
         var components = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!
         components.queryItems = [URLQueryItem(name: "action", value: "mergeText"), URLQueryItem(name: "operationID", value: operationID),
@@ -178,17 +240,46 @@ struct OfflineControl: Sendable {
     func reviewImages(_ operationID: String) async throws -> ImageReview {
         let action = OfflineAction(action: "reviewImages", operationID: operationID)
         try action.validate()
-        _ = try await status()
+        _ = try await summaryStatus()
         struct Result: Decodable { let ok: Bool; let review: ImageReview? }
         let result: Result = try await call("action", body: JSONEncoder().encode(action), timeout: 180)
         guard result.ok, let review = result.review else { throw FileIntegrationError.invalidResponse }
         return review
     }
 
+    /// Lists what the server still holds in a folder whose deletion was refused. Reads only.
+    func reviewDeleteRemainder(_ operationID: String) async throws -> DeleteRemainder {
+        let action = OfflineAction(action: "reviewDeleteRemainder", operationID: operationID)
+        try action.validate()
+        _ = try await summaryStatus()
+        struct Result: Decodable { let ok: Bool; let remainder: DeleteRemainder? }
+        let result: Result = try await call("action", body: JSONEncoder().encode(action), timeout: 90)
+        guard result.ok, let remainder = result.remainder, remainder.operationID.caseInsensitiveCompare(operationID) == .orderedSame,
+              Set(remainder.entries.map(\.path)).count == remainder.entries.count else { throw FileIntegrationError.invalidResponse }
+        try Self.validatePath(remainder.path)
+        for entry in remainder.entries {
+            try Self.validatePath(entry.path)
+            guard entry.path.hasPrefix(remainder.path + "/") else { throw FileIntegrationError.invalidResponse }
+        }
+        return remainder
+    }
+
+    /// Deletes exactly the reviewed listing minus the excluded paths. The
+    /// service refuses when the server no longer matches what was reviewed.
+    func confirmDeleteRemainder(_ operationID: String, token: String, excluded: [String]) async throws -> DeleteRemainderResult {
+        let action = OfflineAction(action: "confirmDeleteRemainder", operationID: operationID, token: token, excluded: excluded)
+        try action.validate()
+        _ = try await summaryStatus()
+        struct Result: Decodable { let ok: Bool; let result: DeleteRemainderResult? }
+        let result: Result = try await call("action", body: JSONEncoder().encode(action), timeout: 90)
+        guard result.ok, let outcome = result.result else { throw FileIntegrationError.invalidResponse }
+        return outcome
+    }
+
     func exportChanges(to parent: URL) async throws -> OfflineExportReceipt {
         let action = OfflineAction(action: "export", path: parent.path)
         try action.validate()
-        _ = try await status()
+        _ = try await summaryStatus()
         let receipt: OfflineExportReceipt
         do {
             receipt = try await call("action", body: JSONEncoder().encode(action), timeout: 1800)
@@ -204,7 +295,7 @@ struct OfflineControl: Sendable {
     }
 
     func trashList() async throws -> [TrashItem] {
-        _ = try await status()
+        _ = try await summaryStatus()
         let result: TrashResult = try await call("trash")
         let items = result.items ?? []
         guard Set(items.map(\.id)).count == items.count else { throw FileIntegrationError.invalidResponse }
@@ -217,6 +308,9 @@ struct OfflineControl: Sendable {
     }
 
     private struct TrashResult: Decodable { let items: [TrashItem]? }
+    private struct OversizedResponse: LocalizedError {
+        var errorDescription: String? { L("离线控制响应超过大小限制。") }
+    }
 
     private struct ControlError: Decodable { let code: String? }
     private struct ActionResult: Decodable { let ok: Bool; let eviction: CacheEvictionResult? }

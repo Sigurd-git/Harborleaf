@@ -24,10 +24,13 @@ package struct ArchiveReleaseReport: Sendable {
 
 public actor ArchiveLibrary {
     private let root: URL, home: URL, archiveService: URL?
+    private let appPaths: AppPaths?
     private let manager = FileManager.default
     private var running = false
     private var checkedContents: [UUID: (stamps: [ArchiveStamp], matches: Bool)] = [:]
     private var checkedPreviews: [UUID: ArchiveStamp] = [:]
+    private var decoded: [String: (ArchiveStamp, ArchiveRecord)] = [:]
+    package private(set) var unreadableRecords = 0
     private let encoder: JSONEncoder = {
         let value = JSONEncoder()
         value.outputFormatting = [.sortedKeys]
@@ -53,21 +56,91 @@ public actor ArchiveLibrary {
     public init(paths: AppPaths, connectionID: UUID, home: URL = FileManager.default.homeDirectoryForCurrentUser,
                 archiveService: URL? = nil) {
         self.init(root: paths.root.appendingPathComponent("AttachmentArchive/\(connectionID.uuidString)", isDirectory: true),
-                  home: home, archiveService: archiveService)
+                  home: home, archiveService: archiveService, appPaths: paths)
     }
-    init(root: URL, home: URL, archiveService: URL? = nil) {
+    init(root: URL, home: URL, archiveService: URL? = nil, appPaths: AppPaths? = nil) {
         self.root = root; self.home = home; self.archiveService = archiveService
+        self.appPaths = appPaths
     }
 
     public func policy() throws -> ArchivePolicy? {
         try ArchiveFiles.file(policyURL).map { _ in try JSONDecoder().decode(ArchivePolicy.self, from: Data(contentsOf: policyURL)) }
     }
     public func save(_ policy: ArchivePolicy) throws {
-        try policy.validate()
+        try policy.validate(allowInactive: !policy.scheduled)
+        let lock = try begin()
+        defer { end(lock) }
+        var damaged = false
+        let previous: ArchivePolicy?
+        do { previous = try self.policy() }
+        catch is DecodingError { previous = nil; damaged = true }
+        let binding = try weChatLock(needed: damaged || policy.sources.contains(.wechat) || previous?.sources.contains(.wechat) == true)
+        defer { if let binding { _ = close(binding) } }
+        if policy.sources.contains(.wechat) { try checkWeChatTarget(policy) }
+        if damaged {
+            try manager.copyItem(at: policyURL, to: root.appendingPathComponent(".damaged-policy-" + UUID().uuidString))
+        }
         try protectedAtomicWrite(encoder.encode(policy), to: policyURL)
+    }
+
+    // The backup policy itself is the binding. Removing a connection or deselecting
+    // WeChat leaves old manifests readable without a second, stale ownership file.
+    package func otherWeChatTarget() throws -> String? {
+        guard let appPaths else { return nil }
+        let parent = root.deletingLastPathComponent()
+        let targets: [(UUID, String)]
+        if manager.fileExists(atPath: appPaths.profiles.path) {
+            targets = try ProfileStore(paths: appPaths).load().compactMap { profile in
+                guard !profile.readOnly, (try? ArchiveRemoteLocation(profile: profile, directory: "Harborleaf-Archive")) != nil
+                    else { return nil }
+                return (profile.id, profile.name)
+            }
+        } else {
+            // Standalone libraries may be used before the first profile store save.
+            guard manager.fileExists(atPath: parent.path) else { return nil }
+            targets = try manager.contentsOfDirectory(atPath: parent.path).compactMap { name in
+                UUID(uuidString: name).map { ($0, name) }
+            }
+        }
+        for (id, name) in targets where id.uuidString != root.lastPathComponent {
+            let file = parent.appendingPathComponent(id.uuidString + "/policy.json")
+            do {
+                guard try ArchiveFiles.file(file) != nil else { continue }
+                let saved = try JSONDecoder().decode(ArchivePolicy.self, from: Data(contentsOf: file))
+                if saved.sources.contains(.wechat) { return name }
+            } catch { throw ArchiveError.unreadablePolicy(name) }
+        }
+        return nil
+    }
+    private func weChatLock(needed: Bool) throws -> Int32? {
+        guard needed, appPaths != nil else { return nil }
+        return try lockFile(".wechat-lock", in: root.deletingLastPathComponent())
+    }
+    private func checkWeChatTarget(_ policy: ArchivePolicy) throws {
+        guard let appPaths else { return }
+        guard policy.connectionID?.uuidString == root.lastPathComponent else { throw ArchiveError.invalid }
+        if manager.fileExists(atPath: appPaths.profiles.path) {
+            guard let profile = try ProfileStore(paths: appPaths).load().first(where: { $0.id == policy.connectionID }),
+                  (try? ArchiveRemoteLocation(profile: profile, directory: policy.directory)) != nil else {
+                throw ArchiveError.weChatInactive
+            }
+        }
+        if let other = try otherWeChatTarget() { throw ArchiveError.weChatTarget(other) }
+    }
+    private func checkWeChatRelease(_ policy: ArchivePolicy) throws {
+        guard policy.sources.contains(.wechat), try self.policy() == policy else { throw ArchiveError.weChatInactive }
+        try checkWeChatTarget(policy)
     }
     public func lastAttempt() throws -> Date? {
         try ArchiveFiles.file(attemptURL).map { _ in try JSONDecoder().decode(Date.self, from: Data(contentsOf: attemptURL)) }
+    }
+    private func attemptFile(_ identity: String) -> URL {
+        root.appendingPathComponent("attempts/" + ArchiveFiles.key(Data(identity.utf8)) + ".json")
+    }
+    package func lastAttempt(policy: ArchivePolicy, profile: ConnectionProfile) async throws -> Date? {
+        let url = try await attemptFile(location(policy, profile).identity)
+        guard try ArchiveFiles.file(url) != nil else { return nil }
+        return try JSONDecoder().decode(Date.self, from: Data(contentsOf: url))
     }
     public func scan(_ policy: ArchivePolicy, now: Date = Date(),
                      progress: (@Sendable (ArchiveProgress) -> Void)? = nil) throws -> ArchiveListing {
@@ -77,19 +150,41 @@ public actor ArchiveLibrary {
         try ArchiveRecord.galleryEntries(readRecords())
     }
     private func readRecords() throws -> [ArchiveRecord] {
+        unreadableRecords = 0
         guard manager.fileExists(atPath: objects.path) else { return [] }
         _ = try ArchiveFiles.directory(objects)
+        var next = [String: (ArchiveStamp, ArchiveRecord)]()
         let rows = try manager.contentsOfDirectory(at: objects, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
             .filter { ArchiveManifestFile.extensions.contains($0.pathExtension) }
-            .map {
-                guard try ArchiveFiles.file($0) != nil else { throw ArchiveError.invalid }
-                let row = try JSONDecoder().decode(ArchiveRecord.self, from: Data(contentsOf: $0))
-                guard $0.lastPathComponent == row.manifest.filename else { throw ArchiveError.invalid }
-                try row.validate(row.target)
+            .compactMap { file -> ArchiveRecord? in
+                try Task.checkCancellation()
+                let name = file.lastPathComponent
+                guard let stamp = try ArchiveFiles.file(file) else { return nil }
+                if let cached = decoded[name], cached.0 == stamp {
+                    next[name] = cached
+                    return cached.1
+                }
+                guard let row = try localRecord(file, stamp: stamp) else {
+                    unreadableRecords += 1
+                    return nil
+                }
+                next[name] = (stamp, row)
                 return row
             }
         guard Set(rows.map(\.id)).count == rows.count else { throw ArchiveError.invalid }
-        return rows.sorted { ($0.archived, $0.id.uuidString) > ($1.archived, $1.id.uuidString) }
+        decoded = next
+        return rows.sorted {
+            if $0.archived != $1.archived { return $0.archived > $1.archived }
+            if $0.modified != $1.modified { return $0.modified > $1.modified }
+            return $0.id.uuidString > $1.id.uuidString
+        }
+    }
+    private func localRecord(_ file: URL, stamp: ArchiveStamp) throws -> ArchiveRecord? {
+        guard stamp.size < 1_048_576 else { return nil }
+        let data = try Data(contentsOf: file)
+        guard let row = try? JSONDecoder().decode(ArchiveRecord.self, from: data),
+              file.lastPathComponent == row.manifest.filename, (try? row.validate(row.target)) != nil else { return nil }
+        return row
     }
     public func presence(_ record: ArchiveRecord) -> ArchivePresence {
         do {
@@ -115,6 +210,17 @@ public actor ArchiveLibrary {
             return .original
         } catch { return .inaccessible }
     }
+    // The optional missing-file filter only stats paths. Hashing every video would block browsing.
+    package func missingOriginals(_ rows: [ArchiveRecord]) throws -> [ArchiveRecord] {
+        try rows.filter { row in
+            try Task.checkCancellation()
+            do {
+                return try destinations(row).contains { url in
+                    try !destinationParent(of: url) || ArchiveFiles.file(url) == nil
+                }
+            } catch { return false } // Permission denied or a symlink is not proof of absence.
+        }
+    }
     public func records(policy: ArchivePolicy, profile: ConnectionProfile) async throws -> [ArchiveRecord] {
         let identity = try await location(policy, profile).identity
         return try records().filter { $0.target == identity }
@@ -123,6 +229,9 @@ public actor ArchiveLibrary {
     public func backup(_ policy: ArchivePolicy, profile: ConnectionProfile, secret: ConnectionSecret,
                        progress: (@Sendable (ArchiveProgress) -> Void)? = nil) async throws -> ArchiveRunReport {
         let location = try await location(policy, profile)
+        // An asynchronous scheduler may still hold a removed or edited profile.
+        if let appPaths, manager.fileExists(atPath: appPaths.profiles.path),
+           try !ProfileStore(paths: appPaths).load().contains(profile) { throw ArchiveError.invalid }
         return try await backup(policy, identity: location.identity,
                                 remote: location.transport(profile: profile, secret: secret, service: archiveService), progress: progress)
     }
@@ -131,6 +240,13 @@ public actor ArchiveLibrary {
                 progress: (@Sendable (ArchiveProgress) -> Void)? = nil) async throws -> ArchiveRunReport {
         let lock = try begin()
         defer { end(lock) }
+        let binding = try weChatLock(needed: policy.sources.contains(.wechat))
+        defer { if let binding { _ = close(binding) } }
+        if policy.sources.contains(.wechat) {
+            try checkWeChatTarget(policy)
+            if appPaths != nil, try self.policy() != policy { throw ArchiveError.weChatInactive }
+        }
+        try protectedAtomicWrite(encoder.encode(now), to: attemptFile(identity))
         try protectedAtomicWrite(encoder.encode(now), to: attemptURL)
         let listing = try scan(policy, now: now, progress: progress)
         var report = ArchiveRunReport()
@@ -138,7 +254,14 @@ public actor ArchiveLibrary {
         // Nothing is sent if the rule did not match any attachments.
         guard !listing.candidates.isEmpty else { return report }
         progress?(.indexing(total: listing.candidates.count))
-        let versions = try records().filter { $0.target == identity }
+        let versions = try readRecords().filter { $0.target == identity && policy.sources.contains($0.source) }
+        // A local observation cannot prove a replacement disk still contains the archive.
+        var inventory = ArchiveInventory(manifests: [], objects: nil)
+        if !versions.isEmpty {
+            do { inventory = try await remote.inventory() }
+            catch ArchiveError.missing {}
+            catch ArchiveError.response(_, 404) {}
+        }
         var previous: [String: [ArchiveRecord]] = [:]
         for entry in versions {
             previous[entry.source.rawValue + "/" + entry.paths[0], default: []].append(entry)
@@ -148,7 +271,8 @@ public actor ArchiveLibrary {
         for (offset, candidate) in listing.candidates.enumerated() {
             try Task.checkCancellation()
             let prior = previous[candidate.id, default: []].filter { $0.paths == candidate.paths && $0.session == candidate.session }
-            if try prior.contains(where: { $0.stamp == candidate.stamp }) || observation(candidate, identity: identity, existing: Set(prior.map(\.id))) {
+            let present = prior.filter(inventory.contains)
+            if try present.contains(where: { $0.stamp == candidate.stamp }) || observation(candidate, identity: identity, existing: Set(present.map(\.id))) {
                 report.unchanged += 1
                 continue
             }
@@ -188,7 +312,8 @@ public actor ArchiveLibrary {
     private func observation(_ item: ArchiveCandidate, identity: String, existing: Set<UUID>) throws -> Bool {
         let file = observationURL(item, identity: identity)
         guard try ArchiveFiles.file(file) != nil else { return false }
-        let value = try JSONDecoder().decode(Observation.self, from: Data(contentsOf: file))
+        // Observations are only a shortcut. A corrupt one must not block a fresh hash and readback.
+        guard let value = try? JSONDecoder().decode(Observation.self, from: Data(contentsOf: file)) else { return false }
         return value.stamp == item.stamp && existing.contains(value.recordID)
     }
     private func archive(_ item: ArchiveCandidate, target: String, prior: [ArchiveRecord], remote: any ArchiveRemote,
@@ -224,9 +349,12 @@ public actor ArchiveLibrary {
                        String(stamp.ctime), String(stamp.cnanos), String(stamp.links)] + item.paths
         if let session = item.session { version.append(ArchiveFiles.key(try encoder.encode(session))) }
         let id = try recordID(version)
-        let row = ArchiveRecord(id: id, source: item.source, paths: item.paths, bytes: size, sha256: sha,
-                                archived: now, stamp: stamp, target: target, session: item.session)
+        // Re-publish the exact immutable manifest, including its original date, after a lost disk.
+        let row = prior.first { $0.id == id } ?? ArchiveRecord(
+            id: id, source: item.source, paths: item.paths, bytes: size, sha256: sha,
+            archived: now, stamp: stamp, target: target, session: item.session)
         let data = try encoder.encode(row), manifest = stage.appendingPathComponent("record")
+        guard data.count < 1_048_576 else { throw ArchiveError.invalid }
         try protectedAtomicWrite(data, to: manifest)
         do {
             try await remote.put(manifest, at: row.manifest.remotePath, sha: ArchiveFiles.key(data), size: Int64(data.count))
@@ -243,12 +371,23 @@ public actor ArchiveLibrary {
     }
 
     public func rebuild(_ policy: ArchivePolicy, profile: ConnectionProfile, secret: ConnectionSecret) async throws -> Int {
+        try await recoverGallery(policy, profile: profile, secret: secret).added
+    }
+    package struct Recovery: Sendable {
+        package fileprivate(set) var added = 0
+        package fileprivate(set) var skipped = 0
+    }
+    package func recoverGallery(_ policy: ArchivePolicy, profile: ConnectionProfile, secret: ConnectionSecret) async throws -> Recovery {
         let location = try await location(policy, profile)
-        return try await rebuild(identity: location.identity, remote: location.transport(profile: profile, secret: secret, service: archiveService))
+        return try await recoverGallery(identity: location.identity, remote: location.transport(profile: profile, secret: secret, service: archiveService))
     }
     func rebuild(identity: String, remote: any ArchiveRemote) async throws -> Int {
+        try await recoverGallery(identity: identity, remote: remote).added
+    }
+    func recoverGallery(identity: String, remote: any ArchiveRemote) async throws -> Recovery {
         let lock = try begin()
         defer { end(lock) }
+        var report = Recovery()
         let stage = try workingDirectory()
         defer { try? manager.removeItem(at: stage) }
         var rows = try readRecords().filter { $0.target == identity }
@@ -256,19 +395,29 @@ public actor ArchiveLibrary {
         let previous = ArchiveRecord.galleryEntries(rows).count
         let manifests: [ArchiveManifestFile]
         do { manifests = try await remote.manifests() }
-        catch ArchiveError.missing { return 0 }
-        catch ArchiveError.response(_, 404) { return 0 }
+        catch ArchiveError.missing { return report }
+        catch ArchiveError.response(_, 404) { return report }
         for manifest in manifests where !existing.contains(manifest.id) {
-            let url = try await remote.fetch(manifest.remotePath, into: stage)
+            try Task.checkCancellation()
+            let url: URL
+            do { url = try await remote.fetch(manifest.remotePath, into: stage) }
+            catch ArchiveError.missing { report.skipped += 1; continue }
+            catch ArchiveError.response(_, 404) { report.skipped += 1; continue }
+            catch ArchiveError.checksum { report.skipped += 1; continue }
             defer { try? manager.removeItem(at: url) }
-            let row = try readManifest(url)
-            try row.validate(identity)
-            guard row.manifest == manifest else { throw ArchiveError.invalid }
+            let row: ArchiveRecord
+            do {
+                row = try readManifest(url)
+                try row.validate(identity)
+                guard row.manifest == manifest else { throw ArchiveError.invalid }
+            } catch is DecodingError { report.skipped += 1; continue }
+            catch ArchiveError.invalid { report.skipped += 1; continue }
             try insert(row)
             existing.insert(manifest.id)
             rows.append(row)
         }
-        return max(0, ArchiveRecord.galleryEntries(rows).count - previous)
+        report.added = max(0, ArchiveRecord.galleryEntries(rows).count - previous)
+        return report
     }
 
     public func openTemporary(_ row: ArchiveRecord, policy: ArchivePolicy, profile: ConnectionProfile, secret: ConnectionSecret) async throws -> URL {
@@ -391,14 +540,18 @@ public actor ArchiveLibrary {
                   let id = UUID(uuidString: folder.lastPathComponent) else { continue }
             let names = ArchiveManifestFile.extensions.map { objects.appendingPathComponent(id.uuidString + "." + $0) }
             guard let manifest = try names.first(where: { try ArchiveFiles.file($0) != nil }) else { continue }
-            let row = try readManifest(manifest)
-            try row.validate(row.target)
+            guard let metadata = try ArchiveFiles.file(manifest),
+                  let row = try localRecord(manifest, stamp: metadata) else { continue }
             let files = try manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
             // If a viewer or the user edited or added anything, leave it alone.
             guard files.count == 1, files[0].lastPathComponent == row.filename,
                   (try? ArchiveFiles.file(files[0])) != nil else { continue }
-            if let digest = try? ArchiveFiles.digest(files[0]), digest == (row.sha256, row.bytes) {
-                try manager.removeItem(at: folder)
+            if let stamp = try ArchiveFiles.file(files[0]),
+               let digest = try? ArchiveFiles.digest(files[0], expected: stamp), digest == (row.sha256, row.bytes),
+               try ArchiveFiles.file(files[0]) == stamp {
+                // A viewer may have created edits or sidecars during hashing. Never recurse here.
+                try manager.removeItem(at: files[0])
+                _ = rmdir(folder.path)
                 checkedPreviews[id] = nil
             }
         }
@@ -471,6 +624,7 @@ public actor ArchiveLibrary {
 
     public func release(_ row: ArchiveRecord, policy: ArchivePolicy, profile: ConnectionProfile, secret: ConnectionSecret, external: URL,
                         canRelease: @Sendable () async -> Bool) async throws -> Int64 {
+        guard row.source != .wechat else { throw ArchiveError.weChatExternal }
         let location = try await location(policy, profile)
         try row.validate(location.identity)
         return try await release(row, remote: location.transport(profile: profile, secret: secret, service: archiveService),
@@ -478,6 +632,9 @@ public actor ArchiveLibrary {
     }
     public func releaseKeepingServerOnly(_ row: ArchiveRecord, policy: ArchivePolicy, profile: ConnectionProfile,
                                          secret: ConnectionSecret, canRelease: @Sendable () async -> Bool) async throws -> Int64 {
+        let binding = try weChatLock(needed: row.source == .wechat)
+        defer { if let binding { _ = close(binding) } }
+        if row.source == .wechat { try checkWeChatRelease(policy) }
         let location = try await location(policy, profile)
         try row.validate(location.identity)
         let result = try await release(row, remote: location.transport(profile: profile, secret: secret, service: archiveService),
@@ -491,6 +648,10 @@ public actor ArchiveLibrary {
                                   secret: ConnectionSecret, canRelease: @Sendable (ArchiveSource) async -> Bool,
                                   progress: @Sendable (Int, ArchiveRecord) async -> Void) async throws -> ArchiveReleaseReport {
         guard !profile.readOnly, try self.policy() == policy else { throw ArchiveError.invalid }
+        let includesWeChat = rows.contains { $0.source == .wechat }
+        let binding = try weChatLock(needed: includesWeChat)
+        defer { if let binding { _ = close(binding) } }
+        if includesWeChat { try checkWeChatRelease(policy) }
         let location = try await location(policy, profile)
         return try await releaseOriginals(rows, identity: location.identity,
                                           remote: location.transport(profile: profile, secret: secret, service: archiveService),
@@ -808,7 +969,8 @@ public actor ArchiveLibrary {
         running = true
         return fd
     }
-    private func lockFile(_ name: String) throws -> Int32 {
+    private func lockFile(_ name: String, in folder: URL? = nil) throws -> Int32 {
+        let root = folder ?? self.root
         try manager.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         _ = try ArchiveFiles.directory(root)
         let lock = root.appendingPathComponent(name)
@@ -835,9 +997,19 @@ public actor ArchiveLibrary {
     private func insert(_ row: ArchiveRecord) throws {
         try row.validate(row.target)
         let file = objects.appendingPathComponent(row.manifest.filename)
-        if try ArchiveFiles.file(file) != nil {
-            guard try JSONDecoder().decode(ArchiveRecord.self, from: Data(contentsOf: file)) == row else { throw ArchiveError.conflict }
-        } else { try protectedAtomicWrite(encoder.encode(row), to: file) }
+        if let stamp = try ArchiveFiles.file(file) {
+            if let existing = try localRecord(file, stamp: stamp) {
+                guard sameVersion(existing, row) else { throw ArchiveError.conflict }
+                return
+            }
+            // Preserve the exact unreadable local file before installing a validated replacement.
+            let preserved = objects.appendingPathComponent(".damaged-" + UUID().uuidString + "-" + file.lastPathComponent)
+            guard try ArchiveFiles.file(file) == stamp,
+                  renameatx_np(AT_FDCWD, file.path, AT_FDCWD, preserved.path, UInt32(RENAME_EXCL)) == 0 else {
+                throw ArchiveError.conflict
+            }
+        }
+        try protectedAtomicWrite(encoder.encode(row), to: file)
     }
     private func destinations(_ row: ArchiveRecord) throws -> [URL] {
         try row.validate(row.target)

@@ -8,7 +8,8 @@ struct MainView: View {
     @ObservedObject var model: AppModel
 
     private var rootNotice: Binding<AppNotice?> {
-        Binding(get: { model.editor == nil && model.recoveryID == nil ? model.notice : nil }, set: { model.notice = $0 })
+        Binding(get: { model.editor == nil && model.recoveryID == nil && !model.showingTroubleshooter ? model.notice : nil },
+                set: { model.notice = $0 })
     }
     private var logProfile: Binding<ConnectionProfile?> {
         Binding(get: { model.profiles.first { $0.id == model.logID } }, set: { model.logID = $0?.id })
@@ -64,6 +65,7 @@ struct MainView: View {
         .sheet(item: $model.editor) { ProfileEditor(model: model, draft: $0) }
         .sheet(item: recoveryProfile) { RecoveryPanel(model: model, profile: $0) }
         .sheet(item: logProfile) { LogViewer(profile: $0, paths: model.paths) }
+        .sheet(isPresented: $model.showingTroubleshooter) { TroubleshootView(model: model) }
         .sheet(isPresented: $model.showingGuide) {
             WelcomeGuide(start: { model.finishGuide(); model.newProfile() }, close: { model.finishGuide() })
         }
@@ -166,6 +168,13 @@ private struct Sidebar: View {
                 if model.attentionCount > 0 {
                     summary(L("需要你处理"), count: model.attentionCount, symbol: "exclamationmark.triangle.fill", color: Theme.attention)
                 }
+                Button { model.openTroubleshooter(model.selection) } label: {
+                    Label(L("排障助手"), systemImage: "stethoscope")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.borderless)
+                .help(L("描述遇到的问题，让 AI 看看状态并提出几种办法"))
+                .disabled(model.blocked)
                 SettingsLink {
                     Label(L("设置"), systemImage: "gearshape")
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -211,6 +220,7 @@ struct ConnectionActions: View {
         Button(L("编辑连接…")) { Task { await model.editProfile(profile.id) } }.disabled(!model.canEdit(profile.id))
         Button(L("查看日志")) { logs() }
         Button(L("查看帮助")) { model.showTroubleshooting() }
+        Button(L("排障助手…")) { model.openTroubleshooter(profile.id) }
         Divider()
         Button(L("删除连接…"), role: .destructive) { model.deletion = profile }
             .disabled(model.isBusy(profile.id) || !model.storageReady)
@@ -393,14 +403,14 @@ struct LogViewer: View {
         guard !reading else { return }
         reading = true
         let url = paths.log(profile.id)
-        let log = await Task.detached(priority: .utility) {
+        let log = await Task.detached(priority: .utility) { [L] in
             guard FileManager.default.fileExists(atPath: url.path) else { return L("还没有日志。连接之后这里会有记录。") }
             do {
                 let handle = try FileHandle(forReadingFrom: url)
                 defer { try? handle.close() }
                 let size = try handle.seekToEnd()
                 try handle.seek(toOffset: size > 65_536 ? size - 65_536 : 0)
-                return String(decoding: try handle.readToEnd() ?? Data(), as: UTF8.self)
+                return String(decoding: try handle.read(upToCount: 65_536) ?? Data(), as: UTF8.self)
             } catch { return L("读取日志失败：\(error.localizedDescription)") }
         }.value
         rawContents = log

@@ -147,6 +147,72 @@ func TestWebDAVStagedCreationUsesOverwriteFalse(t *testing.T) {
 	}
 }
 
+func TestWebDAVReplacementWhenMoveCannotOverwrite(t *testing.T) {
+	f, b := newDAVFixture(t)
+	f.rejectMoveReplace = true
+	f.add("._notes.pdf", "original", `"v1"`, false)
+	ctx := WithOperationID(context.Background(), "replace-op")
+	expected, err := b.Stat(ctx, "._notes.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	version, err := b.Put(ctx, "._notes.pdf", strings.NewReader("new content"), 11, &expected)
+	if err != nil || version.Size != 11 || version.ETag != `"new-version"` {
+		t.Fatalf("replacement after refused MOVE: %+v %v", version, err)
+	}
+	temporary, _ := uploadTemporaryPath(ctx, "._notes.pdf")
+	calls, files := f.snapshot()
+	if files[f.root+"/._notes.pdf"].data != "new content" {
+		t.Fatalf("destination not replaced: %+v", files)
+	}
+	if _, exists := files[f.root+"/"+temporary]; exists {
+		t.Fatal("temporary left on the server")
+	}
+
+	// Later replacements on this connection skip the MOVE the server refuses.
+	ctx = WithOperationID(context.Background(), "replace-op-2")
+	if _, err := b.Put(ctx, "._notes.pdf", strings.NewReader("newer"), 5, &version); err != nil {
+		t.Fatalf("second replacement: %v", err)
+	}
+	later, files := f.snapshot()
+	if files[f.root+"/._notes.pdf"].data != "newer" {
+		t.Fatalf("second replacement lost: %+v", files)
+	}
+	for _, call := range later[len(calls):] {
+		if call.method == "MOVE" || call.method == "PUT" && strings.Contains(call.uri, uploadTemporaryPrefix) {
+			t.Fatalf("repeated the refused staging: %+v", call)
+		}
+	}
+
+	// Creation still needs MOVE with Overwrite:F, which this server supports.
+	ctx = WithOperationID(context.Background(), "create-op")
+	if _, err := b.Put(ctx, "created", strings.NewReader("ours"), 4, &Version{}); err != nil {
+		t.Fatalf("creation: %v", err)
+	}
+}
+
+func TestWebDAVRefusedMoveKeepsConcurrentReplacement(t *testing.T) {
+	// Match the app's WebDAV options and Cloudreve, which does not reject the
+	// destination's tagged If condition before refusing the MOVE.
+	f, b := newDAVFixtureWithOptions(t, map[string]string{"allow_unconditional_writes": "true"})
+	f.rejectMoveReplace, f.ignoreTaggedConditions = true, true
+	f.add("notes.txt", "original", `"v1"`, false)
+	f.beforeMove = func(_, destination string, files map[string]davFile) {
+		files[destination] = davFile{data: "external", etag: `"v2"`}
+	}
+	ctx := WithOperationID(context.Background(), "replace-op")
+	expected, err := b.Stat(ctx, "notes.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Put(ctx, "notes.txt", strings.NewReader("new content"), 11, &expected); !errors.Is(err, ErrConflict) {
+		t.Fatalf("overwrote a concurrent change: %v", err)
+	}
+	if _, files := f.snapshot(); files[f.root+"/notes.txt"].data != "external" {
+		t.Fatal("concurrent change lost")
+	}
+}
+
 func TestWebDAVPreflightedCreationRequestBudgetAndCommitMetadata(t *testing.T) {
 	f, backend := newDAVFixture(t)
 	f.add("probe", "seed", `"seed-version"`, false)

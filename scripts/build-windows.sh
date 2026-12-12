@@ -50,12 +50,12 @@ export GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC="$cc"
 export CPATH="$winfsp_include${CPATH:+:$CPATH}"
 source "$repo/scripts/build-image-kernels.sh"
 build_image_kernels "$repo" windows amd64
-"$go_binary" build "${image_kernel_flags[@]}" -mod=readonly -trimpath -buildvcs=false \
+"$go_binary" build ${image_kernel_flags[@]+"${image_kernel_flags[@]}"} -mod=readonly -trimpath -buildvcs=false \
     -ldflags="-H windowsgui -extldflags=-Wl,--subsystem,windows -X main.version=$version" \
     -o "$app/Harborleaf.exe" "./bin/$(basename "$build")"
 if [[ "${HARBORLEAF_WINDOWS_TESTS:-0}" == 1 ]]; then
-    "$go_binary" test -c "${image_kernel_flags[@]}" -mod=readonly -trimpath -o "$out/Harborleaf-windows-x86_64.test.exe" ./cmd/harborleaf-windows
-    "$go_binary" test -c "${image_kernel_flags[@]}" -mod=readonly -trimpath -o "$out/Harborleaf-imagecompare-x86_64.test.exe" ./internal/imagecompare
+    "$go_binary" test -c ${image_kernel_flags[@]+"${image_kernel_flags[@]}"} -mod=readonly -trimpath -o "$out/Harborleaf-windows-x86_64.test.exe" ./cmd/harborleaf-windows
+    "$go_binary" test -c ${image_kernel_flags[@]+"${image_kernel_flags[@]}"} -mod=readonly -trimpath -o "$out/Harborleaf-imagecompare-x86_64.test.exe" ./internal/imagecompare
 fi
 
 "$go_binary" mod download github.com/jchv/go-webview2 github.com/jchv/go-winloader github.com/winfsp/cgofuse
