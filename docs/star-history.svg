@@ -346,28 +346,28 @@ z
    <g id="matplotlib.axis_2">
     <g id="ytick_1">
      <g id="line2d_6">
-      <path d="M 57.024 165.859336
-L 487.296 165.859336
+      <path d="M 57.024 165.870272
+L 487.296 165.870272
 " clip-path="url(#p4cabd4b2ec)" style="fill: none; stroke: #cbd5e1; stroke-width: 0.8; stroke-linecap: square"/>
      </g>
      <g id="line2d_7"/>
      <g id="text_7">
       <!-- 0 -->
-      <g style="fill: #334155" transform="translate(39.48025 171.558165) scale(0.15 -0.15)">
+      <g style="fill: #334155" transform="translate(39.48025 171.5691) scale(0.15 -0.15)">
        <use xlink:href="#DejaVuSans-30"/>
       </g>
      </g>
     </g>
     <g id="ytick_2">
      <g id="line2d_8">
-      <path d="M 57.024 119.792986
-L 487.296 119.792986
+      <path d="M 57.024 120.897429
+L 487.296 120.897429
 " clip-path="url(#p4cabd4b2ec)" style="fill: none; stroke: #cbd5e1; stroke-width: 0.8; stroke-linecap: square"/>
      </g>
      <g id="line2d_9"/>
      <g id="text_8">
       <!-- 15 -->
-      <g style="fill: #334155" transform="translate(29.9365 125.491814) scale(0.15 -0.15)">
+      <g style="fill: #334155" transform="translate(29.9365 126.596257) scale(0.15 -0.15)">
        <use xlink:href="#DejaVuSans-31"/>
        <use xlink:href="#DejaVuSans-35" transform="translate(63.623047 0)"/>
       </g>
@@ -375,14 +375,14 @@ L 487.296 119.792986
     </g>
     <g id="ytick_3">
      <g id="line2d_10">
-      <path d="M 57.024 73.726635
-L 487.296 73.726635
+      <path d="M 57.024 75.924587
+L 487.296 75.924587
 " clip-path="url(#p4cabd4b2ec)" style="fill: none; stroke: #cbd5e1; stroke-width: 0.8; stroke-linecap: square"/>
      </g>
      <g id="line2d_11"/>
      <g id="text_9">
       <!-- 30 -->
-      <g style="fill: #334155" transform="translate(29.9365 79.425463) scale(0.15 -0.15)">
+      <g style="fill: #334155" transform="translate(29.9365 81.623415) scale(0.15 -0.15)">
        <defs>
         <path id="DejaVuSans-33" d="M 2597 2516
 Q 3050 2419 3304 2112
@@ -424,14 +424,14 @@ z
     </g>
     <g id="ytick_4">
      <g id="line2d_12">
-      <path d="M 57.024 27.660284
-L 487.296 27.660284
+      <path d="M 57.024 30.951744
+L 487.296 30.951744
 " clip-path="url(#p4cabd4b2ec)" style="fill: none; stroke: #cbd5e1; stroke-width: 0.8; stroke-linecap: square"/>
      </g>
      <g id="line2d_13"/>
      <g id="text_10">
       <!-- 45 -->
-      <g style="fill: #334155" transform="translate(29.9365 33.359112) scale(0.15 -0.15)">
+      <g style="fill: #334155" transform="translate(29.9365 36.650572) scale(0.15 -0.15)">
        <defs>
         <path id="DejaVuSans-34" d="M 2419 4116
 L 825 1625
@@ -619,29 +619,29 @@ z
 " style="stroke: #175c9e"/>
     </defs>
     <g clip-path="url(#p4cabd4b2ec)">
-     <use xlink:href="#m13e6681828" x="473.221682" y="39.944645" style="fill: #175c9e; stroke: #175c9e"/>
+     <use xlink:href="#m13e6681828" x="473.221682" y="39.946313" style="fill: #175c9e; stroke: #175c9e"/>
     </g>
    </g>
    <g id="line2d_14">
-    <path d="M 71.098318 165.859336
-L 419.605234 165.859336
-L 419.605234 162.788246
-L 426.30729 162.788246
-L 426.30729 144.361706
-L 433.009346 144.361706
-L 433.009346 122.864076
-L 439.711402 122.864076
-L 439.711402 107.508626
-L 446.413458 107.508626
-L 446.413458 89.082085
-L 453.115514 89.082085
-L 453.115514 86.010995
-L 459.81757 86.010995
-L 459.81757 73.726635
-L 466.519626 73.726635
-L 466.519626 49.157915
-L 473.221682 49.157915
-L 473.221682 39.944645
+    <path d="M 71.098318 165.870272
+L 419.605234 165.870272
+L 419.605234 162.872082
+L 426.30729 162.872082
+L 426.30729 144.882945
+L 433.009346 144.882945
+L 433.009346 123.895619
+L 439.711402 123.895619
+L 439.711402 108.904671
+L 446.413458 108.904671
+L 446.413458 90.915534
+L 453.115514 90.915534
+L 453.115514 87.917345
+L 459.81757 87.917345
+L 459.81757 75.924587
+L 466.519626 75.924587
+L 466.519626 51.939071
+L 473.221682 51.939071
+L 473.221682 39.946313
 " clip-path="url(#p4cabd4b2ec)" style="fill: none; stroke: #175c9e; stroke-width: 3; stroke-linecap: square"/>
    </g>
   </g>
