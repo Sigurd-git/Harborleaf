@@ -65,7 +65,7 @@ Choose English, Simplified Chinese, or the system language in **Settings → Gen
 | Download a package | [Current release for macOS, Linux and Windows](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.42) |
 | Install a downloaded package | [macOS installation](docs/guide.en.md#install) · [Linux installation](docs/linux-gui.en.md#install) · [Windows installation](docs/windows.en.md#install) |
 | Build and install from source | [Build macOS](docs/guide.en.md#build-from-source) · [Build Windows](docs/windows.en.md#settings-and-source-builds) |
-| Update an existing installation | [Update and back up](docs/guide.en.md#update-and-back-up) |
+| Update an existing installation | [Update and back up](docs/guide.en.md#update-and-back-up) · [Keep existing attachment and session backups](docs/attachment-archive.md) |
 | Act on a message in the app | [Troubleshooting](docs/troubleshooting.en.md) |
 
 ## Main features
@@ -75,8 +75,6 @@ Choose English, Simplified Chinese, or the system language in **Settings → Gen
 - **Keep both sides of a conflict.** The server version stays at the original path. Harborleaf saves the local edit beside it as a named conflict copy so you can choose which to keep. An optional setting can resolve byte-identical duplicates. When enabled, Harborleaf keeps a copy in the Mac’s Trash before removing the redundant copy from the folder and server. This setting is off by default.
 - **Control sync from Finder.** The context menu lets you keep items offline, stop keeping them, free local space, sync now, or delete permanently. File badges show whether an item has downloaded and whether changes have uploaded.
 - **Permanent deletion.** Deleting an item is permanent. Harborleaf does not provide a recycle bin.
-
-Back up WeChat and WhatsApp attachments and Codex and Claude Code sessions over WebDAV, FTP, FTPS, or SFTP. Search the gallery and preview verified files while a backup runs. On macOS, you can schedule backups and restore files to their original locations. [Attachment Archive guide](docs/attachment-archive.md)
 
 ## Build the macOS app from source
 

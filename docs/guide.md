@@ -57,6 +57,8 @@ bash scripts/build-app.sh --install
 3. 把「应用程序」里的旧 `Harborleaf.app` 改个名字留作备份，再放入新应用。
 4. 打开新应用，对每个连接点「重新连接」。Finder 中的位置、已下载的文件和还没上传的修改都沿用原来的。
 
+如果过去用过附件或会话备份，升级会保留旧文件和清单。迁移前请阅读 [旧版附件和会话备份](attachment-archive.md)。
+
 旧应用备份只能恢复程序本身。想在更新前连同连接数据一起备份，见 [数据位置与备份](#data)。从 0.1.1 更新涉及一次引擎迁移，步骤见 [0.2 迁移说明](https://github.com/Sigurd-git/Harborleaf/blob/main/docs/migration-0.2.md)。
 
 <a id="finder-extension"></a>

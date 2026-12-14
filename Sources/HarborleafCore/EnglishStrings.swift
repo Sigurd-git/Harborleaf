@@ -1,19 +1,6 @@
 // English text for Harborleaf messages. Placeholders use the order of the original substitutions.
 enum EnglishStrings {
     static let values: [String: String] = [
-        "附件归档正在运行。请等它完成再退出。": "Attachment archiving is running. Wait for it to finish before quitting.",
-        "附件归档正在运行。请稍后再修改连接。": "Wait for attachment archiving to finish before changing the connection.",
-        "归档设置或路径无效。": "The archive settings or path are invalid.",
-        "此连接的微信备份设置已变更或停用。请检查归档设置。": "WeChat backup has changed or is inactive on this connection. Check Archive Settings.",
-        "微信附件只能设置一个备份目标，不能同时备份到另一块硬盘。": "WeChat attachments can only be backed up to one destination. A second disk is unavailable.",
-        "本机文件已经变化，请重新扫描。": "The local file changed. Scan again.",
-        "原路径已有不同的文件。Harborleaf 没有覆盖它。": "A different file is already at the original path. Harborleaf did not replace it.",
-        "归档的大小或校验值不匹配。": "The archived file size or checksum does not match.",
-        "无法完成归档传输，请检查连接和远端文件夹。": "The archive transfer failed. Check the connection and remote folder.",
-        "移出原件需要另一块已连接的硬盘。": "Connect a separate disk before releasing locally.",
-        "无法读取归档或附件目录。请检查访问权限。": "The archive or attachment folder could not be read. Check access permissions.",
-        "找不到归档文件。": "The archived file could not be found.",
-
         "请在 Harborleaf 设置的「文件冲突」里重新登录或更新 API 密钥。": "In Harborleaf Settings, open File Conflicts and sign in again or update the API key.",
         "请安装 Claude Code，然后在 Harborleaf 的设置里添加 Anthropic API 密钥。": "Install Claude Code, then add your Anthropic API key in Harborleaf Settings.",
         "请安装 Codex，然后在 Harborleaf 的设置里登录 ChatGPT 或添加 OpenAI API 密钥。": "Install Codex, then sign in to ChatGPT or add your OpenAI API key in Harborleaf Settings.",

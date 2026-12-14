@@ -168,7 +168,7 @@ func appHandler(app *controller, host, session string) http.Handler {
 		if query.Action == "imageAdvice" {
 			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(4 * time.Minute))
 		}
-		if query.Action == "review" || query.Action == "reviewImages" || query.Action == "textAdvice" || query.Action == "textDraft" || query.Action == "archive" {
+		if query.Action == "review" || query.Action == "reviewImages" || query.Action == "textAdvice" || query.Action == "textDraft" {
 			// Large comparisons can require multiple downloads or provider calls.
 			// Each individual call handles its own timeout and request cancellation.
 			_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
@@ -208,7 +208,7 @@ func installCloseGuard(window uintptr, app *controller) error {
 			canClose := false
 			if app.mu.TryLock() {
 				app.reap()
-				canClose = len(app.drives) == 0 && len(app.archiveWork) == 0
+				canClose = len(app.drives) == 0
 				language = app.preferences.Language
 				app.mu.Unlock()
 			}

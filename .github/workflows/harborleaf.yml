@@ -5,11 +5,6 @@ on:
     branches: [main, dev, open-source-candidate]
     tags: ["v*"]
   workflow_dispatch:
-    inputs:
-      gallery_only:
-        description: Render and exercise the macOS archive gallery
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -60,7 +55,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        if: ${{ !inputs.gallery_only }}
         with:
           go-version-file: Engine/go.mod
           cache-dependency-path: |
@@ -70,43 +64,18 @@ jobs:
       - name: Sync locked fixture dependencies
         run: uv sync --locked
       - name: Check pause permissions and bilingual presentation
-        if: ${{ !inputs.gallery_only }}
         run: uv run --locked python scripts/validate-pause-contract.py --strict
       - name: Install Rust for image comparison
-        if: ${{ !inputs.gallery_only }}
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-      - name: Test Swift with an isolated WebDAV archive
-        run: |
-          fixture=$(mktemp -d "$RUNNER_TEMP/archive-webdav.XXXXXX")
-          uv run --locked python scripts/protocol-fixture.py webdav --anonymous --port 0 \
-            --root "$fixture/remote" --ready "$fixture/ready.json" --key "$fixture/unused-key" > "$fixture/server.log" 2>&1 &
-          server=$!
-          trap 'kill "$server" 2>/dev/null || true' EXIT
-          port=
-          for attempt in {1..100}; do
-            if port=$(jq -er '.port' "$fixture/ready.json" 2>/dev/null); then break; fi
-            if ! kill -0 "$server" 2>/dev/null; then break; fi
-            sleep 0.1
-          done
-          if [[ -z "$port" ]]; then
-            cat "$fixture/server.log"
-            exit 1
-          fi
-          export HL_ARCHIVE_SMOKE_ENDPOINT="http://127.0.0.1:$port/"
-          if [[ "${{ inputs.gallery_only }}" == true ]]; then
-            swift test --filter 'AttachmentArchiveTests|ArchiveSessionTests'
-          else
-            swift test
-          fi
+      - name: Test Swift
+        run: swift test
       - name: Test Go
-        if: ${{ !inputs.gallery_only }}
         run: |
           source scripts/build-image-kernels.sh
           build_image_kernels "$PWD" darwin "$HARBORLEAF_ARCH"
           cd Engine
           HARBORLEAF_REAL_FIXTURE=1 ssh-agent go test -p 1 -mod=readonly "${image_kernel_flags[@]}" ./...
       - name: Build and verify install archives
-        if: ${{ !inputs.gallery_only }}
         env:
           HARBORLEAF_DEV_BUILD: ${{ needs.development-key.result == 'success' && github.run_number || '' }}
           HARBORLEAF_DEV_UPDATE_PUBLIC_KEY: ${{ needs.development-key.outputs.public_key }}
@@ -114,29 +83,21 @@ jobs:
           bash scripts/build-app.sh
           bash scripts/package-release.sh
       - name: Exercise isolated upload fault recovery
-        if: ${{ !inputs.gallery_only }}
         run: |
           resources="$HARBORLEAF_OUTPUT_DIR/Harborleaf.app/Contents/Resources"
           uv run --locked python scripts/validate-offline-faults.py --run --kind all \
             --boundary after-remote-mutation --binary "$resources/harborleaf-service" \
             --rclone-binary "$resources/rclone" \
             --output "$HARBORLEAF_OUTPUT_DIR/fault-acceptance.json"
-      - name: Render bilingual pause, transfer and gallery screens
+      - name: Render bilingual pause and transfer screens
         if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
         run: |
           work="$GITHUB_WORKSPACE/.test-work/ui/pause"
           bash scripts/render-ui-previews.sh "$work"
-          gallery_check=()
-          if [[ "${{ github.event_name }}" == workflow_dispatch ]]; then gallery_check+=(--check-gallery-space); fi
-          .build/ui-render/HarborleafRender.app/Contents/MacOS/Harborleaf --render-ui "$work/en" -harborleafLanguage en "${gallery_check[@]}"
+          .build/ui-render/HarborleafRender.app/Contents/MacOS/Harborleaf --render-ui "$work/en" -harborleafLanguage en
           for language in out en; do
             mkdir -p "$RUNNER_TEMP/pause-previews/$language"
             cp "$work/$language"/{main-paused,recovery-paused,main-uploading,main-uploading-light,main-uploading-dark,main-offline,editor-filled-sftp,recovery-merge-offered,merge-ready}.png "$RUNNER_TEMP/pause-previews/$language/"
-            mkdir -p "$RUNNER_TEMP/archive-previews/$language"
-            cp "$work/$language"/{archive-gallery,attachment-archive}-{narrow,wide}.png "$RUNNER_TEMP/archive-previews/$language/"
-          done
-          for evidence in archive-gallery-keyboard.json archive-gallery-thumbnail.json archive-gallery-automatic-thumbnail.png; do
-            if [[ -f "$work/en/$evidence" ]]; then cp "$work/en/$evidence" "$RUNNER_TEMP/archive-previews/"; fi
           done
       - name: Attach pause and transfer previews
         if: startsWith(github.ref, 'refs/tags/v')
@@ -145,15 +106,7 @@ jobs:
           name: harborleaf-pause-previews
           path: ${{ runner.temp }}/pause-previews/
           if-no-files-found: error
-      - name: Attach archive gallery previews
-        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        with:
-          name: harborleaf-archive-gallery-previews
-          path: ${{ runner.temp }}/archive-previews/
-          if-no-files-found: error
       - name: Attach the local test candidate
-        if: ${{ !inputs.gallery_only }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: harborleaf-candidate-arm64
@@ -203,7 +156,7 @@ jobs:
         run: bash scripts/publish-dev-release.sh candidate
 
   linux:
-    if: ${{ !inputs.gallery_only && (github.event_name != 'push' || github.ref != 'refs/heads/dev') }}
+    if: ${{ github.event_name != 'push' || github.ref != 'refs/heads/dev' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -250,7 +203,7 @@ jobs:
           path: ${{ runner.temp }}/Harborleaf-*-linux-x86_64.tar.gz
 
   windows-build:
-    if: ${{ !inputs.gallery_only && (github.event_name != 'push' || github.ref != 'refs/heads/dev') }}
+    if: ${{ github.event_name != 'push' || github.ref != 'refs/heads/dev' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:

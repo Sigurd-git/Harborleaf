@@ -65,7 +65,7 @@ Harborleaf 会保留服务器版和本机版。如果需要协助，可以开启
 | 想下载安装包 | [下载当前版本（macOS / Linux / Windows）](https://github.com/Sigurd-git/Harborleaf/releases/tag/v0.2.42) |
 | 已经下载，需要安装步骤 | [macOS 安装指南](docs/guide.md#install-package) · [Linux 安装指南](docs/linux-gui.md#安装) · [Windows 安装指南](docs/windows.md#安装) |
 | 有源码，想自己构建 | [构建 macOS](docs/guide.md#install-source) · [构建 Windows](docs/windows.md#设置与构建) |
-| 已经在用旧版 | [从旧版更新](docs/guide.md#update) |
+| 已经在用旧版 | [从旧版更新](docs/guide.md#update) · [保留旧版附件和会话备份](docs/attachment-archive.md) |
 | 屏幕上出现了需要处理的提示 | [按提示排错](docs/troubleshooting.md) |
 
 ## 主要功能
@@ -75,8 +75,6 @@ Harborleaf 会保留服务器版和本机版。如果需要协助，可以开启
 - 这台 Mac 和服务器同时改了同一个文件时，两个版本都会保留。服务器上的版本留在原路径，这台 Mac 上的修改另存为同一个文件夹里的 `文件名 (Harborleaf 冲突 …)` 副本，由你选择留哪个。如果在「设置」中打开「两个版本内容完全一样时，自动处理」，Harborleaf 会先在这台 Mac 的废纸篓中保留一份相同副本，再从文件夹和服务器上移除多余的副本。这项设置默认关闭。
 - Finder 右键菜单提供「下载到这台 Mac，断网也能用」「不再保留在这台 Mac」「腾出这台 Mac 的空间」「立即同步」和「永久删除…」，文件旁的图标表示它是否已下载、是否已上传。
 - 删除一律是永久删除，Harborleaf 不提供回收站。
-
-在连接详情页可以备份微信、WhatsApp 附件以及 Codex、Claude Code 会话。备份运行时仍可在图库搜索和预览已核验的文件。macOS 支持定时备份和放回原位。支持 WebDAV、FTP、FTPS 和 SFTP。[附件归档指南](docs/attachment-archive.md)
 
 ## 从源码构建 macOS 应用
 

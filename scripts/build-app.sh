@@ -121,7 +121,6 @@ if [[ -n "$dev_build" ]]; then
 fi
 cp docs/troubleshooting.md docs/troubleshooting.en.md "$app/Contents/Resources/"
 /usr/bin/ditto Vendor/licenses "$app/Contents/Resources/ThirdPartyLicenses"
-cp Vendor/zstd/LICENSE "$app/Contents/Resources/ThirdPartyLicenses/zstd-decoder-LICENSE.txt"
 copy_rust_image_kernel_notices "$app/Contents/Resources/ThirdPartyLicenses"
 cp "$sparkle/LICENSE" "$app/Contents/Resources/ThirdPartyLicenses/Sparkle-LICENSE.txt"
 sparkle_framework="$app/Contents/Frameworks/Sparkle.framework"

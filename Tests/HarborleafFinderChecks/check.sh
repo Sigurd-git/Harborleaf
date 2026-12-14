@@ -16,8 +16,6 @@ fi
 package_name=$(basename "$repo" | LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C sed 's/[^a-z0-9_]/_/g')
 xcrun swiftc -swift-version 5 -warnings-as-errors -parse-as-library \
   -package-name "$package_name" -I "$products" -L "$products" -lHarborleafCore \
-  -Xcc "-fmodule-map-file=$scratch/out/Intermediates.noindex/GeneratedModuleMaps/CodexZstd.modulemap" \
-  "$products/CodexZstd.o" \
   Sources/Harborleaf/FinderBridge.swift Tests/HarborleafFinderChecks/HostSnapshotChecks.swift \
   -o "$output/host-snapshot-checks"
 "$output/host-snapshot-checks" "$output/host-snapshot.json" | tee "$output/host-checks.log"

@@ -18,13 +18,6 @@ enum UIPreviewRenderer {
         application.setActivationPolicy(.accessory)
         do {
             try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-            if CommandLine.arguments.contains("--check-archive") {
-                try renderArchiveGallery(output: output)
-                if CommandLine.arguments.contains("--check-gallery-space") {
-                    try ArchiveGallerySmoke.run(output: output)
-                }
-                exit(0)
-            }
             if CommandLine.arguments.contains("--check-repairs") {
                 try renderRepairs(output: output)
                 exit(0)
@@ -49,10 +42,6 @@ enum UIPreviewRenderer {
             }
             try renderWholeApp(profile, output: output)
             try renderAssistant(output: output)
-            try renderArchiveGallery(output: output)
-            if CommandLine.arguments.contains("--check-gallery-space") {
-                try ArchiveGallerySmoke.run(output: output)
-            }
             let settings = AppSettings()
             let pane = CGSize(width: 580, height: 540)
             try render(SettingsView(settings: settings), size: pane, to: output.appendingPathComponent("settings-general.png"))
@@ -88,16 +77,6 @@ enum UIPreviewRenderer {
                    to: output.appendingPathComponent("repair-conflict.png"))
         try render(ConflictGuidanceSheet(scope: sample("此连接的 2 项冲突", "2 conflicts on this connection")) { _ in },
                    size: CGSize(width: 490, height: 357), to: output.appendingPathComponent("repair-prompt.png"))
-        var policy = ArchivePolicy()
-        policy.scheduled = true
-        policy.connectionID = profile.id
-        var archive = ArchiveController.Snapshot()
-        archive.policy = policy
-        archive.busy = true
-        archive.progress = .fileBytes(index: 8, total: 19, name: "Workshop notes.pdf", phase: .verifyFinal, done: 1_731_000, size: 2_910_000)
-        let controller = ArchiveController(preview: profile, snapshot: archive, root: output.appendingPathComponent("archive-fixture"))
-        try render(AttachmentArchivePanel(controller: controller, profile: profile).padding(14),
-                   size: CGSize(width: 700, height: 288), to: output.appendingPathComponent("repair-archive.png"))
     }
 
 
@@ -197,69 +176,6 @@ enum UIPreviewRenderer {
                 shared: ["0/0.1"])
             try render(TroubleshootView(model: answered, height: height), size: CGSize(width: 760, height: height),
                        to: output.appendingPathComponent(name + ".png"), appearance: appearance)
-        }
-    }
-
-    private static func renderArchiveGallery(output: URL) throws {
-        let profile = ConnectionProfile(name: sample("资料归档", "Document Archive"), kind: .webdav, endpoint: "https://dav.example/")
-        var policy = ArchivePolicy()
-        policy.connectionID = profile.id
-        policy.sources = [.wechat, .whatsapp]
-        let fixture: [(String, String, Int64)] = [
-            ("whatsapp", sample("项目计划.pdf", "Project plan.pdf"), 238_214),
-            ("whatsapp", sample("会议照片.jpg", "Meeting photo.jpg"), 2_411_384),
-            ("whatsapp", sample("演示视频.mp4", "Demo.mp4"), 12_740_601),
-            ("whatsapp", sample("讨论录音.m4a", "Discussion.m4a"), 5_249_841),
-            ("wechat", sample("季度报告.pdf", "Quarterly report.pdf"), 808_311),
-            ("wechat", sample("整理清单.txt", "Inventory.txt"), 2_749)
-        ]
-        var rows = try fixture.enumerated().map { index, entry in
-            if index == 1 {
-                let asset = Bundle.main.resourceURL?.appendingPathComponent("HarborCoast.jpg")
-                if let asset, let photo = try? Data(contentsOf: asset) {
-                    return try ArchiveGallerySmoke.installImage(photo, named: entry.1, profile: profile, policy: policy, root: output).0
-                }
-                return try ArchiveGallerySmoke.installImage(try ArchiveGallerySmoke.markerPNG(),
-                                                            named: sample("会议照片.png", "Meeting photo.png"),
-                                                            profile: profile, policy: policy, root: output).0
-            }
-            let path = entry.0 == "wechat" ? "fixture/msg/file/2026-12/" + entry.1 : "fixture/ab/cd/" + entry.1
-            let stamp: [String: Any] = ["device": 0, "inode": index, "size": entry.2, "blocks": 1, "links": 1,
-                                         "mtime": 1_795_390_000, "mnanos": 0, "ctime": 1_795_390_000, "cnanos": 0]
-            let value: [String: Any] = [
-                "id": "43272128-ee65-4120-8364-58b390cb201\(index)", "source": entry.0, "paths": [path],
-                "bytes": entry.2, "sha256": String(repeating: "0", count: 64), "archived": 816_000_000,
-                "stamp": stamp, "target": "preview"
-            ]
-            return try JSONDecoder().decode(ArchiveRecord.self, from: JSONSerialization.data(withJSONObject: value))
-        }
-        let checkThumbnail = CommandLine.arguments.contains("--check-gallery-space")
-        if checkThumbnail {
-            let sample = try ArchiveGallerySmoke.installImage(try ArchiveGallerySmoke.markerPNG(),
-                                                               named: "Thumbnail pixel fixture.png",
-                                                               profile: profile, policy: policy, root: output).0
-            rows.insert(sample, at: 2)
-        }
-        var snapshot = ArchiveController.Snapshot()
-        snapshot.policy = policy
-        snapshot.replaceRows(rows)
-        snapshot.presence[rows[1].id] = .restored
-        snapshot.presence[rows[4].id] = .changed
-        let controller = ArchiveController(preview: profile, snapshot: snapshot, root: output)
-        for (name, width) in [("narrow", 520.0), ("wide", 720.0)] {
-            try render(AttachmentArchivePanel(controller: controller, profile: profile).padding(14),
-                       size: CGSize(width: width, height: 335),
-                       to: output.appendingPathComponent("attachment-archive-\(name).png"))
-        }
-        try render(ArchiveGallery(controller: controller, profile: profile, policy: policy, findWeChat: true),
-                   size: CGSize(width: 650, height: 500), to: output.appendingPathComponent("archive-find-wechat.png"))
-        for (name, size) in [("narrow", CGSize(width: 570, height: 470)), ("wide", CGSize(width: 920, height: 650))] {
-            let screenshot = output.appendingPathComponent("archive-gallery-\(name).png")
-            try render(ArchiveGallery(controller: controller, profile: profile, policy: policy), size: size,
-                       to: screenshot)
-            if checkThumbnail, name == "wide" {
-                try ArchiveGallerySmoke.checkThumbnail(screenshot: screenshot, output: output)
-            }
         }
     }
 

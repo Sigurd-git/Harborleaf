@@ -89,23 +89,6 @@ func resolveSSHIdentity(ctx context.Context, command fs.SpaceSepList) (map[strin
 	return canonicalSSHIdentity(values)
 }
 
-// ArchiveSSHIdentity returns the unpadded ssh -G fields used by existing
-// attachment archives. The returned map can also pin subsequent connections.
-func ArchiveSSHIdentity(ctx context.Context, command string) (map[string]string, error) {
-	var arguments fs.SpaceSepList
-	if err := arguments.Set(command); err != nil || len(arguments) < 2 {
-		return nil, ErrIdentityChanged
-	}
-	values, err := readSSHIdentity(ctx, arguments)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := canonicalSSHIdentity(values); err != nil {
-		return nil, err
-	}
-	return values, nil
-}
-
 func readSSHIdentity(ctx context.Context, command fs.SpaceSepList) (map[string]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()

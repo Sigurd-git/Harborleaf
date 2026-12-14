@@ -1,5 +1,7 @@
 # Harborleaf 性能实测
 
+以下是所标版本的历史数据。归档图库的测试结果保留供追溯，当前版本已移除该功能。
+
 ## 0.2.38 桌面交互与后台工作
 
 以 `v0.2.37` 为基线，在同一台 Linux x86_64 主机使用 fast-anything 1.8.1 采样。回环 WebDAV、NFSv3 和 GTK 测试使用独立数据目录和合成文件。Windows 界面耗时在 Chromium 中测量应用实际内置的页面，驱动测试在原生 Windows 和 WinFsp 上运行。

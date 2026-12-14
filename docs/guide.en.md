@@ -61,4 +61,6 @@ For two available UTF-8 text versions, choose **Ask Claude to Merge Both Version
 
 Wait for uploads or save pending changes to a separate local folder, disconnect, and quit before replacing the app. You can keep the previous application as a backup. Current Harborleaf versions reopen your connections and local data. When migrating from the app’s old name, record your settings, back up data, and create new Harborleaf connections. [中文迁移说明](guide.md#update)
 
+If you used attachment or session backups, keep the old files and manifests. See [Existing attachment and session backups](attachment-archive.md) before migrating those records.
+
 Back up settings and data only after disconnecting and quitting. The app’s data is under `~/Library/Application Support/Harborleaf`. Keep connection files, offline data and pending uploads together. If sync is paused because a server identity changed, verify the target before resuming. [Troubleshooting](troubleshooting.en.md#sync-is-paused)

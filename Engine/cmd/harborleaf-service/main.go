@@ -20,7 +20,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/Sigurd-git/harborleaf/engine/internal/attachmentarchive"
 	"github.com/Sigurd-git/harborleaf/engine/internal/nfsserver"
 	"github.com/Sigurd-git/harborleaf/engine/internal/remote"
 	"github.com/Sigurd-git/harborleaf/engine/internal/store"
@@ -108,14 +107,6 @@ func main() {
 	}
 }
 func run() error {
-	if len(os.Args) == 2 && (os.Args[1] == "archive-transfer" || os.Args[1] == "attachment-archive") {
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		if os.Args[1] == "attachment-archive" {
-			return attachmentArchiveCommand(ctx, os.Stdin, os.Stdout)
-		}
-		return attachmentarchive.TransferCommand(ctx, os.Stdin, os.Stdout)
-	}
 	if len(os.Args) > 1 && (os.Args[1] == "image-advice" || os.Args[1] == "text-advice" || os.Args[1] == "model-catalog") {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()

@@ -2,31 +2,6 @@
 
 const words = {
   en: {
-    archive: "Attachment archive", archiveDirectory: "Archive folder on server", archiveSave: "Save folder",
-    archiveRecover: "Recover gallery entries", archiveSource: "Archive source", archiveChoose: "Choose source folder…",
-    archiveExplain: "Each backup has a server manifest with its name, original path, size, and checksum. After switching computers or reinstalling, recover the local gallery entries from those manifests.",
-    archiveFolderHint: name => `Choose the ${name} folder on this computer.`, archiveSearch: "Search archives",
-    archiveGallery: (count, size) => `${count} archive records · ${size} total file size`, archiveLoading: "Loading archive gallery…",
-    archiveEmpty: "Verified backups appear here as they finish.", archiveNoMatches: "No matching archives.",
-    archivePreview: "Preview", archiveRetrieving: "Getting the verified copy…", archivePreviewUnavailable: "Preview unavailable",
-    archiveInspect: "Preview candidates", archiveBackup: "Back up now", archiveScanning: "Finding backup candidates…",
-    archiveBackingUp: "Backing up files… You can preview completed backups.", archiveRebuilding: "Reading archive manifests on the server…",
-    archiveSaving: "Saving archive folder…", archiveCandidates: (count, size) => `${count} backup candidates · ${size}`,
-    archiveBackedUp: (added, unchanged, skipped) => `${added} newly archived · ${unchanged} unchanged · ${skipped} skipped`,
-    archiveRecovered: (added, skipped) => `Recovered ${added} gallery entries from server manifests · ${skipped} skipped`,
-    archiveWeChatSwitch: "Switch WeChat backup here…", archiveWeChatSwitchTitle: "Switch WeChat backup here?",
-    archiveWeChatSwitchBody: folder => `Future WeChat backups from this computer will use the server folder “${folder}” on this connection. Existing archived files stay where they are.`,
-    archiveWeChatSwitchConfirm: "Switch destination", archiveWeChatSwitching: "Switching WeChat backup destination…",
-    archiveWeChatSwitched: "Future WeChat backups from this computer will use this folder.",
-    archive_invalid: "Check the archive folder and connection settings.", archive_failed: "Archive operation failed.",
-    archive_checksum: "The server copy or manifest failed verification.", archive_missing: "The archive file or manifest could not be found.",
-    archive_preview_type: "This archive format has no desktop preview.", archive_preview_changed: "The local preview copy has changed and was kept.",
-    archive_conflict: "Archive publication conflicted with a server file.", archive_cancelled: "Archive operation cancelled.",
-    archive_busy: "Wait for the current archive operation to finish.", archive_no_viewer: "No desktop viewer could open this file.",
-    archive_wechat_bound: "This computer can back up WeChat attachments to only one location at a time. Use the existing backup location or switch WeChat backup here.",
-    archive_wechat_busy: "A WeChat backup or destination change is in progress. Wait for it to finish and try again.",
-    archive_wechat_binding: "Harborleaf could not read or save the WeChat backup destination on this computer.",
-    unsupported: "This server cannot commit archive files safely.",
     connections: "Connections", newConnection: "New connection", editConnection: "Edit connection",
     loading: "Loading connections…", dismiss: "Dismiss", settings: "Settings", language: "Language",
     systemLanguage: "Use system language", save: "Save", cancel: "Cancel", remove: "Remove",
@@ -126,31 +101,6 @@ const words = {
     operation_failed: "Harborleaf could not finish the operation. Check the connection and try again."
   },
   zh: {
-    archive: "附件归档", archiveDirectory: "服务器归档目录", archiveSave: "保存目录",
-    archiveRecover: "补回图库记录", archiveSource: "归档来源", archiveChoose: "选择来源文件夹…",
-    archiveExplain: "每个备份在服务器上都有一条清单，记下文件名、原路径、体积和校验值。换机或重装后，可从清单补回本机图库记录，再按需预览文件。",
-    archiveFolderHint: name => `选择这台电脑上的 ${name} 文件夹。`, archiveSearch: "搜索归档",
-    archiveGallery: (count, size) => `图库已有 ${count} 条归档记录 · 文件合计 ${size}`, archiveLoading: "正在读取归档图库…",
-    archiveEmpty: "备份通过核验后会逐条显示。", archiveNoMatches: "没有匹配的归档文件。",
-    archivePreview: "预览", archiveRetrieving: "正在取回已核验的副本…", archivePreviewUnavailable: "暂无预览",
-    archiveInspect: "预览候选", archiveBackup: "立即备份", archiveScanning: "正在查找候选文件…",
-    archiveBackingUp: "正在备份，已归档的文件可以预览。", archiveRebuilding: "正在读取服务器归档清单…",
-    archiveSaving: "正在保存归档目录…", archiveCandidates: (count, size) => `有 ${count} 项可备份 · 合计 ${size}`,
-    archiveBackedUp: (added, unchanged, skipped) => `新归档 ${added} 项 · 未变化 ${unchanged} 项 · 跳过 ${skipped} 项`,
-    archiveRecovered: (added, skipped) => `已从服务器清单补回 ${added} 条图库记录 · 跳过 ${skipped} 条`,
-    archiveWeChatSwitch: "将微信备份切换到此处…", archiveWeChatSwitchTitle: "将微信备份切换到此处？",
-    archiveWeChatSwitchBody: folder => `这台电脑今后的微信备份将保存到当前连接的服务器目录「${folder}」。已经归档的文件会保留在原处。`,
-    archiveWeChatSwitchConfirm: "切换备份位置", archiveWeChatSwitching: "正在切换微信备份位置…",
-    archiveWeChatSwitched: "这台电脑今后的微信备份将保存到此目录。",
-    archive_invalid: "请检查归档目录和连接设置。", archive_failed: "归档操作未完成。",
-    archive_checksum: "服务器副本或归档清单未通过核验。", archive_missing: "找不到归档文件或清单。",
-    archive_preview_type: "此归档格式暂无桌面预览。", archive_preview_changed: "本机预览副本已修改并保留。",
-    archive_conflict: "归档写入与服务器上的文件冲突。", archive_cancelled: "归档操作已取消。",
-    archive_busy: "请等待当前归档操作结束。", archive_no_viewer: "没有可打开该文件的桌面应用。",
-    archive_wechat_bound: "同一台电脑的微信附件每次只能备份到一个位置。请返回原备份位置，或将微信备份切换到此处。",
-    archive_wechat_busy: "正在备份微信附件或切换备份位置。请等待当前操作结束后重试。",
-    archive_wechat_binding: "Harborleaf 无法读取或保存这台电脑的微信备份位置。",
-    unsupported: "此服务器无法安全提交归档文件。",
     connections: "连接", newConnection: "新建连接", editConnection: "编辑连接", loading: "正在读取连接…",
     dismiss: "关闭提示", settings: "设置", language: "语言", systemLanguage: "跟随系统", save: "保存", cancel: "取消", remove: "移除",
     emptyTitle: "连接服务器文件夹", emptyBody: "在资源管理器中打开服务器文件夹，提前下载需要的文件，断网时也能继续使用。",
@@ -267,9 +217,6 @@ let selected = "", busy = false, editing = null, pinAction = "pin", mergeReview 
 let selectedView = "overview";
 let detailKey = "", sidebarKey = "", requests = 0, ready = false;
 let transferView;
-const archiveViews = new Map();
-const archiveSources = {wechat: ["WeChat", "xwechat_files"], whatsapp: ["WhatsApp", "Media"], codex: ["Codex", ".codex"], claudeCode: ["Claude Code", ".claude"]};
-const archivePageSize = 200;
 
 const t = (key, ...args) => {
   const value = words[language][key] ?? words.en[key] ?? words[language].operation_failed;
@@ -359,7 +306,7 @@ function announce(key, error = false) {
 
 async function refresh() {
   const sequence = ++requests;
-  const next = await api("state", {id: selected, view: selectedView});
+  const next = await api("state", {id: selected});
   if (sequence !== requests) return;
   state = next;
   const preferred = state.language === "system" ? (navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en") : state.language;
@@ -370,7 +317,7 @@ async function refresh() {
   ready = true;
   const current = state.connections.find(c => c.id === selected);
   if (!current) selected = state.connections[0]?.id || "";
-  if (!current || (!current.status && selectedView === "conflicts") || (current.readOnly && selectedView === "archive")) selectedView = "overview";
+  if (!current || (!current.status && selectedView === "conflicts")) selectedView = "overview";
   render();
 }
 
@@ -400,10 +347,6 @@ async function poll() {
     } finally {
       $("detail").setAttribute("aria-busy", "false");
     }
-  }
-  const archive = archiveViews.get(selected);
-  if (selectedView === "archive" && (archive?.write === "backup" || archive?.write === "rebuild" || archive?.loadingError)) {
-    void refreshArchive(selected, true);
   }
   setTimeout(poll, 2000);
 }
@@ -462,21 +405,18 @@ function render() {
   }
   const connection = state.connections.find(c => c.id === selected);
   const {status: s, ...profile} = connection || {};
-  const detail = selectedView === "archive" && connection ?
-    [connection.id, connection.name, connection.protocol, connection.address, connection.port, connection.folder,
-     connection.readOnly, connection.drivePath, connection.mounting, s?.paused, s?.conflicts] :
-    [profile, s && [s.online, s.paused, s.identityBlocked, s.outOfSpace, !!s.uploading, s.conflicts, !!s.errors, s.pinTotal, s.pinReady]];
+  const detail = [profile, s && [s.online, s.paused, s.identityBlocked, s.outOfSpace, !!s.uploading, s.conflicts, !!s.errors, s.pinTotal, s.pinReady]];
   const nextDetailKey = JSON.stringify([language, selectedView, detail]);
   if (nextDetailKey === detailKey) {
     if (s && selectedView === "overview") updateMetrics(s);
-    if (s && selectedView !== "archive") transfers(connection, selectedView === "conflicts");
+    if (s) transfers(connection, selectedView === "conflicts");
     return;
   }
   detailKey = nextDetailKey;
   const activeKey = $("detail").contains(document.activeElement) ? document.activeElement.dataset.key : null;
   const expanded = $("connection-info")?.open;
   $("detail").replaceChildren();
-  if (!s || selectedView === "archive") transferView = undefined;
+  if (!s) transferView = undefined;
   if (!connection) {
     const empty = element("section", "empty");
     const image = element("img"); image.src = "icon.png"; image.alt = "";
@@ -492,10 +432,8 @@ function render() {
     copy.append(element("h1", "", connection.name), element("p", "", meta.join(" · ")));
     title.append(copy, connectionActions(connection));
     $("detail").append(title);
-    if (connection.status || !connection.readOnly) $("detail").append(detailViews(connection));
-    if (selectedView === "archive" && !connection.readOnly) {
-      $("detail").append(archivePanel(connection));
-    } else if (selectedView === "conflicts" && connection.status) {
+    if (connection.status) $("detail").append(detailViews(connection));
+    if (selectedView === "conflicts" && connection.status) {
       $("detail").append(transfers(connection, true));
     } else {
       $("detail").append(statusCard(connection, label, tone, symbol));
@@ -514,12 +452,11 @@ function detailViews(connection) {
   views.setAttribute("aria-label", t("connectionViews"));
   const tabs = ["overview"];
   if (connection.status) tabs.push("conflicts");
-  if (!connection.readOnly) tabs.push("archive");
   for (const view of tabs) {
     const tab = button(view, "", () => {
       selectedView = view;
       render();
-      if (view !== "archive" && !busy) void refresh().catch(() => {});
+      if (!busy) void refresh().catch(() => {});
     });
     tab.setAttribute("aria-pressed", String(selectedView === view));
     if (view === "conflicts" && connection.status.conflicts) {
@@ -528,240 +465,6 @@ function detailViews(connection) {
     views.append(tab);
   }
   return views;
-}
-
-async function refreshArchive(id, conditional = false) {
-  const model = archiveViews.get(id);
-  if (!model || model.write === "configure") return;
-  if (model.loading) {
-    if (!conditional) model.refreshPending = true;
-    return;
-  }
-  model.refreshPending = false;
-  model.loading = true;
-  const {query, offset} = model;
-  let repaint = !conditional;
-  try {
-    const revision = conditional ? model.data?.revision : undefined;
-    const data = await api("archive", {id, archive: {action: "gallery", query, offset, revision}});
-    if (query === model.query && offset === model.offset && model.write !== "configure" && !model.refreshPending) {
-      repaint ||= !data.notModified || !!model.loadingError;
-      if (!data.notModified) {
-        if (!model.data || model.data.directory !== data.directory) model.directory = data.directory;
-        model.offset = data.offset;
-        model.data = data;
-      }
-      model.loadingError = "";
-    }
-  } catch (error) {
-    repaint ||= model.loadingError !== error.message;
-    model.loadingError = error.message;
-  } finally {
-    model.loading = false;
-    if (repaint) model.paint();
-    if (model.refreshPending && selected === id && selectedView === "archive") {
-      model.refreshPending = false;
-      void refreshArchive(id);
-    }
-  }
-}
-
-function archivePanel(connection) {
-  const id = connection.id;
-  if (!archiveViews.has(id)) {
-    archiveViews.set(id, {directory: "", query: "", offset: 0, source: "wechat", folder: "", data: null,
-                          write: "", preview: "", choosing: false, loading: false, loadingError: ""});
-  }
-  const model = archiveViews.get(id);
-  const panel = element("section", "surface archive-panel");
-  const controls = element("div", "archive-controls");
-  const status = element("p", "archive-status"), previewStatus = element("p", "archive-status");
-  status.setAttribute("role", "status");
-  previewStatus.setAttribute("role", "status");
-
-  async function change(action, fields = {}) {
-    if (model.write) return;
-    model.write = action;
-    model.error = "";
-    model.notice = null;
-    model.retryWeChatSwitch = false;
-    model.paint();
-    try {
-      const result = await api("archive", {id, archive: {action, ...fields}});
-      if (action === "configure") {
-        model.directory = result.directory;
-        model.data = result;
-        model.offset = 0;
-        model.loadingError = "";
-      } else if (action === "backup") {
-        model.notice = ["archiveBackedUp", result.added, result.unchanged, result.skipped];
-      } else if (action === "rebuild") {
-        model.notice = ["archiveRecovered", result.added, result.skipped];
-      } else if (action === "inspect") {
-        model.notice = ["archiveCandidates", result.count, bytes(result.bytes)];
-      } else if (action === "wechatSwitch") {
-        model.notice = ["archiveWeChatSwitched"];
-      }
-    } catch (error) {
-      model.error = error.message;
-      model.retryWeChatSwitch = action === "wechatSwitch" && error.message === "archive_wechat_busy";
-    } finally {
-      model.write = "";
-      model.paint();
-      void refreshArchive(id);
-    }
-  }
-
-  async function choose() {
-    if (model.choosing) return;
-    model.choosing = true;
-    model.error = "";
-    model.paint();
-    try {
-      const result = await api("archive", {id, archive: {action: "chooseFolder"}});
-      if (result.folder) model.folder = result.folder;
-    } catch (error) {
-      model.error = error.message;
-    } finally {
-      model.choosing = false;
-      model.paint();
-    }
-  }
-
-  async function preview(entry) {
-    if (model.preview) return;
-    model.preview = entry.id;
-    model.previewError = "";
-    model.paint();
-    try {
-      await api("archive", {id, archive: {action: "preview", id: entry.id}});
-    } catch (error) {
-      model.previewError = error.message;
-    } finally {
-      model.preview = "";
-      model.paint();
-    }
-  }
-
-  const directory = element("input");
-  directory.setAttribute("aria-label", t("archiveDirectory"));
-  directory.placeholder = t("archiveDirectory");
-  directory.addEventListener("input", () => {
-    model.directory = directory.value;
-    model.paint();
-  });
-  const save = button("archiveSave", "secondary", () => change("configure", {directory: model.directory.trim()}));
-  const recover = button("archiveRecover", "secondary", () => change("rebuild"));
-  const destinationRow = element("div", "button-group archive-destination");
-  destinationRow.append(directory, save, recover);
-  const source = element("select");
-  source.setAttribute("aria-label", t("archiveSource"));
-  for (const [key, [name]] of Object.entries(archiveSources)) {
-    const option = element("option", "", name);
-    option.value = key;
-    source.append(option);
-  }
-  source.value = model.source;
-  source.addEventListener("change", () => {
-    model.source = source.value;
-    model.folder = "";
-    if (model.error === "archive_wechat_bound" || model.error === "archive_wechat_busy") model.error = "";
-    model.retryWeChatSwitch = false;
-    model.paint();
-  });
-  const browse = button("archiveChoose", "secondary", choose, "folder");
-  const inspect = button("archiveInspect", "secondary", () => change("inspect", {source: model.source, folder: model.folder}));
-  const backup = button("archiveBackup", "primary", () => change("backup", {source: model.source, folder: model.folder}), "upload");
-  const sourceRow = element("div", "button-group");
-  sourceRow.append(source, browse, inspect, backup);
-  const folder = element("p", "archive-hint");
-  const switchWeChat = button("archiveWeChatSwitch", "secondary", async () => {
-    const directory = model.data.directory;
-    if (await confirm("archiveWeChatSwitchTitle", "archiveWeChatSwitchBody", "archiveWeChatSwitchConfirm", {bodyArgs: [directory]})) {
-      await change("wechatSwitch", {directory});
-    }
-  });
-  const switchRow = element("div", "button-group");
-  switchRow.append(switchWeChat);
-  controls.append(destinationRow, element("p", "archive-hint", t("archiveExplain")), sourceRow, folder, status, switchRow, previewStatus);
-
-  const heading = element("h2", "section-title");
-  const search = element("input");
-  search.type = "search";
-  search.value = model.query;
-  search.setAttribute("aria-label", t("archiveSearch"));
-  search.placeholder = t("archiveSearch");
-  let searchTimer;
-  search.addEventListener("input", () => {
-    model.query = search.value;
-    model.offset = 0;
-    clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => refreshArchive(id), 160);
-  });
-  const previous = button("previousPage", "quiet", () => { model.offset -= archivePageSize; void refreshArchive(id); });
-  const next = button("nextPage", "quiet", () => { model.offset += archivePageSize; void refreshArchive(id); });
-  const toolbar = element("div", "section-bar archive-toolbar");
-  const tools = element("div", "button-group");
-  tools.append(search, previous, next);
-  toolbar.append(heading, tools);
-  const files = element("ul", "list archive-files");
-  panel.append(controls, toolbar, files);
-
-  let rendered = "";
-  model.paint = () => {
-    if (directory.value !== model.directory) directory.value = model.directory;
-    const data = model.data;
-    const saved = !!data && model.directory.trim() === data.directory;
-    const idle = !model.write && !model.choosing;
-    directory.disabled = !idle;
-    save.disabled = !idle || !!model.preview || saved || !model.directory.trim();
-    recover.disabled = !idle || !saved;
-    source.disabled = !idle;
-    browse.disabled = !idle;
-    inspect.disabled = backup.disabled = !idle || !saved || !model.folder;
-    folder.textContent = model.folder || t("archiveFolderHint", archiveSources[model.source][1]);
-    switchRow.hidden = model.source !== "wechat" || (model.error !== "archive_wechat_bound" && !model.retryWeChatSwitch);
-    switchWeChat.disabled = !idle || !saved;
-    const progress = {backup: "archiveBackingUp", rebuild: "archiveRebuilding", inspect: "archiveScanning",
-                      configure: "archiveSaving", wechatSwitch: "archiveWeChatSwitching"};
-    const message = model.error || model.loadingError || progress[model.write];
-    status.textContent = message ? t(message) : model.notice ? t(...model.notice) : "";
-    previewStatus.textContent = model.previewError ? t(model.previewError) : model.preview ? t("archiveRetrieving") : "";
-    heading.textContent = data ? t("archiveGallery", data.count, bytes(data.bytes)) : t("archiveLoading");
-    previous.hidden = next.hidden = !(data?.matching > archivePageSize);
-    previous.disabled = model.loading || !model.offset;
-    next.disabled = model.loading || !(model.offset + archivePageSize < data?.matching);
-    const entries = data?.entries || [];
-    const key = JSON.stringify([entries, model.query && !entries.length, !!data]);
-    if (rendered !== key) {
-      rendered = key;
-      const focused = files.contains(document.activeElement) && document.activeElement.dataset.archivePreview;
-      files.replaceChildren(...entries.map(entry => {
-        const row = element("li", "transfer archive-file");
-        const info = element("div", "transfer-content");
-        const filename = element("strong", "", entry.name);
-        filename.title = entry.path;
-        info.append(filename, element("p", "", entry.path), element("small", "", `${archiveSources[entry.source][0]} · ${bytes(entry.bytes)}`));
-        row.append(info);
-        if (entry.previewable) {
-          const open = button("archivePreview", "secondary", () => preview(entry));
-          open.dataset.archivePreview = entry.id;
-          open.setAttribute("aria-label", `${t("archivePreview")} ${entry.name}`);
-          row.append(open);
-        } else {
-          row.append(element("small", "archive-hint", t("archivePreviewUnavailable")));
-        }
-        return row;
-      }));
-      if (data && !entries.length) files.append(element("li", "empty-list", t(model.query ? "archiveNoMatches" : "archiveEmpty")));
-      if (focused) Array.from(files.querySelectorAll("[data-archive-preview]"))
-        .find(open => open.dataset.archivePreview === focused)?.focus({preventScroll: true});
-    }
-    for (const open of files.querySelectorAll("[data-archive-preview]")) open.disabled = !saved || !!model.preview || model.write === "configure";
-  };
-  model.paint();
-  queueMicrotask(() => refreshArchive(id));
-  return panel;
 }
 
 function connectionActions(connection) {

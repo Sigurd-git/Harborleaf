@@ -17,7 +17,6 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 
 from . import conflicts, image_review
-from .archive import ArchivePage
 from .appearance import APP_ICON, PROTOCOLS, icon_tile, install_theme, set_tone, status_appearance, style
 from .backend import Connection, ProfileStore, Service, ServiceError, filesystem_path, save_json
 from .dialogs import ConnectionDialog, preferences, show_draft, text_view, wrap
@@ -373,10 +372,6 @@ class MainWindow(Gtk.ApplicationWindow):
         self._files_tab(connection)
         self._transfer_tab(connection)
         self._conflict_tab(connection)
-        self.archive_page = None
-        if not self._read_only(connection):
-            self.archive_page = ArchivePage(self, connection)
-            self.pages.append_page(self.archive_page, Gtk.Label(label=self.t("Attachment Archive")))
         self.pages.connect("switch-page", self._connection_page_changed)
         self.body.pack_start(self.pages, True, True, 0)
         offline = style(style(Gtk.Box(spacing=10), "card"), "offline-card")
@@ -709,10 +704,9 @@ class MainWindow(Gtk.ApplicationWindow):
         if connection := self._selected():
             self._display_snapshot(connection)
 
-    def _connection_page_changed(self, _notebook, _page, number):
-        if number < 3:
-            self.page_poll_requested = True
-            GLib.idle_add(self._poll_visible_page)
+    def _connection_page_changed(self, _notebook, _page, _number):
+        self.page_poll_requested = True
+        GLib.idle_add(self._poll_visible_page)
 
     def _poll_visible_page(self):
         if self.page_poll_requested:
@@ -1206,8 +1200,7 @@ class MainWindow(Gtk.ApplicationWindow):
 
     def remove_connection(self, connection):
         try:
-            archive_busy = any((connection.id, action) in self.busy for action in ("archive-write", "archive-preview"))
-            if archive_busy or connection.id in self.busy or connection.id in self.snapshots or self.service.is_mounted(connection):
+            if connection.id in self.busy or connection.id in self.snapshots or self.service.is_mounted(connection):
                 self._message("The connection or an operation is still active. Disconnect it before removing it.")
                 return
         except (OSError, ServiceError) as error:
