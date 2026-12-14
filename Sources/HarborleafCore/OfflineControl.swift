@@ -149,6 +149,7 @@ struct OfflineControl: Sendable {
                 case "evict_in_use": throw FileIntegrationError.evictInUse
                 case "evict_protected": throw FileIntegrationError.evictProtected
                 case "evict_failed": throw FileIntegrationError.evictFailed
+                case "storage_failed": throw HarborleafError.engine(L("存储操作未完成。请刷新用量，再检查本机可用空间。"))
                 default: throw FileIntegrationError.rejected
                 }
             }
@@ -245,6 +246,24 @@ struct OfflineControl: Sendable {
         let result: Result = try await call("action", body: JSONEncoder().encode(action), timeout: 180)
         guard result.ok, let review = result.review else { throw FileIntegrationError.invalidResponse }
         return review
+    }
+
+    func storage(_ action: StorageAction) async throws -> StorageReport {
+        struct Result: Decodable { let ok: Bool; let storage: StorageReport }
+        let status = try await summaryStatus()
+        guard action == .report || !status.identityBlocked else {
+            throw HarborleafError.pending(L("请先核对连接身份，再清理本机数据。"))
+        }
+        let result: Result
+        do {
+            result = try await call("action", body: JSONEncoder().encode(["action": action.rawValue]),
+                                    timeout: action == .report ? 30 : 180)
+        } catch FileIntegrationError.rejected {
+            throw HarborleafError.unavailable(L("当前离线服务不支持存储管理。请在同步完成后安全断开，再重新连接。"))
+        }
+        guard result.ok else { throw FileIntegrationError.invalidResponse }
+        try result.storage.validate()
+        return result.storage
     }
 
     /// Lists what the server still holds in a folder whose deletion was refused. Reads only.

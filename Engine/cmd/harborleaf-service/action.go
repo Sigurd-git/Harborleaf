@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"mime"
 	"net/http"
 	"os"
@@ -14,6 +16,20 @@ import (
 	"github.com/Sigurd-git/harborleaf/engine/internal/remote"
 	"github.com/Sigurd-git/harborleaf/engine/internal/store"
 )
+
+// Storage actions affect the entire authenticated volume. Require exactly
+// one action field, including on clients that send a null or empty path.
+// Decoding directly into action loses both duplicate keys and empty fields.
+func storageActionOnly(body []byte, name string) bool {
+	d := json.NewDecoder(bytes.NewReader(body))
+	for _, want := range []json.Token{json.Delim('{'), "action", name, json.Delim('}')} {
+		if got, err := d.Token(); err != nil || got != want {
+			return false
+		}
+	}
+	_, err := d.Token()
+	return err == io.EOF
+}
 
 func actionHandler(s *store.Store, cancel context.CancelFunc, write func(http.ResponseWriter, int, any)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -37,10 +53,29 @@ func actionHandler(s *store.Store, cancel context.CancelFunc, write func(http.Re
 			a.ServerSHA256 = query.Get("serverSHA256")
 			a.LocalSHA256 = query.Get("localSHA256")
 		} else {
-			d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+			d := json.NewDecoder(bytes.NewReader(body))
 			d.DisallowUnknownFields()
-			if err := d.Decode(&a); err != nil {
+			if err != nil || d.Decode(&a) != nil {
 				write(w, 400, map[string]string{"error": "invalid action"})
+				return
+			}
+			switch a.Action {
+			case "storageReport", "reclaimStorage", "releaseCache":
+				if r.URL.RawQuery != "" || !storageActionOnly(body, a.Action) {
+					write(w, 400, map[string]string{"error": "invalid storage action"})
+					return
+				}
+				report, err := s.ManageStorage(r.Context(), a.Action)
+				if err != nil {
+					code := "storage_failed"
+					if errors.Is(err, store.ErrIdentity) {
+						code = "identity_changed"
+					}
+					write(w, 409, map[string]string{"code": code, "error": "storage action failed"})
+					return
+				}
+				write(w, http.StatusOK, map[string]any{"ok": true, "storage": report})
 				return
 			}
 		}

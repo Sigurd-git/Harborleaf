@@ -21,7 +21,7 @@ enum Theme {
 
     static func display(_ size: CGFloat) -> Font { .system(size: size, weight: .regular, design: .serif) }
 
-    private static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
+    static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
             let hex = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
             return NSColor(srgbRed: CGFloat((hex >> 16) & 255) / 255,

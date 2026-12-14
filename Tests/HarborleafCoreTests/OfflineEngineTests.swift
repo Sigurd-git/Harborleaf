@@ -332,6 +332,52 @@ final class OfflineEngineTests: XCTestCase {
         XCTAssertEqual(requests.last?.httpMethod, "POST")
     }
 
+    func testStorageActionsCheckIdentityAndPreserveInheritedRules() async throws {
+        let id = UUID(), recorder = RequestRecorder()
+        let status = try JSONSerialization.data(withJSONObject: statusObject(id: id))
+        let report = Data(#"{"ok":true,"storage":{"bytesUsed":100,"offlineBytes":40,"cacheBytes":10,"protectedBytes":3,"deletedBytes":20,"databaseFreeBytes":15,"databaseBytes":10,"snapshotBytes":2,"snapshotCount":1,"rootPinned":true,"pinRules":1,"exclusions":6,"identityBlocked":false,"databaseDeferred":"busy","releasedBytes":0}}"#.utf8)
+        OfflineURLProtocol.install { request in
+            recorder.append(request)
+            return (200, request.url?.path == "/v1/status" ? status : report)
+        }
+        let session = mockSession(); defer { session.invalidateAndCancel(); OfflineURLProtocol.clear() }
+        let control = OfflineControl(port: 15577, token: String(repeating: "a", count: 44), volumeID: id, pid: 42, session: session)
+        for action in [StorageAction.report, .reclaim, .releaseCache] {
+            let result = try await control.storage(action)
+            XCTAssertTrue(result.rootPinned)
+            XCTAssertEqual(result.exclusions, 6)
+            XCTAssertEqual(result.reclaimable, 20)
+            XCTAssertEqual(result.cacheBytes, 10)
+        }
+        let requests = recorder.requests
+        XCTAssertEqual(requests.compactMap(\.url?.path), Array(repeating: ["/v1/status", "/v1/action"], count: 3).flatMap { $0 })
+        XCTAssertEqual(requests.map(\.timeoutInterval), [5, 30, 5, 180, 5, 180])
+        XCTAssertTrue(requests.filter { $0.httpMethod == "GET" }.allSatisfy { $0.url?.query == "desktop=1&transfers=0" })
+        XCTAssertThrowsError(try OfflineAction(action: "releaseCache", path: "folder").validate())
+    }
+
+    func testStorageRejectsInvalidTotalsAndBlockedCleanup() async throws {
+        let id = UUID(), recorder = RequestRecorder()
+        var blocked = statusObject(id: id)
+        blocked["identityBlocked"] = true
+        let status = try JSONSerialization.data(withJSONObject: blocked)
+        OfflineURLProtocol.install { request in
+            recorder.append(request)
+            return (200, status)
+        }
+        let session = mockSession(); defer { session.invalidateAndCancel(); OfflineURLProtocol.clear() }
+        let control = OfflineControl(port: 15577, token: String(repeating: "a", count: 44), volumeID: id, pid: 42, session: session)
+        do {
+            _ = try await control.storage(.releaseCache)
+            XCTFail("a blocked volume cannot release files")
+        } catch { XCTAssertEqual(recorder.requests.compactMap(\.url?.path), ["/v1/status"]) }
+        for amount in [-1, 1, Int64.max] {
+            let data = Data(#"{"bytesUsed":10,"offlineBytes":10,"cacheBytes":\#(amount),"protectedBytes":0,"deletedBytes":0,"databaseFreeBytes":0,"databaseBytes":0,"snapshotBytes":0,"snapshotCount":0,"rootPinned":false,"pinRules":0,"exclusions":0,"identityBlocked":false,"releasedBytes":0}"#.utf8)
+            let report = try JSONDecoder().decode(StorageReport.self, from: data)
+            XCTAssertThrowsError(try report.validate())
+        }
+    }
+
     func testActionsWaitForDirectoryChecksAndLargeConflictCopies() async throws {
         let id = UUID(), recorder = RequestRecorder()
         let status = try JSONSerialization.data(withJSONObject: statusObject(id: id))

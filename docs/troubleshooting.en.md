@@ -16,6 +16,19 @@ In a distribution build authorized to use the App Group, denying shared containe
 
 In **Settings → General**, check **Finder Badges and Context Menu** and enable Harborleaf in macOS Finder Extensions. Open a mounted Harborleaf folder and right-click an item in it. Another extension may take precedence for badges. Harborleaf still includes status at the top of its context menu.
 
+## Storage on this Mac looks larger than expected
+
+Select a connected volume and choose **On This Mac → Manage Storage…**. You can also open it from **Connection** or **Settings → General**. Settings uses the connection selected in the main window. Check the name at the top and select a category in the chart for details.
+
+**Space Used on This Mac** includes local copies, upload snapshots, file lists, sync records and database logs. Listing a remote file uses a small amount of space for its metadata. Opening, previewing or uploading a file may leave a local copy. Folders kept offline also download new files automatically, respecting any exclusions.
+
+- **Reclaim Space** removes safe remnants of deleted files and reclaims unused database pages. Automatic maintenance also runs in batches below the cache limit. The first cleanup of an older database needs temporary space and may wait for sync to finish. Follow the message, refresh usage and try again.
+- **Clear Regular Cache** asks for confirmation before removing copies you can download again. You’ll need an internet connection the next time you open those files.
+
+Both actions preserve server files, offline rules and exclusions, open files, pending edits, conflicts and recovery data. Upload snapshots can outlast their original tasks. The estimate is checked again at cleanup time. The reported change in this connection’s usage may differ from the change in free space macOS reports for the entire disk.
+
+If the running service does not support storage management, wait for sync to finish, safely disconnect the volume and reconnect with the updated app. Leave the connection and database files in place.
+
 ## A download or upload is stalled
 
 - A file must be fully downloaded before you can open it offline. See **Files Available Offline → Show Incomplete Downloads**. Wait for downloads to finish before relying on them offline.

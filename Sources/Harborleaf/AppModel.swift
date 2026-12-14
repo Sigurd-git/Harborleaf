@@ -68,6 +68,7 @@ final class AppModel: ObservableObject {
     @Published var notice: AppNotice?
     @Published var finderNotice: AppNotice?
     @Published var recoveryID: UUID?
+    @Published var storageID: UUID?
     @Published private(set) var recoveryResults: [UUID: RecoveryOutcome] = [:]
     /// Keyed by the conflict's operation ID.
     @Published private(set) var conflictAdvice: [String: ConflictAdviceState] = [:]
@@ -205,6 +206,7 @@ final class AppModel: ObservableObject {
 
     #if DEBUG
     private var previewing = false
+    var previewStorage: ((UUID, StorageAction) async throws -> StorageReport)?
 
     /// Fixture state for `UIPreviewRenderer`: no engine, instance lock or polling,
     /// and only inside the isolated validation bundle's own data folder.
@@ -265,6 +267,26 @@ final class AppModel: ObservableObject {
     }
     func hasConnection(_ id: UUID) -> Bool {
         sessionIDs.contains(id) || [.mounted, .connecting, .draining, .recovering].contains(snapshots[id]?.phase ?? .disconnected)
+    }
+
+    func canManageStorage(_ id: UUID) -> Bool {
+        guard let snapshot = snapshots[id], snapshot.phase == .mounted, snapshot.engineVersion == 2,
+              sessionIDs.contains(id), !reconnectableIDs.contains(id) else { return false }
+        return !isBusy(id)
+    }
+
+    func manageStorage(_ id: UUID, action: StorageAction) async throws -> StorageReport {
+        guard canManageStorage(id) else { throw HarborleafError.unavailable(L("请先连接。")) }
+        busyIDs.insert(id)
+        defer { busyIDs.remove(id); busyLabels.removeValue(forKey: id) }
+        if action != .report { busyLabels[id] = L("正在整理本机存储空间…") }
+        #if DEBUG
+        if previewing, let previewStorage { return try await previewStorage(id, action) }
+        #endif
+        guard let engine else { throw HarborleafError.unavailable(L("请先连接。")) }
+        let report = try await engine.storage(id, action: action)
+        snapshots[id]?.bytesUsed = report.bytesUsed
+        return report
     }
 
     func canUpload(_ id: UUID) -> Bool {

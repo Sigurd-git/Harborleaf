@@ -33,7 +33,7 @@ func (s *Store) checkEvictable(n *Node) error {
 	if n.Conflict {
 		return ErrEvictConflict
 	}
-	if s.inuse[n.ID] > 0 {
+	if _, downloading := s.downloads.Load(n.ID); s.inuse[n.ID] > 0 || downloading {
 		return ErrEvictInUse
 	}
 	var state string
@@ -45,6 +45,15 @@ func (s *Store) checkEvictable(n *Node) error {
 		return ErrEvictPending
 	case !errors.Is(err, sql.ErrNoRows):
 		return err
+	}
+	// A cancelled upload can still have journaled edits and depend on its
+	// local base. Apply the same protection to LRU and path-based eviction.
+	var journal bool
+	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM chunks WHERE node=?)`, n.ID).Scan(&journal); err != nil {
+		return err
+	}
+	if journal || !n.Base.Exists {
+		return ErrEvictPending
 	}
 	pinned, err := s.pinned(n.ID)
 	if err == nil && pinned {

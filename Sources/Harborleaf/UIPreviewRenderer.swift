@@ -18,6 +18,10 @@ enum UIPreviewRenderer {
         application.setActivationPolicy(.accessory)
         do {
             try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+            if CommandLine.arguments.contains("--check-storage") {
+                try renderStorage(output: output)
+                exit(0)
+            }
             if CommandLine.arguments.contains("--check-repairs") {
                 try renderRepairs(output: output)
                 exit(0)
@@ -58,6 +62,35 @@ enum UIPreviewRenderer {
             FileHandle.standardError.write(Data("UI preview failed: \(error.localizedDescription)\n".utf8))
             exit(1)
         }
+    }
+
+    private static func renderStorage(output: URL) throws {
+        let profile = ConnectionProfile(name: sample("工作资料", "Project Files"), kind: .webdav, endpoint: "http://127.0.0.1:9/")
+        let sizes: [String: Int64] = ["offlineBytes": 384 << 20, "cacheBytes": 12 << 20, "protectedBytes": 18 << 20,
+                                      "deletedBytes": 512 << 20, "databaseFreeBytes": 64 << 20,
+                                      "databaseBytes": 5 << 20, "snapshotBytes": 10 << 20]
+        let snapshot = MountSnapshot(phase: .mounted, mountPath: "/tmp/harborleaf-ui-fixture", bytesUsed: sizes.values.reduce(0, +),
+                                     online: true, initialized: true, pinTotal: 120, pinReady: 116, engineVersion: 2)
+        let model = AppModel(previewProfiles: [profile], snapshots: [profile.id: snapshot])
+        try render(MainView(model: model), size: CGSize(width: 1040, height: 720),
+                   to: output.appendingPathComponent("storage-main.png"), settle: 0.5)
+        try render(SettingsView(settings: model.settings, model: model), size: CGSize(width: 580, height: 540),
+                   to: output.appendingPathComponent("storage-settings.png"), settle: 0.5)
+        let size = CGSize(width: 620, height: 610)
+        for (label, appearance, deferred) in [("light", NSAppearance.Name.aqua, false), ("dark", .darkAqua, false), ("limited", .aqua, true)] {
+            model.previewStorage = { _, _ in
+                var data: [String: Any] = ["bytesUsed": snapshot.bytesUsed, "snapshotCount": 4,
+                                          "rootPinned": true, "pinRules": 1, "exclusions": 6, "identityBlocked": false, "releasedBytes": 0]
+                for (key, value) in sizes { data[key] = value }
+                if deferred { data["databaseDeferred"] = "space" }
+                return try JSONDecoder().decode(StorageReport.self, from: JSONSerialization.data(withJSONObject: data))
+            }
+            try render(StorageSheet(model: model, profile: profile), size: size, to: output.appendingPathComponent("storage-\(label).png"), appearance: appearance, settle: 0.4)
+        }
+        let unavailable = StoragePanel(name: profile.name, snapshot: snapshot, available: true) { _ in
+            throw HarborleafError.unavailable(L("当前离线服务不支持存储管理。请在同步完成后安全断开，再重新连接。"))
+        }
+        try render(unavailable, size: size, to: output.appendingPathComponent("storage-older.png"), settle: 0.4)
     }
 
     private static func renderRepairs(output: URL) throws {

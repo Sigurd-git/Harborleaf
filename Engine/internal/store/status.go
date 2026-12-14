@@ -564,28 +564,44 @@ func (s *Store) statusBytesUsed() (int64, error) {
 	return used, err
 }
 func (s *Store) bytesUsed() (int64, error) {
+	return s.scanStorage(nil)
+}
+
+// Detail and the existing status counter must use identical units. Only an
+// explicit storage request needs the individual allocations and file IDs.
+func (s *Store) scanStorage(detail *storageScan) (int64, error) {
 	var total int64
 	for _, dir := range []string{"content", "snapshots"} {
-		files, e := filepath.Glob(filepath.Join(s.opts.Path, dir, "*.bin"))
+		base := filepath.Join(s.opts.Path, dir)
+		files, e := os.ReadDir(base)
 		if e != nil {
 			return 0, e
 		}
-		sort.Strings(files)
-		for _, p := range files {
-			info, e := os.Stat(p)
+		for _, file := range files {
+			if !strings.HasSuffix(file.Name(), ".bin") {
+				continue
+			}
+			info, e := os.Stat(filepath.Join(base, file.Name()))
 			if errors.Is(e, os.ErrNotExist) {
 				continue
 			}
 			if e != nil {
 				return 0, e
 			}
-			total += allocatedBytes(info, info.Size())
+			size := allocatedBytes(info, info.Size())
+			total += size
+			if detail != nil {
+				detail.record(dir, file.Name(), size)
+			}
 		}
 	}
 	for _, name := range []string{"state.sqlite", "state.sqlite-wal"} {
 		info, e := os.Stat(filepath.Join(s.opts.Path, name))
 		if e == nil {
 			total += info.Size()
+			if detail != nil {
+				detail.DatabaseBytes += info.Size()
+			}
 		} else if !errors.Is(e, os.ErrNotExist) {
 			return 0, e
 		}
@@ -593,6 +609,9 @@ func (s *Store) bytesUsed() (int64, error) {
 	return total, nil
 }
 func (s *Store) trimCache() {
+	if s.blocked.Load() {
+		return
+	}
 	report := func(err error) {
 		s.mu.Lock()
 		s.lastError = err.Error()
@@ -604,6 +623,12 @@ func (s *Store) trimCache() {
 	}
 	limit := s.opts.CacheBytes
 	s.mu.Unlock()
+	// Tombstones are no longer reachable by descendants(1). Neither their
+	// cached files nor empty journal pages should wait for a full cache.
+	if err := s.maintainStorage(); err != nil {
+		report(fmt.Errorf("回收本机存储空间失败: %w", err))
+		return
+	}
 	used, e := s.trimBytesUsed()
 	if e != nil {
 		report(fmt.Errorf("扫描缓存占用失败: %w", e))
@@ -642,12 +667,6 @@ func (s *Store) trimCache() {
 			}
 		}
 	}
-	s.mu.Lock()
-	_, e = s.db.Exec(`PRAGMA incremental_vacuum(4096)`)
-	s.mu.Unlock()
-	if e != nil {
-		report(fmt.Errorf("回收缓存元数据空间失败: %w", e))
-	}
 }
 
 // Both initial and post-unlink accounting run without Store.mu. Keep actual
@@ -667,8 +686,13 @@ func (s *Store) trimCandidate(id int64) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("读取缓存节点 %d 失败: %w", id, err)
 	}
-	if n.Dir || n.Deleted {
+	if n.Dir || n.Deleted || s.blocked.Load() {
 		return false, nil
+	}
+	if _, err := os.Lstat(s.content(id)); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, fmt.Errorf("检查缓存节点 %d 失败: %w", id, err)
 	}
 	protected, err := s.protected(n)
 	if err != nil {

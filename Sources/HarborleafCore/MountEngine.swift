@@ -575,6 +575,19 @@ public actor MountEngine {
         return try await runtime.record.control.reviewImages(operationID)
     }
 
+    package func storage(_ id: UUID, action: StorageAction) async throws -> StorageReport {
+        guard let runtime = offline[id] else { throw HarborleafError.unavailable(L("该操作需要已恢复的离线引擎会话。")) }
+        guard disconnects[id] == nil, busy.insert(id).inserted else { throw HarborleafError.pending(L("该连接正在执行操作。")) }
+        defer { busy.remove(id) }
+        try await waitForObservation(id)
+        guard offline[id] === runtime, runtime.record.phase == .mounted, runtime.record.owned else {
+            throw HarborleafError.engine(L("离线服务已退出或 PID 身份改变，拒绝操作。"))
+        }
+        let report = try await runtime.record.control.storage(action)
+        runtime.value.bytesUsed = report.bytesUsed
+        return report
+    }
+
     public func reviewDeleteRemainder(_ id: UUID, operationID: String) async throws -> DeleteRemainder {
         guard let runtime = offline[id] else { throw HarborleafError.unavailable(L("该操作需要已恢复的离线引擎会话。")) }
         guard disconnects[id] == nil, busy.insert(id).inserted else { throw HarborleafError.pending(L("该连接正在执行操作。")) }

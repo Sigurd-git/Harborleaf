@@ -1248,6 +1248,49 @@ func TestStoreDirectoryMoveOrdersPendingChildUpload(t *testing.T) {
 	requireRemote(t, b, "移动后/child.txt", "pending child edit")
 }
 
+func TestStorageReclaimsBothLocalAndRemoteDeletesOnRestart(t *testing.T) {
+	b := newMemoryBackend(false)
+	b.seed("local", "cached at the client", false)
+	b.seed("remote", "cached from the server", false)
+	h := newStoreHarness(t, b)
+	requireRead(t, h.store, "local", "cached at the client")
+	requireRead(t, h.store, "remote", "cached from the server")
+	local, err := h.store.NodeID("local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	remoteID, err := h.store.NodeID("remote")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = h.store.Remove("local"); err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Lock()
+	delete(b.entries, "remote")
+	b.mu.Unlock()
+	if err = h.store.Sync(""); err != nil {
+		t.Fatal(err)
+	}
+	if report, err := h.store.ManageStorage(t.Context(), "storageReport"); err != nil || report.ProtectedBytes == 0 || report.DeletedBytes == 0 {
+		t.Fatalf("pending local deletion must be protected while remote deletion is eligible: %+v %v", report, err)
+	}
+	h.replay()
+	requireSettled(t, h.store)
+	h.reopen()
+	waitStatus(t, h.store, "automatic cache reclamation below limit", func(_ store.Status) bool {
+		for _, id := range []uint64{local, remoteID} {
+			if _, err := os.Stat(path.Join(h.opts.Path, "content", fmt.Sprintf("%d.bin", id))); !os.IsNotExist(err) {
+				return false
+			}
+		}
+		return true
+	})
+	if status := requireStatus(t, h.store); status.Queued != 0 || status.Conflicts != 0 || status.Errors != 0 {
+		t.Fatalf("maintenance created remote work: %+v", status)
+	}
+}
+
 func TestStoreRemoteDeleteRecreateAllocatesNewStableID(t *testing.T) {
 	b := newMemoryBackend(false)
 	b.seed("recreated.txt", "old", false)

@@ -171,6 +171,7 @@ type Store struct {
 	statusUsageMu                  sync.Mutex
 	statusUsageAt                  time.Time
 	statusUsageBytes               int64
+	storage                        storageMaintenance
 	statusTree                     *statusTree
 	readAheadMu                    sync.Mutex
 	readAhead                      map[int64]*readAheadStream
@@ -188,6 +189,7 @@ CREATE TABLE IF NOT EXISTS nodes(id INTEGER PRIMARY KEY AUTOINCREMENT, parent IN
  conflict INTEGER NOT NULL DEFAULT 0, base TEXT NOT NULL DEFAULT '{}', refreshed INTEGER NOT NULL DEFAULT 0, accessed INTEGER NOT NULL DEFAULT 0);
 CREATE UNIQUE INDEX IF NOT EXISTS live_names ON nodes(parent,name) WHERE deleted=0;
 CREATE INDEX IF NOT EXISTS parents ON nodes(parent);
+CREATE INDEX IF NOT EXISTS deleted_files ON nodes(id) WHERE deleted=1 AND dir=0;
 CREATE TABLE IF NOT EXISTS chunks(seq INTEGER PRIMARY KEY AUTOINCREMENT,node INTEGER NOT NULL,generation INTEGER NOT NULL,
  offset INTEGER NOT NULL,length INTEGER NOT NULL,data BLOB);
 CREATE INDEX IF NOT EXISTS chunk_nodes ON chunks(node,generation,seq);
@@ -266,13 +268,10 @@ func Open(opts Options) (*Store, error) {
 		})
 		return nil
 	}}
-	db := sql.OpenDB(sqliteConnector{dsn: filepath.Join(opts.Path, "state.sqlite") + "?_journal_mode=WAL&_synchronous=FULL&_busy_timeout=10000&_foreign_keys=on", sqlite: sqlite})
+	// The driver applies auto_vacuum before WAL writes the first page.
+	// Requesting it after journal_mode leaves new databases in NONE mode.
+	db := sql.OpenDB(sqliteConnector{dsn: filepath.Join(opts.Path, "state.sqlite") + "?_auto_vacuum=incremental&_journal_mode=WAL&_synchronous=FULL&_busy_timeout=10000&_foreign_keys=on", sqlite: sqlite})
 	db.SetMaxOpenConns(1)
-	if _, err = db.Exec(`PRAGMA auto_vacuum=INCREMENTAL`); err != nil {
-		db.Close()
-		lock.Close()
-		return nil, err
-	}
 	if _, err = db.Exec(schema); err != nil {
 		db.Close()
 		lock.Close()
@@ -297,7 +296,7 @@ func Open(opts Options) (*Store, error) {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Store{db: db, opts: opts, metadata: cache, inuse: map[int64]int{}, accesses: map[int64]int64{}, active: map[string]bool{}, wake: make(chan struct{}, 1), statusEvents: statusEvents, ctx: ctx, cancel: cancel, start: time.Now()}
+	s := &Store{db: db, opts: opts, metadata: cache, accesses: map[int64]int64{}, active: map[string]bool{}, wake: make(chan struct{}, 1), statusEvents: statusEvents, ctx: ctx, cancel: cancel, start: time.Now()}
 	s.lockFile = lock
 	compact := strings.ReplaceAll(opts.Volume, "-", "")
 	decoded, err := hex.DecodeString(compact)
@@ -377,7 +376,7 @@ func Open(opts Options) (*Store, error) {
 		}
 	}
 	// Trash references are separate from user pin rules and survive restart.
-	if err = s.loadTrashProtection(); err != nil {
+	if s.inuse, err = s.trashReferences(ctx); err != nil {
 		s.Close()
 		return nil, err
 	}

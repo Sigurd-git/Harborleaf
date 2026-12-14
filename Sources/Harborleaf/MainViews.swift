@@ -8,7 +8,7 @@ struct MainView: View {
     @ObservedObject var model: AppModel
 
     private var rootNotice: Binding<AppNotice?> {
-        Binding(get: { model.editor == nil && model.recoveryID == nil && !model.showingTroubleshooter ? model.notice : nil },
+        Binding(get: { model.editor == nil && model.recoveryID == nil && model.storageID == nil && !model.showingTroubleshooter ? model.notice : nil },
                 set: { model.notice = $0 })
     }
     private var logProfile: Binding<ConnectionProfile?> {
@@ -16,6 +16,9 @@ struct MainView: View {
     }
     private var recoveryProfile: Binding<ConnectionProfile?> {
         Binding(get: { model.profiles.first { $0.id == model.recoveryID } }, set: { model.recoveryID = $0?.id })
+    }
+    private var storageProfile: Binding<ConnectionProfile?> {
+        Binding(get: { model.profiles.first { $0.id == model.storageID } }, set: { model.storageID = $0?.id })
     }
 
     var body: some View {
@@ -64,6 +67,7 @@ struct MainView: View {
         }
         .sheet(item: $model.editor) { ProfileEditor(model: model, draft: $0) }
         .sheet(item: recoveryProfile) { RecoveryPanel(model: model, profile: $0) }
+        .sheet(item: storageProfile) { StorageSheet(model: model, profile: $0) }
         .sheet(item: logProfile) { LogViewer(profile: $0, paths: model.paths) }
         .sheet(isPresented: $model.showingTroubleshooter) { TroubleshootView(model: model) }
         .sheet(isPresented: $model.showingGuide) {
@@ -200,6 +204,7 @@ private struct Sidebar: View {
 /// Everything that can be done with one connection, in the same order wherever it is offered.
 struct ConnectionActions: View {
     @Environment(\.harborleafLocalizer) private var L
+    @Environment(\.openWindow) private var openWindow
     @ObservedObject var model: AppModel
     let profile: ConnectionProfile
     let logs: () -> Void
@@ -216,6 +221,12 @@ struct ConnectionActions: View {
         Button(L("刷新文件列表")) { Task { await model.perform(.refresh, id: profile.id) } }
             .disabled(!model.hasConnection(profile.id) || model.isBusy(profile.id))
         Button(L("没传完的再试一次")) { Task { await model.perform(.retry, id: profile.id) } }.disabled(!model.canRetry(profile.id))
+        if model.snapshots[profile.id]?.engineVersion == 2 {
+            Button(L("管理存储空间…")) {
+                openWindow(id: "main")
+                model.storageID = profile.id
+            }.disabled(!model.canManageStorage(profile.id) || model.storageID != nil)
+        }
         Divider()
         Button(L("编辑连接…")) { Task { await model.editProfile(profile.id) } }.disabled(!model.canEdit(profile.id))
         Button(L("查看日志")) { logs() }

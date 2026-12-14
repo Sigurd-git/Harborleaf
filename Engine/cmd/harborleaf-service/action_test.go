@@ -37,6 +37,42 @@ func (actionBackend) Delete(context.Context, string, *remote.Version) error {
 func (actionBackend) Conditional() bool { return true }
 func (actionBackend) Close() error      { return nil }
 
+func TestStorageActionsStayLocalAndRejectPathArguments(t *testing.T) {
+	s, err := store.Open(store.Options{Path: t.TempDir(), Volume: "00112233-4455-4677-8899-aabbccddeeff", Identity: "storage", MinFreeBytes: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	handler := actionHandler(s, func() { t.Fatal("unexpected shutdown") }, func(w http.ResponseWriter, status int, value any) {
+		w.WriteHeader(status)
+		json.NewEncoder(w).Encode(value)
+	})
+	for _, body := range []string{`{"action":"storageReport"}`, `{ "action": "reclaimStorage" }`, `{"action":"releaseCache"}`} {
+		request := httptest.NewRequest(http.MethodPost, "/v1/action", strings.NewReader(body))
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		var receipt struct {
+			OK      bool
+			Storage store.StorageReport
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &receipt); err != nil || response.Code != 200 || !receipt.OK ||
+			receipt.Storage.BytesUsed <= 0 || receipt.Storage.RootPinned || receipt.Storage.BytesUsed != receipt.Storage.DatabaseBytes+receipt.Storage.DatabaseFreeBytes {
+			t.Fatalf("%s: %d %s err=%v", body, response.Code, response.Body.String(), err)
+		}
+	}
+	for _, body := range []string{
+		`{"action":"releaseCache","path":"partial"}`, `{"action":"releaseCache","path":""}`,
+		`{"action":"releaseCache","path":null}`, `{"action":"storageReport","action":"releaseCache"}`,
+		`{"action":"reclaimStorage","operationID":"id"}`, `{"action":"reclaimStorage"} {}`,
+	} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/v1/action", strings.NewReader(body)))
+		if response.Code != http.StatusBadRequest {
+			t.Fatalf("invalid action accepted %s", body)
+		}
+	}
+}
+
 func TestActionPermanentDeleteAndTrashRejection(t *testing.T) {
 	s, err := store.Open(store.Options{Path: t.TempDir(), Volume: "00112233-4455-4677-8899-aabbccddeeff", Identity: "action-fixture", MinFreeBytes: 1})
 	if err != nil {

@@ -281,6 +281,7 @@ private struct SettingsStorage: View {
     @Environment(\.harborleafLocalizer) private var L
     @Environment(\.openWindow) private var openWindow
     @ObservedObject var model: AppModel
+    @State private var managedProfile: ConnectionProfile?
 
     var body: some View {
         if let profile = model.selectedProfile, let snapshot = model.snapshots[profile.id],
@@ -293,9 +294,16 @@ private struct SettingsStorage: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
-                    Button(L("管理连接")) { openWindow(id: "main") }
+                    if snapshot.engineVersion == 2 && snapshot.phase == .mounted {
+                        Button(L("管理存储空间…")) { managedProfile = profile }
+                            .disabled(!model.canManageStorage(profile.id))
+                            .accessibilityIdentifier("settings-storage")
+                    } else {
+                        Button(L("管理连接")) { openWindow(id: "main") }
+                    }
                 }
             }
+            .sheet(item: $managedProfile) { StorageSheet(model: model, profile: $0) }
         }
     }
 }

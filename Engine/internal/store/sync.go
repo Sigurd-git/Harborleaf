@@ -47,6 +47,7 @@ func (s *Store) Start(factory func(context.Context) (remote.Backend, error)) err
 		s.startLoop()
 		return nil
 	}
+	s.prepareDatabaseSpace()
 	// An existing local namespace is sufficient to start NFS. Dialing and
 	// probing belong to the reconnect worker, including while sync is paused.
 	if s.initialized.Load() {

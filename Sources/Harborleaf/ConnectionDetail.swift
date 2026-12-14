@@ -267,7 +267,7 @@ struct ConnectionDetail: View {
     /// Shown only while connected: a connection that is not connected has nothing to measure.
     private func stats(_ snapshot: MountSnapshot) -> some View {
         let attention = snapshot.actionableTransfers + snapshot.conflicts
-        let pending = metricGroup(L("本机待处理")) {
+        let pending = metricGroup(L("本机概况"), storage: snapshot.engineVersion == 2 && snapshot.phase == .mounted) {
             stat(L("等待上传"), snapshot.queued.formatted(.number.locale(L.language.locale)))
             stat(L("需要你处理"), attention.formatted(.number.locale(L.language.locale)), warning: attention > 0)
             stat(L("占用这台 Mac"), DisplayFormat.bytes(snapshot.bytesUsed))
@@ -289,10 +289,19 @@ struct ConnectionDetail: View {
         }
     }
 
-    private func metricGroup<Metrics: View>(_ title: String, @ViewBuilder metrics: () -> Metrics) -> some View {
+    private func metricGroup<Metrics: View>(_ title: String, storage: Bool = false, @ViewBuilder metrics: () -> Metrics) -> some View {
         VStack(alignment: .leading, spacing: 11) {
-            Text(title).tracking(0.4).font(.caption.weight(.semibold)).textCase(.uppercase)
-                .foregroundStyle(Theme.mutedInk).accessibilityAddTraits(.isHeader)
+            HStack(spacing: 6) {
+                Text(title).tracking(0.4).font(.caption.weight(.semibold)).textCase(.uppercase)
+                    .foregroundStyle(Theme.mutedInk).accessibilityAddTraits(.isHeader)
+                if storage {
+                    Spacer(minLength: 0)
+                    Button(L("管理存储空间…")) { model.storageID = profile.id }
+                        .buttonStyle(.link).font(.caption.weight(.medium)).foregroundStyle(Theme.accent)
+                        .disabled(!model.canManageStorage(profile.id))
+                        .accessibilityIdentifier("connection-storage")
+                }
+            }
             HStack(alignment: .top, spacing: 9, content: metrics)
         }
         .card(padding: 14)

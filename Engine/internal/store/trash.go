@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -443,22 +444,25 @@ func (s *Store) releaseTrashReference(id int64) {
 		delete(s.inuse, id)
 	}
 }
-func (s *Store) loadTrashProtection() error {
-	rows, err := s.db.Query(`SELECT m.node,count(*) FROM trash_members m JOIN trash t ON t.id=m.trash_id WHERE t.state='trashed' GROUP BY m.node`)
+
+func (s *Store) trashReferences(ctx context.Context) (map[int64]int, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT m.node,count(*) FROM trash_members m JOIN trash t ON t.id=m.trash_id WHERE t.state='trashed' GROUP BY m.node`)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer rows.Close()
+	references := make(map[int64]int)
 	for rows.Next() {
 		var node int64
 		var count int
 		if err = rows.Scan(&node, &count); err != nil {
-			return err
+			return nil, err
 		}
-		s.inuse[node] += count
+		references[node] = count
 	}
-	return rows.Err()
+	return references, rows.Err()
 }
+
 func (s *Store) trashReferenceIDs(id string) ([]int64, error) {
 	rows, err := s.db.Query(`SELECT node FROM trash_members WHERE trash_id=?`, id)
 	if err != nil {
