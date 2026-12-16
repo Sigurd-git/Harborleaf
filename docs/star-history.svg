@@ -346,28 +346,28 @@ z
    <g id="matplotlib.axis_2">
     <g id="ytick_1">
      <g id="line2d_6">
-      <path d="M 57.024 166.045929
-L 487.296 166.045929
+      <path d="M 57.024 166.049837
+L 487.296 166.049837
 " clip-path="url(#p4cabd4b2ec)" style="fill: none; stroke: #cbd5e1; stroke-width: 0.8; stroke-linecap: square"/>
      </g>
      <g id="line2d_7"/>
      <g id="text_7">
       <!-- 0 -->
-      <g style="fill: #334155" transform="translate(39.48025 171.744757) scale(0.15 -0.15)">
+      <g style="fill: #334155" transform="translate(39.48025 171.748665) scale(0.15 -0.15)">
        <use xlink:href="#DejaVuSans-30"/>
       </g>
      </g>
     </g>
     <g id="ytick_2">
      <g id="line2d_8">
-      <path d="M 57.024 120.36737
-L 487.296 120.36737
+      <path d="M 57.024 121.022647
+L 487.296 121.022647
 " clip-path="url(#p4cabd4b2ec)" style="fill: none; stroke: #cbd5e1; stroke-width: 0.8; stroke-linecap: square"/>
      </g>
      <g id="line2d_9"/>
      <g id="text_8">
       <!-- 25 -->
-      <g style="fill: #334155" transform="translate(29.9365 126.066198) scale(0.15 -0.15)">
+      <g style="fill: #334155" transform="translate(29.9365 126.721475) scale(0.15 -0.15)">
        <use xlink:href="#DejaVuSans-32"/>
        <use xlink:href="#DejaVuSans-35" transform="translate(63.623047 0)"/>
       </g>
@@ -375,14 +375,14 @@ L 487.296 120.36737
     </g>
     <g id="ytick_3">
      <g id="line2d_10">
-      <path d="M 57.024 74.688812
-L 487.296 74.688812
+      <path d="M 57.024 75.995456
+L 487.296 75.995456
 " clip-path="url(#p4cabd4b2ec)" style="fill: none; stroke: #cbd5e1; stroke-width: 0.8; stroke-linecap: square"/>
      </g>
      <g id="line2d_11"/>
      <g id="text_9">
       <!-- 50 -->
-      <g style="fill: #334155" transform="translate(29.9365 80.38764) scale(0.15 -0.15)">
+      <g style="fill: #334155" transform="translate(29.9365 81.694284) scale(0.15 -0.15)">
        <use xlink:href="#DejaVuSans-35"/>
        <use xlink:href="#DejaVuSans-30" transform="translate(63.623047 0)"/>
       </g>
@@ -390,14 +390,14 @@ L 487.296 74.688812
     </g>
     <g id="ytick_4">
      <g id="line2d_12">
-      <path d="M 57.024 29.010254
-L 487.296 29.010254
+      <path d="M 57.024 30.968266
+L 487.296 30.968266
 " clip-path="url(#p4cabd4b2ec)" style="fill: none; stroke: #cbd5e1; stroke-width: 0.8; stroke-linecap: square"/>
      </g>
      <g id="line2d_13"/>
      <g id="text_10">
       <!-- 75 -->
-      <g style="fill: #334155" transform="translate(29.9365 34.709082) scale(0.15 -0.15)">
+      <g style="fill: #334155" transform="translate(29.9365 36.667094) scale(0.15 -0.15)">
        <defs>
         <path id="DejaVuSans-37" d="M 525 4666
 L 3525 4666
@@ -576,35 +576,35 @@ z
 " style="stroke: #175c9e"/>
     </defs>
     <g clip-path="url(#p4cabd4b2ec)">
-     <use xlink:href="#m13e6681828" x="473.221682" y="39.973108" style="fill: #175c9e; stroke: #175c9e"/>
+     <use xlink:href="#m13e6681828" x="473.221682" y="39.973704" style="fill: #175c9e; stroke: #175c9e"/>
     </g>
    </g>
    <g id="line2d_14">
-    <path d="M 71.098318 166.045929
-L 403.009666 166.045929
-L 403.009666 164.218786
-L 409.392577 164.218786
-L 409.392577 155.083075
-L 415.775487 155.083075
-L 415.775487 145.947363
-L 422.158398 145.947363
-L 422.158398 138.638794
-L 428.541308 138.638794
-L 428.541308 129.503082
-L 434.924219 129.503082
-L 434.924219 127.67594
-L 441.30713 127.67594
-L 441.30713 120.36737
-L 447.69004 120.36737
-L 447.69004 105.750232
-L 454.072951 105.750232
-L 454.072951 87.478808
-L 460.455861 87.478808
-L 460.455861 63.725958
-L 466.838772 63.725958
-L 466.838772 47.281677
-L 473.221682 47.281677
-L 473.221682 39.973108
+    <path d="M 71.098318 166.049837
+L 403.009666 166.049837
+L 403.009666 164.248749
+L 409.392577 164.248749
+L 409.392577 155.243311
+L 415.775487 155.243311
+L 415.775487 146.237873
+L 422.158398 146.237873
+L 422.158398 139.033523
+L 428.541308 139.033523
+L 428.541308 130.028085
+L 434.924219 130.028085
+L 434.924219 128.226997
+L 441.30713 128.226997
+L 441.30713 121.022647
+L 447.69004 121.022647
+L 447.69004 106.613946
+L 454.072951 106.613946
+L 454.072951 88.603069
+L 460.455861 88.603069
+L 460.455861 65.188931
+L 466.838772 65.188931
+L 466.838772 48.979142
+L 473.221682 48.979142
+L 473.221682 39.973704
 " clip-path="url(#p4cabd4b2ec)" style="fill: none; stroke: #175c9e; stroke-width: 3; stroke-linecap: square"/>
    </g>
   </g>
